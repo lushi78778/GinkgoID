@@ -1,0 +1,14 @@
+# revive.toml
+severity = "error"
+confidence = 0.8
+errorCode = 1
+
+# 导出标识符及包注释遵循 Go 文档格式。
+[rule.exported]
+[rule.package-comments]
+
+# 同时检查 SQL 或事务错误被忽略等常见问题。
+[rule.unhandled-error]
+[rule.error-return]
+[rule.error-naming]
+[rule.context-as-argument]

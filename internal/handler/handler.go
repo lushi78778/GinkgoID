@@ -1,0 +1,500 @@
+package handler
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/internal/config"
+	"github.com/lushi78778/GinkgoID/internal/model"
+	"github.com/lushi78778/GinkgoID/internal/oidc"
+	"github.com/lushi78778/GinkgoID/internal/service"
+)
+
+const (
+	cookieSession    = "__Host-ginkgo_session"
+	cookieBrowser    = "__Host-ginkgo_browser"
+	cookieForm       = "__Host-ginkgo_form"
+	cookieFlowPrefix = "__Host-ginkgo_flow_"
+
+	maxBodyBytes   = 16 << 10 // 16 KiB，见技术文档 §6。
+	maxOnceEntries = 64
+	onceSecretTTL  = 60 * time.Second
+
+	cspSameOrigin        = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'"
+	cspSameOriginScript  = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'"
+	cspCrossRedirect     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'"
+	cspCrossRedirectInit = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'"
+)
+
+// Config 保存构建 HTTP Handler 所需的配置、公开 JWKS、模板文件系统与 Service 集合。
+type Config struct {
+	Issuer               string
+	ICPRecordNumber      string
+	PSBRecordNumber      string
+	TermsVersion         string
+	PrivacyPolicyVersion string
+	AllowRegistration    bool
+	EnableOfflineAccess  bool
+	TrustedProxyCIDRs    []netip.Prefix
+	JWKS                 oidc.JWKS
+	Services             *service.Services
+	WebFS                fs.FS
+	Clock                func() time.Time
+	Logger               *slog.Logger
+}
+
+type onceSecretEntry struct {
+	sessionID    int64
+	clientID     string
+	clientSecret string
+	expiresAt    time.Time
+}
+
+// Handler 封装全部 OIDC 协议端点、浏览器交互页与管理员页面/API 的 HTTP 处理方法。
+type Handler struct {
+	cfg       Config
+	origin    string
+	templates map[string]*template.Template
+	clock     func() time.Time
+	logger    *slog.Logger
+
+	onceMu      sync.Mutex
+	onceSecrets map[string]onceSecretEntry
+}
+
+// New 预解析全部内嵌 HTML 模板并构建 Handler 实例。
+func New(cfg Config) (*Handler, error) {
+	if cfg.Services == nil || cfg.WebFS == nil {
+		return nil, errors.New("Services 与 WebFS 不能为空")
+	}
+	u, err := url.Parse(cfg.Issuer)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("Handler 需要合法的 HTTPS issuer")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = time.Now
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
+	pageFiles := []string{
+		"home.html", "terms.html", "privacy.html",
+		"login.html", "register.html", "consent.html",
+		"account.html", "account_email.html",
+		"admin_reauth.html", "admin_clients.html",
+		"admin_client_detail.html", "admin_client_secret.html",
+		"error.html",
+	}
+	tmpls := make(map[string]*template.Template, len(pageFiles))
+	for _, name := range pageFiles {
+		t, err := template.ParseFS(cfg.WebFS, "templates/layout.html", "templates/"+name)
+		if err != nil {
+			return nil, fmt.Errorf("解析模板 %s: %w", name, err)
+		}
+		tmpls[name] = t
+	}
+	return &Handler{
+		cfg:         cfg,
+		origin:      u.Scheme + "://" + u.Host,
+		templates:   tmpls,
+		clock:       cfg.Clock,
+		logger:      cfg.Logger,
+		onceSecrets: make(map[string]onceSecretEntry),
+	}, nil
+}
+
+// renderPage 渲染指定页面模板，设置防缓存头和指定 CSP。
+func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp string, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["ICPRecordNumber"] = h.cfg.ICPRecordNumber
+	data["PSBRecordNumber"] = h.cfg.PSBRecordNumber
+	data["TermsVersion"] = h.cfg.TermsVersion
+	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
+	data["AllowRegistration"] = h.cfg.AllowRegistration
+
+	var buf bytes.Buffer
+	if err := h.templates[name].ExecuteTemplate(&buf, "layout", data); err != nil {
+		h.logger.Error("渲染模板失败", "template", name, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Content-Security-Policy", csp)
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (h *Handler) renderLocalError(w http.ResponseWriter, status int, code, msg string) {
+	h.renderPage(w, status, "error.html", cspSameOrigin, map[string]any{
+		"Title":        "错误",
+		"ErrorCode":    code,
+		"ErrorMessage": msg,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, noStore bool, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, `{"error":"server_error"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if noStore {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}
+
+func (h *Handler) setHostCookie(w http.ResponseWriter, name, value string, expiresUnix int64) {
+	now := h.clock().UTC().Unix()
+	maxAge := int(expiresUnix - now)
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		Expires:  time.Unix(expiresUnix, 0).UTC(),
+		MaxAge:   maxAge,
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearHostCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0).UTC(),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// singleCookieValue 返回同名 Cookie 的唯一值；若请求携带多个同名 Cookie 则拒绝以防 Cookie 注入。
+func singleCookieValue(r *http.Request, name string) (string, bool) {
+	var found string
+	count := 0
+	for _, c := range r.Cookies() {
+		if c.Name == name {
+			found = c.Value
+			count++
+		}
+	}
+	if count != 1 || found == "" {
+		return "", false
+	}
+	return found, true
+}
+
+func countFlowCookies(r *http.Request) int {
+	seen := make(map[string]struct{})
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, cookieFlowPrefix) {
+			seen[c.Name] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
+func extractFlowPairs(r *http.Request) []service.FlowPair {
+	var pairs []service.FlowPair
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, cookieFlowPrefix) {
+			tx := strings.TrimPrefix(c.Name, cookieFlowPrefix)
+			if model.ValidateBase64URL32(tx) && model.ValidateBase64URL32(c.Value) {
+				pairs = append(pairs, service.FlowPair{Tx: tx, FlowCookie: c.Value})
+			}
+		}
+	}
+	return pairs
+}
+
+// checkSameOrigin 按技术文档 §12.2 精确核验同源 Origin 或后备 Referer。
+func (h *Handler) checkSameOrigin(r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		if origin == "null" {
+			return false
+		}
+		return origin == h.origin
+	}
+	if ref := r.Header.Get("Referer"); ref != "" {
+		u, err := url.Parse(ref)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return false
+		}
+		return (u.Scheme + "://" + u.Host) == h.origin
+	}
+	return false
+}
+
+// computeCSRF 使用指定密钥与长度编码的上下文绑定计算 HMAC-SHA256 CSRF 值，见技术文档 §12.2。
+func computeCSRF(key string, parts ...string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	for _, p := range parts {
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], uint64(len(p)))
+		_, _ = mac.Write(buf[:])
+		_, _ = mac.Write([]byte(p))
+	}
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func verifyCSRF(provided, key string, parts ...string) bool {
+	if provided == "" || key == "" {
+		return false
+	}
+	expected := computeCSRF(key, parts...)
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+// parseURLEncodedForm 仅解析 application/x-www-form-urlencoded 请求体（≤16 KiB），并拒绝重复单值字段。
+func parseURLEncodedForm(w http.ResponseWriter, r *http.Request) (map[string]string, error) {
+	ct := r.Header.Get("Content-Type")
+	mediaType := strings.TrimSpace(strings.Split(ct, ";")[0])
+	if !strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
+		return nil, errors.New("Content-Type 必须为 application/x-www-form-urlencoded")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	vals, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(vals))
+	for k, list := range vals {
+		if len(list) != 1 {
+			return nil, fmt.Errorf("参数 %q 重复出现", k)
+		}
+		out[k] = list[0]
+	}
+	return out, nil
+}
+
+// parseSingleQuery 解析 GET 查询参数并拒绝任何重复键，见技术文档 §6。
+func parseSingleQuery(r *http.Request) (map[string]string, error) {
+	vals, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(vals))
+	for k, list := range vals {
+		if len(list) != 1 {
+			return nil, fmt.Errorf("查询参数 %q 重复出现", k)
+		}
+		out[k] = list[0]
+	}
+	return out, nil
+}
+
+// decodeStrictJSONObject 读取 JSON 对象（≤16 KiB），先扫描拒绝重复键，再用 DisallowUnknownFields 解码，见技术文档 §12.1。
+func decodeStrictJSONObject(w http.ResponseWriter, r *http.Request, dst any) error {
+	ct := r.Header.Get("Content-Type")
+	mediaType := strings.TrimSpace(strings.Split(ct, ";")[0])
+	if !strings.EqualFold(mediaType, "application/json") {
+		return errUnsupportedMediaType
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		return err
+	}
+	if err := checkJSONObjectNoDuplicateKeys(body); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("JSON 包含额外顶层值")
+	}
+	return nil
+}
+
+var errUnsupportedMediaType = errors.New("unsupported media type")
+
+func checkJSONObjectNoDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return errors.New("请求体必须为 JSON 对象")
+	}
+	return scanObjectKeys(dec)
+}
+
+func scanObjectKeys(dec *json.Decoder) error {
+	seen := make(map[string]struct{})
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return errors.New("JSON 对象键非法")
+		}
+		if _, dup := seen[key]; dup {
+			return fmt.Errorf("JSON 键 %q 重复", key)
+		}
+		seen[key] = struct{}{}
+		valTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := valTok.(json.Delim); ok {
+			if err := skipComposite(dec, d); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := dec.Token() // 消费 '}'。
+	return err
+}
+
+func skipComposite(dec *json.Decoder, open json.Delim) error {
+	if open == '{' {
+		return scanObjectKeys(dec)
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			if err := skipComposite(dec, d); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := dec.Token() // 消费 ']'。
+	return err
+}
+
+func (h *Handler) extractRateLimitKey(r *http.Request) (string, error) {
+	return config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), h.cfg.TrustedProxyCIDRs)
+}
+
+func (h *Handler) ensureFormCookie(w http.ResponseWriter, r *http.Request) (string, error) {
+	if val, ok := singleCookieValue(r, cookieForm); ok && model.ValidateBase64URL32(val) {
+		return val, nil
+	}
+	var b [32]byte
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
+		return "", err
+	}
+	val := base64.RawURLEncoding.EncodeToString(b[:])
+	h.setHostCookie(w, cookieForm, val, h.clock().UTC().Unix()+model.FlowTTL)
+	return val, nil
+}
+
+func (h *Handler) storeOnceSecret(sessionID int64, clientID, secret string) (string, error) {
+	var b [24]byte
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
+		return "", err
+	}
+	handle := base64.RawURLEncoding.EncodeToString(b[:])
+	now := h.clock().UTC()
+
+	h.onceMu.Lock()
+	defer h.onceMu.Unlock()
+	for k, v := range h.onceSecrets {
+		if now.After(v.expiresAt) {
+			delete(h.onceSecrets, k)
+		}
+	}
+	// 超过 64 条上限时淘汰最早过期的条目，保证有界内存，见技术文档 §12.1。
+	for len(h.onceSecrets) >= maxOnceEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range h.onceSecrets {
+			if oldestKey == "" || v.expiresAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.expiresAt
+			}
+		}
+		delete(h.onceSecrets, oldestKey)
+	}
+	h.onceSecrets[handle] = onceSecretEntry{
+		sessionID:    sessionID,
+		clientID:     clientID,
+		clientSecret: secret,
+		expiresAt:    now.Add(onceSecretTTL),
+	}
+	return handle, nil
+}
+
+func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID string) (string, bool) {
+	now := h.clock().UTC()
+	h.onceMu.Lock()
+	defer h.onceMu.Unlock()
+	entry, ok := h.onceSecrets[handle]
+	if !ok {
+		return "", false
+	}
+	delete(h.onceSecrets, handle)
+	if now.After(entry.expiresAt) || entry.sessionID != sessionID || entry.clientID != clientID {
+		return "", false
+	}
+	return entry.clientSecret, true
+}
+
+func writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMode bool) bool {
+	var rlErr *service.RateLimitError
+	if errors.As(err, &rlErr) {
+		w.Header().Set("Retry-After", strconv.FormatInt(rlErr.RetryAfterSeconds, 10))
+		if jsonMode {
+			writeJSON(w, http.StatusTooManyRequests, true, map[string]string{"error": "rate_limited"})
+		} else {
+			http.Error(w, "请求过于频繁，请稍后重试", http.StatusTooManyRequests)
+		}
+		return true
+	}
+	if errors.Is(err, service.ErrBcryptBusy) {
+		w.Header().Set("Retry-After", "2")
+		if jsonMode {
+			writeJSON(w, http.StatusServiceUnavailable, true, map[string]string{"error": "temporarily_unavailable"})
+		} else {
+			http.Error(w, "服务繁忙，请稍后重试", http.StatusServiceUnavailable)
+		}
+		return true
+	}
+	return false
+}

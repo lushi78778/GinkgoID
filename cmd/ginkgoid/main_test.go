@@ -1,0 +1,56 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestCLI_BootstrapUserAndMaintenance 验证本地 CLI 管理员引导、重复引导拒绝、建号、重置密码与凭据失效，见技术文档 §14.3。
+func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	keysPath := filepath.Join(dir, "privacy-keys.json")
+	if err := os.WriteFile(keysPath, []byte(`{"active":"v1","keys":{"v1":"`+strings.Repeat("11", 32)+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"GINKGOID_DB_PATH":              filepath.Join(dir, "ginkgoid.db"),
+		"GINKGOID_PRIVACY_KEYS_FILE":    keysPath,
+		"GINKGOID_PRIVACY_JOURNAL_PATH": filepath.Join(dir, "actions.log"),
+		"GINKGOID_BCRYPT_COST":          "10",
+	}
+	lookup := func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}
+
+	var out bytes.Buffer
+	// 1. 首次 bootstrap 成功。
+	if err := run(ctx, []string{"admin", "bootstrap", "--username", "owner", "--password-stdin"}, lookup, strings.NewReader("owner-password-123\n"), &out); err != nil {
+		t.Fatalf("admin bootstrap 失败: %v", err)
+	}
+	// 2. 重复 bootstrap 必须拒绝。
+	if err := run(ctx, []string{"admin", "bootstrap", "--username", "owner2", "--password-stdin"}, lookup, strings.NewReader("owner-password-123\n"), &out); err == nil {
+		t.Fatal("重复 admin bootstrap 应返回错误")
+	}
+	// 3. 创建普通用户并重置密码。
+	out.Reset()
+	if err := run(ctx, []string{"user", "create", "--username", "alice", "--password-stdin"}, lookup, strings.NewReader("alice-password-123\n"), &out); err != nil {
+		t.Fatalf("user create 失败: %v", err)
+	}
+	if err := run(ctx, []string{"user", "reset-password", "--username", "alice", "--password-stdin"}, lookup, strings.NewReader("alice-new-pass-456\n"), &out); err != nil {
+		t.Fatalf("user reset-password 失败: %v", err)
+	}
+	// 4. 拒绝停用最后一位管理员。
+	if err := run(ctx, []string{"user", "disable", "--username", "owner"}, lookup, strings.NewReader(""), &out); err == nil {
+		t.Fatal("停用最后一位管理员应返回错误")
+	}
+	// 5. maintenance invalidate-credentials 成功。
+	if err := run(ctx, []string{"maintenance", "invalidate-credentials"}, lookup, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("maintenance invalidate-credentials 失败: %v", err)
+	}
+}

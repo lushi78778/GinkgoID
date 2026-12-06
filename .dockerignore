@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+secrets/
+data/
+privacy-state/
+backups/
+*.db
+*.db-*

@@ -1,0 +1,30 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
+
+## [v1.0.0] - 2026-12-06
+
+### Added
+- **基础层 (`internal/model`, `internal/config`, `internal/oidc`, `internal/journal`, `internal/mailer`)**：
+  - 领域实体、协议 TTL 常量、用户名/密码/邮箱/回调 URI/scope 纯值校验与隐私 HMAC 指纹派生。
+  - 全量环境变量解析与校验、版本化隐私密钥环加载、IPv4/IPv6 `/64` 可信代理限流来源提取。
+  - 无状态 RS256 ID Token 签发、PKCS#8 私钥与 SPKI 公钥校验、RFC 7638 JWK `kid` 指纹计算与去重排序 JWKS、PKCE S256 校验。
+  - 独立处置日志 `/privacy-state/actions.log` 的跨进程 `flock` 互斥、追加式 JSONL 写入、文件与目录 `fsync` 及待重放记录读取。
+  - 标准库隐式 TLS SMTP 发信传输，防 SMTP 换行头注入。
+- **持久化层 (`internal/store`)**：
+  - 内置 `001_init.sql` 与 `002_email.sql` STRICT 迁移脚本、WAL 模式与 `foreign_keys`/`busy_timeout`/`synchronous=FULL` 校验。
+  - `BEGIN IMMEDIATE` 事务封装、授权码单次条件消费、刷新令牌单活跃约束与轮换/重用墓碑、固定窗口限流计数、周期清理与全量凭据失效。
+- **业务服务层 (`internal/service`)**：
+  - `AccountService`、`SessionService`、`EmailVerificationService`、`ClientService`、`AuthorizationService`、`TokenService`、`MaintenanceService`。
+  - 完整 Authorization Code Flow + PKCE S256、RS256 ID Token、opaque Access/Refresh Token 轮换与重用检测、UserInfo、普通账户 30 天滑动会话、管理员 8 小时固定会话与 5 分钟密码确认窗口、浏览器级显式登出、必需邮箱验证与换绑处置、同意证据留存与撤回、启动前日志重放与策略校正。
+- **Web 与 HTTP 适配层 (`web`, `internal/handler`, `internal/router`)**：
+  - `embed.FS` 内嵌 HTML 模板、同源样式与 Web Locks API 浏览器关联初始化脚本。
+  - Discovery、JWKS、`/authorize`、`/authorize/resume`、`/token`、`/userinfo`、浏览器交互页、管理后台及严格 JSON（拒绝重复键与未知字段）同源管理 API。
+- **入口 CLI 与发布产物 (`cmd/ginkgoid`, `Dockerfile`, `compose.yaml`, `compose.email.yaml`, `.env.example`, `revive.toml`)**：
+  - 支持 `serve`、`admin bootstrap/transfer`、`user create/reset-password/revoke-sessions/disable/revoke-rp/delete`、`maintenance invalidate-credentials`。
+  - 非 root 只读容器镜像定义与 SQLite 独立卷挂载配置。
+
+### Security
+- 所有敏感凭据（会话、授权码、Access/Refresh Token、RP secret、邮箱挑战）仅持久化 SHA-256 摘要或 HMAC，不记录明文至日志。
+- 授权码重放（RFC 6749 §4.1.2）与刷新令牌轮换重用（RFC 9700 §4.14.2）均在同一事务内撤销同次授权全部派生凭据并先提交后再返回 `invalid_grant`。
+- 强制同源 `Origin`/`Referer` 校验与作用域隔离的 HMAC-SHA256 CSRF，纯同源页面与跨源回调页分别配置对应 CSP。

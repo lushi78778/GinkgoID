@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1>RP 管理</h1>
+<p><a href="/account">返回我的账户</a> · <a href="/admin/reauth">重新确认管理员密码</a></p>
+{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
+
+<h2>已登记站点</h2>
+{{if .Clients}}
+<table>
+  <thead><tr><th>名称</th><th>Client ID</th><th>状态</th></tr></thead>
+  <tbody>
+  {{range .Clients}}
+    <tr>
+      <td><a href="/admin/clients/{{.ClientID}}">{{.Name}}</a></td>
+      <td><code>{{.ClientID}}</code></td>
+      <td>{{if .DisabledAt}}已停用{{else}}启用中{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+  <p class="muted">尚未登记任何 RP。</p>
+{{end}}
+
+<h2>新增 RP</h2>
+<form method="post" action="/admin/clients">
+  <input type="hidden" name="csrf" value="{{.CreateCSRF}}">
+  <label>站点名称 <input type="text" name="name" required></label>
+  <label>回调 URI（每行一条绝对 HTTPS 地址） <textarea name="redirect_uris" rows="3" required></textarea></label>
+  <label>用途说明 <input type="text" name="purpose"></label>
+  <label>联系渠道 <input type="text" name="contact"></label>
+  <label>隐私规则链接 <input type="text" name="privacy_policy_url"></label>
+  <label>附加允许邮箱域（逗号分隔，留空沿用全局） <input type="text" name="allowed_email_domains"></label>
+  <label><input type="checkbox" name="separate_handler" value="on"> 独立个人信息处理者</label>
+  <button type="submit">创建 RP</button>
+</form>
+{{/* 同源管理 API CSRF 令牌，仅向已认证管理员页面输出。 */}}
+<p class="muted">管理 API CSRF：<code>{{.APICSRF}}</code></p>
+{{end}}

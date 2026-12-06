@@ -1,0 +1,46 @@
+{{define "content"}}
+<h1>我的账户</h1>
+<p>当前用户名：<strong>{{.Username}}</strong> · 不可变标识 <code>{{.Subject}}</code></p>
+<p>已验证邮箱：{{if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}} · <a href="/account/email">管理邮箱</a></p>
+{{if .IsAdmin}}<p><a href="/admin/clients">进入 RP 管理后台</a></p>{{end}}
+
+<h2>修改用户名</h2>
+<form method="post" action="/account/username">
+  <input type="hidden" name="csrf" value="{{.RenameCSRF}}">
+  <input type="hidden" name="current_username" value="{{.Username}}">
+  <label>新用户名 <input type="text" name="username" required></label>
+  <label>当前密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+  <button type="submit">保存新用户名</button>
+</form>
+
+<h2>已授权站点</h2>
+{{if .Consents}}
+<table>
+  <thead><tr><th>站点</th><th>在线范围</th><th>离线访问</th><th>操作</th></tr></thead>
+  <tbody>
+  {{range .Consents}}
+    <tr>
+      <td>{{.ClientName}}</td>
+      <td><code>{{.OnlineScope}}</code></td>
+      <td>{{if .HasActiveOffline}}已授权{{else}}无{{end}}</td>
+      <td>
+        <form method="post" action="/account/consents/{{.ClientID}}/revoke">
+          <input type="hidden" name="csrf" value="{{.RevokeCSRF}}">
+          <button type="submit" class="danger">一键撤回</button>
+        </form>
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+  <p class="muted">暂无有效站点授权。</p>
+{{end}}
+
+<h2>账号退出与注销</h2>
+<p class="muted">如需查阅个人数据副本或注销账号，请通过<a href="/privacy">个人信息处理规则</a>公布的联系渠道提交申请。</p>
+<form method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+  <button type="submit" class="secondary">退出当前浏览器全部会话</button>
+</form>
+{{end}}

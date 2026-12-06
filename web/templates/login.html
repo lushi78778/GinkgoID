@@ -1,0 +1,26 @@
+{{define "content"}}
+<h1>登录 GinkgoID</h1>
+{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
+{{if .NeedBrowserInit}}
+  <p class="notice">正在初始化安全浏览器关联，请稍候（需要启用同源脚本与 Cookie）…</p>
+{{else}}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{/* 仅在服务端确认了授权流程时渲染句柄，回调参数由服务端快照读取。 */}}
+    {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+    <label>用户名 <input type="text" name="username" autocomplete="username" required></label>
+    <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit">登录</button>
+  </form>
+  {{if .AllowRegistration}}
+    <p><a href="/register{{if .Tx}}?tx={{.Tx}}{{end}}">没有账号？前往注册</a></p>
+  {{end}}
+  {{if .LogoutCSRF}}
+    <hr>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+      <button type="submit" class="secondary">退出当前浏览器全部会话</button>
+    </form>
+  {{end}}
+{{end}}
+{{end}}

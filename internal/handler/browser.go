@@ -1,0 +1,927 @@
+package handler
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+
+	"github.com/lushi78778/GinkgoID/internal/model"
+	"github.com/lushi78778/GinkgoID/internal/service"
+)
+
+// Home 渲染公开首页（含备案号与协议/隐私规则链接），无需登录或 Cookie，见技术文档 §6.5、§18.6。
+func (h *Handler) Home(w http.ResponseWriter, _ *http.Request) {
+	h.renderPage(w, http.StatusOK, "home.html", cspSameOrigin, map[string]any{"Title": "首页"})
+}
+
+// Terms 渲染公开账号服务协议页面。
+func (h *Handler) Terms(w http.ResponseWriter, _ *http.Request) {
+	h.renderPage(w, http.StatusOK, "terms.html", cspSameOrigin, map[string]any{"Title": "账号服务协议"})
+}
+
+// Privacy 渲染公开个人信息处理规则页面。
+func (h *Handler) Privacy(w http.ResponseWriter, _ *http.Request) {
+	h.renderPage(w, http.StatusOK, "privacy.html", cspSameOrigin, map[string]any{"Title": "个人信息处理规则"})
+}
+
+// Static 提供内嵌的同源静态资源（app.css 与 browser-init.js），见技术文档 §6.5。
+func (h *Handler) Static(w http.ResponseWriter, r *http.Request) {
+	asset := r.PathValue("asset")
+	var contentType string
+	switch asset {
+	case "app.css":
+		contentType = "text/css; charset=utf-8"
+	case "browser-init.js":
+		contentType = "application/javascript; charset=utf-8"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := fs.ReadFile(h.cfg.WebFS, path.Join("static", asset))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// BrowserInit 处理同源脚本发起的 POST /browser/init，建立或复用浏览器关联 Cookie，见技术文档 §11.3。
+func (h *Handler) BrowserInit(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) || r.Header.Get("X-Ginkgo-Browser-Init") != "1" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var buf [1]byte
+	if n, err := r.Body.Read(buf[:]); n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+		http.Error(w, "invalid_request", http.StatusBadRequest)
+		return
+	}
+	existing, _ := singleCookieValue(r, cookieBrowser)
+	res, err := h.cfg.Services.Session.EnsureBrowser(r.Context(), existing)
+	if err != nil {
+		h.logger.Error("初始化浏览器关联失败", "err", err)
+		http.Error(w, "temporarily_unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if res.NewCredential != "" {
+		h.setHostCookie(w, cookieBrowser, res.NewCredential, res.ExpiresAt)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// LoginGet 渲染登录页；缺少有效浏览器关联时下发初始化脚本，否则签发绑定浏览器与代数的登录 CSRF，见技术文档 §6.5。
+func (h *Handler) LoginGet(w http.ResponseWriter, r *http.Request) {
+	q, err := parseSingleQuery(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "查询参数非法")
+		return
+	}
+	tx := q["tx"]
+	var formOrFlowKey string
+	if tx != "" {
+		if !model.ValidateBase64URL32(tx) {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程句柄无效")
+			return
+		}
+		fc, ok := singleCookieValue(r, cookieFlowPrefix+tx)
+		if !ok {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "缺少授权流程 Cookie")
+			return
+		}
+		if _, err := h.cfg.Services.Authorization.InspectAuthorization(r.Context(), service.FlowInput{Tx: tx, FlowCookie: fc}); err != nil {
+			clearHostCookie(w, cookieFlowPrefix+tx)
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用")
+			return
+		}
+		formOrFlowKey = fc
+	}
+
+	bCred, ok := singleCookieValue(r, cookieBrowser)
+	if !ok {
+		h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirectInit, map[string]any{
+			"Title":           "登录",
+			"Tx":              tx,
+			"NeedBrowserInit": true,
+		})
+		return
+	}
+	browser, err := h.cfg.Services.Session.ResolveBrowser(r.Context(), bCred)
+	if err != nil {
+		h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirectInit, map[string]any{
+			"Title":           "登录",
+			"Tx":              tx,
+			"NeedBrowserInit": true,
+		})
+		return
+	}
+	if formOrFlowKey == "" {
+		var err error
+		formOrFlowKey, err = h.ensureFormCookie(w, r)
+		if err != nil {
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
+			return
+		}
+	}
+
+	genStr := strconv.FormatInt(browser.Generation, 10)
+	bHash := model.HashCredential(bCred)
+	loginCSRF := computeCSRF(formOrFlowKey, "POST", "/login", tx, string(bHash[:]), genStr)
+	logoutCSRF := computeCSRF(bCred, "POST", "/logout", genStr)
+	h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirect, map[string]any{
+		"Title":      "登录",
+		"Tx":         tx,
+		"CSRF":       loginCSRF,
+		"LogoutCSRF": logoutCSRF,
+	})
+}
+
+// LoginPost 处理 POST /login 凭据提交并设置会话 Cookie，见技术文档 §6.5。
+func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	bCred, ok := singleCookieValue(r, cookieBrowser)
+	if !ok {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "缺少浏览器关联 Cookie")
+		return
+	}
+	browser, err := h.cfg.Services.Session.ResolveBrowser(r.Context(), bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "浏览器关联已过期")
+		return
+	}
+
+	tx := form["tx"]
+	var formOrFlowKey, flowCookie string
+	if tx != "" {
+		if !model.ValidateBase64URL32(tx) {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程句柄无效")
+			return
+		}
+		fc, ok := singleCookieValue(r, cookieFlowPrefix+tx)
+		if !ok {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "缺少授权流程 Cookie")
+			return
+		}
+		flowCookie = fc
+		formOrFlowKey = fc
+	} else {
+		fk, ok := singleCookieValue(r, cookieForm)
+		if !ok {
+			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "缺少表单 Cookie")
+			return
+		}
+		formOrFlowKey = fk
+	}
+
+	genStr := strconv.FormatInt(browser.Generation, 10)
+	bHash := model.HashCredential(bCred)
+	if !verifyCSRF(form["csrf"], formOrFlowKey, "POST", "/login", tx, string(bHash[:]), genStr) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+		return
+	}
+	curSess, _ := singleCookieValue(r, cookieSession)
+
+	res, err := h.cfg.Services.Account.Login(r.Context(), service.LoginInput{
+		Username:          form["username"],
+		Password:          form["password"],
+		BrowserCredential: bCred,
+		ExpectedGen:       browser.Generation,
+		CurrentSession:    curSess,
+		Tx:                tx,
+		FlowCookie:        flowCookie,
+		RateLimitKey:      rlKey,
+	})
+	if err != nil {
+		if writeRateLimitOrBusy(w, err, false) {
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrInvalidCredentials):
+			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码无效")
+		case errors.Is(err, service.ErrFlowUnavailable):
+			if tx != "" {
+				clearHostCookie(w, cookieFlowPrefix+tx)
+			}
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用")
+		case errors.Is(err, service.ErrConsentChanged):
+			h.renderLocalError(w, http.StatusConflict, "consent_changed", "浏览器登录状态已变化，请重新打开登录页")
+		default:
+			h.logger.Error("登录内部错误", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
+		return
+	}
+
+	if res.NewCredential != "" {
+		h.setHostCookie(w, cookieSession, res.NewCredential, res.ExpiresAt)
+	}
+	if res.BrowserExpiresAt > 0 && !res.SetupOnly {
+		h.setHostCookie(w, cookieBrowser, bCred, res.BrowserExpiresAt)
+	}
+	if res.SetupOnly {
+		dest := "/account/email"
+		if tx != "" {
+			dest += "?tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return
+	}
+	if tx != "" {
+		http.Redirect(w, r, "/authorize/resume?tx="+url.QueryEscape(tx), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}
+
+// RegisterGet 渲染自助注册页（注册关闭时返回 403），见技术文档 §6.5 与 §18.4。
+func (h *Handler) RegisterGet(w http.ResponseWriter, r *http.Request) {
+	if !h.cfg.AllowRegistration {
+		h.renderLocalError(w, http.StatusForbidden, "registration_closed", "当前已关闭自助注册")
+		return
+	}
+	q, err := parseSingleQuery(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "查询参数非法")
+		return
+	}
+	tx := q["tx"]
+	var key string
+	if tx != "" {
+		if !model.ValidateBase64URL32(tx) {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程句柄无效")
+			return
+		}
+		fc, ok := singleCookieValue(r, cookieFlowPrefix+tx)
+		if !ok {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "缺少授权流程 Cookie")
+			return
+		}
+		key = fc
+	} else {
+		var err error
+		key, err = h.ensureFormCookie(w, r)
+		if err != nil {
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
+			return
+		}
+	}
+
+	notice := ""
+	if q["ch"] != "" {
+		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成填写。"
+	}
+	h.renderPage(w, http.StatusOK, "register.html", cspSameOrigin, map[string]any{
+		"Title":          "注册",
+		"Tx":             tx,
+		"EmailChallenge": q["ch"],
+		"Notice":         notice,
+		"EmailCSRF":      computeCSRF(key, "POST", "/register/email", tx),
+		"CSRF":           computeCSRF(key, "POST", "/register", tx),
+	})
+}
+
+// RegisterEmailPost 处理 POST /register/email 发送注册邮箱验证码并 PRG 303 回跳，见技术文档 §18.4。
+func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
+	if !h.cfg.AllowRegistration {
+		h.renderLocalError(w, http.StatusForbidden, "registration_closed", "当前已关闭自助注册")
+		return
+	}
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	tx := form["tx"]
+	key, ok := h.resolveFormOrFlowKey(r, tx)
+	if !ok || !verifyCSRF(form["csrf"], key, "POST", "/register/email", tx) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+		return
+	}
+	res, err := h.cfg.Services.Email.SendRegistrationEmail(r.Context(), service.SendEmailInput{
+		Email:         form["email"],
+		Purpose:       model.EmailPurposeRegister,
+		FlowOrFormKey: key,
+		Tx:            tx,
+		RateLimitKey:  rlKey,
+	})
+	if err != nil {
+		if writeRateLimitOrBusy(w, err, false) {
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrMailerUnavailable):
+			h.renderLocalError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "邮件发送服务暂不可用")
+		case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed), errors.Is(err, service.ErrFlowUnavailable):
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱地址或请求状态不合法")
+		default:
+			h.logger.Error("发送注册验证码失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
+		return
+	}
+	if tx == "" {
+		h.setHostCookie(w, cookieForm, key, h.clock().UTC().Unix()+model.FlowTTL)
+	}
+	dest := "/register?ch=" + url.QueryEscape(res.Challenge)
+	if tx != "" {
+		dest += "&tx=" + url.QueryEscape(tx)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// RegisterPost 处理 POST /register 完成账户创建并 303 到登录页，见技术文档 §6.5 与 §18.4。
+func (h *Handler) RegisterPost(w http.ResponseWriter, r *http.Request) {
+	if !h.cfg.AllowRegistration {
+		h.renderLocalError(w, http.StatusForbidden, "registration_closed", "当前已关闭自助注册")
+		return
+	}
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	tx := form["tx"]
+	key, ok := h.resolveFormOrFlowKey(r, tx)
+	if !ok || !verifyCSRF(form["csrf"], key, "POST", "/register", tx) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+		return
+	}
+	err = h.cfg.Services.Account.Register(r.Context(), service.RegisterInput{
+		Username:       form["username"],
+		Password:       form["password"],
+		EmailChallenge: form["email_challenge"],
+		EmailCode:      form["email_code"],
+		AcceptTerms:    form["accept_terms"] == "on",
+		AgeConfirm:     form["age_confirm"] == "on",
+		FlowOrFormKey:  key,
+		Tx:             tx,
+		RateLimitKey:   rlKey,
+	})
+	if err != nil {
+		if writeRateLimitOrBusy(w, err, false) {
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrUsernameUnavailable):
+			h.renderLocalError(w, http.StatusConflict, "username_unavailable", "用户名不可用")
+		case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed):
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "注册信息或邮箱验证码无效")
+		default:
+			h.logger.Error("自助注册失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
+		return
+	}
+	dest := "/login"
+	if tx != "" {
+		dest += "?tx=" + url.QueryEscape(tx)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// ConsentGet 渲染同意页并签发绑定告知版本、规则版本、修订号和范围的表单 CSRF，见技术文档 §6.5 与 §12.2。
+func (h *Handler) ConsentGet(w http.ResponseWriter, r *http.Request) {
+	q, err := parseSingleQuery(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "查询参数非法")
+		return
+	}
+	tx := q["tx"]
+	flowCookie, ok := h.resolveFlowCookie(r, tx)
+	if !ok {
+		h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用")
+		return
+	}
+	sessCred, bCred, sess, ok := h.resolveFormalSessionOrRedirect(w, r, tx)
+	if !ok {
+		return
+	}
+	_ = sess
+	view, err := h.cfg.Services.Authorization.InspectAuthorization(r.Context(), service.FlowInput{
+		Tx: tx, FlowCookie: flowCookie, SessionCredential: sessCred, BrowserCredential: bCred,
+	})
+	if errors.Is(err, service.ErrFlowUnavailable) {
+		clearHostCookie(w, cookieFlowPrefix+tx)
+		h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程已失效")
+		return
+	}
+	if err != nil {
+		h.logger.Error("读取同意上下文失败", "err", err)
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		return
+	}
+	csrf := computeCSRF(sessCred, "POST", "/consent", tx,
+		strconv.FormatInt(view.NoticeVersion, 10), view.PolicyVersion,
+		strconv.FormatInt(view.ConsentRevision, 10), view.RequestedScope)
+	h.renderPage(w, http.StatusOK, "consent.html", cspCrossRedirect, map[string]any{
+		"Title": "授权确认",
+		"Flow":  view,
+		"CSRF":  csrf,
+	})
+}
+
+// ConsentPost 处理 POST /consent 提交用户同意或拒绝决定，见技术文档 §6.5 与 §9.4。
+func (h *Handler) ConsentPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	tx := form["tx"]
+	flowCookie, ok := h.resolveFlowCookie(r, tx)
+	if !ok {
+		h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用")
+		return
+	}
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		http.Redirect(w, r, "/login?tx="+url.QueryEscape(tx), http.StatusSeeOther)
+		return
+	}
+	noticeVer, err1 := strconv.ParseInt(form["snapshot_notice_version"], 10, 64)
+	rev, err2 := strconv.ParseInt(form["snapshot_revision"], 10, 64)
+	if err1 != nil || err2 != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单快照参数非法")
+		return
+	}
+	if !verifyCSRF(form["csrf"], sessCred, "POST", "/consent", tx,
+		form["snapshot_notice_version"], form["snapshot_policy_version"],
+		form["snapshot_revision"], form["snapshot_scope"]) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+
+	step, err := h.cfg.Services.Authorization.DecideConsent(r.Context(), service.ConsentInput{
+		Tx:                tx,
+		FlowCookie:        flowCookie,
+		SessionCredential: sessCred,
+		BrowserCredential: bCred,
+		Decision:          form["decision"],
+		OfflineDecision:   form["offline_decision"],
+		SnapshotNoticeVer: noticeVer,
+		SnapshotPolicyVer: form["snapshot_policy_version"],
+		SnapshotRevision:  rev,
+		SnapshotScope:     form["snapshot_scope"],
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrUnauthenticated):
+			http.Redirect(w, r, "/login?tx="+url.QueryEscape(tx), http.StatusSeeOther)
+		case errors.Is(err, service.ErrConsentChanged):
+			clearHostCookie(w, cookieFlowPrefix+tx)
+			h.renderLocalError(w, http.StatusConflict, "consent_changed", "告知或授权状态已变化，请从目标站点重新发起登录")
+		case errors.Is(err, service.ErrFlowUnavailable):
+			clearHostCookie(w, cookieFlowPrefix+tx)
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程已失效")
+		case errors.Is(err, service.ErrInvalidInput):
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "提交参数无效")
+		default:
+			h.logger.Error("处理同意决定失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
+		return
+	}
+	h.applyAuthorizationStep(w, r, step, tx)
+}
+
+// AccountGet 渲染当前登录账户页，触发普通账户条件滑动续期，见技术文档 §6.5 与 §11.1。
+func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
+	sessCred, bCred, sess, ok := h.resolveFormalSessionOrRedirect(w, r, "")
+	if !ok {
+		return
+	}
+	emailView, err := h.cfg.Services.Email.CurrentUserEmail(r.Context(), sessCred, bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "读取邮箱状态失败")
+		return
+	}
+	consents, err := h.cfg.Services.Authorization.ListActiveConsents(r.Context(), sessCred, bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "读取已授权站点失败")
+		return
+	}
+
+	type consentRow struct {
+		service.UserConsentView
+		RevokeCSRF string
+	}
+	rows := make([]consentRow, 0, len(consents))
+	for _, c := range consents {
+		rows = append(rows, consentRow{
+			UserConsentView: c,
+			RevokeCSRF:      computeCSRF(sessCred, "POST", "/account/consents/revoke", c.ClientID),
+		})
+	}
+	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
+	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin, map[string]any{
+		"Title":      "我的账户",
+		"Username":   sess.Username,
+		"Subject":    sess.Subject,
+		"IsAdmin":    sess.IsAdmin,
+		"Email":      emailView,
+		"Consents":   rows,
+		"RenameCSRF": computeCSRF(sessCred, "POST", "/account/username", sess.Username),
+		"LogoutCSRF": computeCSRF(bCred, "POST", "/logout", genStr),
+	})
+}
+
+// AccountUsernamePost 处理 POST /account/username 修改用户名，见技术文档 §6.5 与 §8.1。
+func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "请先登录")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	if !verifyCSRF(form["csrf"], sessCred, "POST", "/account/username", form["current_username"]) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+		return
+	}
+	err = h.cfg.Services.Account.ChangeUsername(r.Context(), service.ChangeUsernameInput{
+		SessionCredential: sessCred,
+		BrowserCredential: bCred,
+		CurrentUsername:   form["current_username"],
+		NewUsername:       form["username"],
+		CurrentPassword:   form["current_password"],
+		RateLimitKey:      rlKey,
+	})
+	if err != nil {
+		if writeRateLimitOrBusy(w, err, false) {
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
+			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
+		case errors.Is(err, service.ErrUsernameUnavailable):
+			h.renderLocalError(w, http.StatusConflict, "username_unavailable", "用户名已被占用或不可用")
+		case errors.Is(err, service.ErrConsentChanged):
+			h.renderLocalError(w, http.StatusConflict, "consent_changed", "表单已过时，请刷新账户页重试")
+		default:
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "用户名格式不合法")
+		}
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}
+
+// AccountRevokeConsentPost 处理 POST /account/consents/{client_id}/revoke 撤回指定 RP 授权，见技术文档 §6.5。
+func (h *Handler) AccountRevokeConsentPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "请先登录")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	clientID := r.PathValue("client_id")
+	if !verifyCSRF(form["csrf"], sessCred, "POST", "/account/consents/revoke", clientID) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+	err = h.cfg.Services.Authorization.RevokeClientConsent(r.Context(), service.RevokeConsentInput{
+		SessionCredential: sessCred,
+		BrowserCredential: bCred,
+		ClientID:          clientID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrUnauthenticated):
+			h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效")
+		case errors.Is(err, service.ErrClientNotFound):
+			h.renderLocalError(w, http.StatusNotFound, "client_not_found", "客户端不存在")
+		default:
+			h.logger.Error("撤回授权失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		}
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}
+
+// AccountEmailGet 渲染首次邮箱绑定或换绑表单（支持正式会话与 setup_only 会话），见技术文档 §18.4。
+func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	sess, err := h.cfg.Services.Session.ResolveSession(r.Context(), sessCred, bCred, true)
+	if err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if sess.Renewed {
+		h.setHostCookie(w, cookieSession, sessCred, sess.ExpiresAt)
+	}
+	q, err := parseSingleQuery(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "查询参数非法")
+		return
+	}
+	tx := q["tx"]
+	var key string
+	if tx != "" {
+		fc, ok := h.resolveFlowCookie(r, tx)
+		if !ok {
+			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用")
+			return
+		}
+		key = fc
+	} else {
+		key, err = h.ensureFormCookie(w, r)
+		if err != nil {
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
+			return
+		}
+	}
+	emailView, err := h.cfg.Services.Email.CurrentUserEmail(r.Context(), sessCred, bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "读取邮箱状态失败")
+		return
+	}
+	notice := ""
+	if q["ch"] != "" {
+		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成确认。"
+	}
+	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
+	h.renderPage(w, http.StatusOK, "account_email.html", cspSameOrigin, map[string]any{
+		"Title":          "邮箱管理",
+		"Email":          emailView,
+		"Tx":             tx,
+		"EmailChallenge": q["ch"],
+		"Notice":         notice,
+		"SendCSRF":       computeCSRF(key, "POST", "/account/email", "send", tx),
+		"ConfirmCSRF":    computeCSRF(sessCred, "POST", "/account/email", "confirm", tx),
+		"LogoutCSRF":     computeCSRF(bCred, "POST", "/logout", genStr),
+	})
+}
+
+// AccountEmailPost 处理 POST /account/email 的发送验证码或确认绑定/换绑操作，见技术文档 §18.4。
+func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "请先登录")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	tx := form["tx"]
+	key, ok := h.resolveFormOrFlowKey(r, tx)
+	if !ok {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "缺少表单或流程 Cookie")
+		return
+	}
+
+	switch form["action"] {
+	case "send":
+		if !verifyCSRF(form["csrf"], key, "POST", "/account/email", "send", tx) {
+			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+			return
+		}
+		rlKey, err := h.extractRateLimitKey(r)
+		if err != nil {
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+			return
+		}
+		res, err := h.cfg.Services.Email.SendBindEmail(r.Context(), service.SendEmailInput{
+			Email:             form["email"],
+			Purpose:           model.EmailPurposeBind,
+			FlowOrFormKey:     key,
+			Tx:                tx,
+			SessionCredential: sessCred,
+			BrowserCredential: bCred,
+			CurrentPassword:   form["current_password"],
+			RateLimitKey:      rlKey,
+		})
+		if err != nil {
+			if writeRateLimitOrBusy(w, err, false) {
+				return
+			}
+			switch {
+			case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
+				h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
+			case errors.Is(err, service.ErrMailerUnavailable):
+				h.renderLocalError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "邮件发送服务暂不可用")
+			default:
+				h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱地址或请求不合法")
+			}
+			return
+		}
+		if tx == "" {
+			h.setHostCookie(w, cookieForm, key, h.clock().UTC().Unix()+model.FlowTTL)
+		}
+		dest := "/account/email?ch=" + url.QueryEscape(res.Challenge)
+		if tx != "" {
+			dest += "&tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+
+	case "confirm":
+		if !verifyCSRF(form["csrf"], sessCred, "POST", "/account/email", "confirm", tx) {
+			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+			return
+		}
+		isRebind, err := h.cfg.Services.Email.ConfirmBindEmail(r.Context(), service.ConfirmBindEmailInput{
+			SessionCredential: sessCred,
+			BrowserCredential: bCred,
+			FlowOrFormKey:     key,
+			Tx:                tx,
+			Challenge:         form["email_challenge"],
+			Code:              form["email_code"],
+		})
+		if err != nil {
+			switch {
+			case errors.Is(err, service.ErrUnauthenticated):
+				h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效")
+			default:
+				h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱验证码或挑战无效")
+			}
+			return
+		}
+		clearHostCookie(w, cookieSession)
+		clearHostCookie(w, cookieForm)
+		dest := "/login"
+		if isRebind && tx != "" {
+			clearHostCookie(w, cookieFlowPrefix+tx)
+		} else if tx != "" {
+			dest += "?tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+
+	default:
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "不支持的操作")
+	}
+}
+
+// LogoutPost 处理 POST /logout 执行浏览器级全量登出并清除会话与交互 Cookie，见技术文档 §11.3。
+func (h *Handler) LogoutPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
+		return
+	}
+	bCred, ok := singleCookieValue(r, cookieBrowser)
+	if !ok {
+		h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "缺少浏览器关联 Cookie")
+		return
+	}
+	browser, err := h.cfg.Services.Session.ResolveBrowser(r.Context(), bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "浏览器关联无效")
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		return
+	}
+	genStr := strconv.FormatInt(browser.Generation, 10)
+	if !verifyCSRF(form["csrf"], bCred, "POST", "/logout", genStr) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		return
+	}
+
+	flowPairs := extractFlowPairs(r)
+	if err := h.cfg.Services.Session.Logout(r.Context(), service.LogoutInput{
+		BrowserCredential: bCred,
+		ExpectedGen:       browser.Generation,
+		UnboundFlows:      flowPairs,
+	}); err != nil {
+		if errors.Is(err, service.ErrConsentChanged) {
+			h.renderLocalError(w, http.StatusConflict, "consent_changed", "登出表单已过时，请刷新后重试")
+			return
+		}
+		h.logger.Error("执行登出失败", "err", err)
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		return
+	}
+
+	clearHostCookie(w, cookieSession)
+	clearHostCookie(w, cookieForm)
+	for _, fp := range flowPairs {
+		clearHostCookie(w, cookieFlowPrefix+fp.Tx)
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (h *Handler) resolveFlowCookie(r *http.Request, tx string) (string, bool) {
+	if !model.ValidateBase64URL32(tx) {
+		return "", false
+	}
+	return singleCookieValue(r, cookieFlowPrefix+tx)
+}
+
+func (h *Handler) resolveFormOrFlowKey(r *http.Request, tx string) (string, bool) {
+	if tx != "" {
+		return h.resolveFlowCookie(r, tx)
+	}
+	return singleCookieValue(r, cookieForm)
+}
+
+func (h *Handler) resolveFormalSessionOrRedirect(w http.ResponseWriter, r *http.Request, tx string) (string, string, service.SessionResult, bool) {
+	sessCred, ok1 := singleCookieValue(r, cookieSession)
+	bCred, ok2 := singleCookieValue(r, cookieBrowser)
+	if !ok1 || !ok2 {
+		dest := "/login"
+		if tx != "" {
+			dest += "?tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return "", "", service.SessionResult{}, false
+	}
+	sess, err := h.cfg.Services.Session.ResolveSession(r.Context(), sessCred, bCred, true)
+	if err != nil {
+		dest := "/login"
+		if tx != "" {
+			dest += "?tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return "", "", service.SessionResult{}, false
+	}
+	if sess.SetupOnly {
+		dest := "/account/email"
+		if tx != "" {
+			dest += "?tx=" + url.QueryEscape(tx)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return "", "", service.SessionResult{}, false
+	}
+	if sess.Renewed {
+		h.setHostCookie(w, cookieSession, sessCred, sess.ExpiresAt)
+	}
+	return sessCred, bCred, sess, true
+}

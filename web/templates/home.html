@@ -1,0 +1,10 @@
+{{define "content"}}
+<h1>GinkgoID 统一身份服务</h1>
+<p>GinkgoID 为已登记的服务端站点提供 OpenID Connect 统一登录与授权管理。</p>
+<p>
+  <a href="/login">登录账号</a>
+  {{if .AllowRegistration}} · <a href="/register">注册账号</a>{{end}}
+  · <a href="/account">我的账户</a>
+</p>
+<p class="muted">使用服务前请查阅<a href="/terms">账号服务协议</a>与<a href="/privacy">个人信息处理规则</a>。</p>
+{{end}}

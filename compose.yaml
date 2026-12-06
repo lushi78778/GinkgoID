@@ -1,0 +1,46 @@
+# compose.yaml
+services:
+  ginkgoid:
+    build: .
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    stop_grace_period: 20s
+    environment:
+      GINKGOID_ISSUER: "${GINKGOID_ISSUER:?请设置外网 HTTPS issuer}"
+      GINKGOID_ICP_RECORD_NUMBER: "${GINKGOID_ICP_RECORD_NUMBER:-}"
+      GINKGOID_PSB_RECORD_NUMBER: "${GINKGOID_PSB_RECORD_NUMBER:-}"
+      GINKGOID_TERMS_VERSION: "${GINKGOID_TERMS_VERSION:-local-draft}"
+      GINKGOID_PRIVACY_POLICY_VERSION: "${GINKGOID_PRIVACY_POLICY_VERSION:-local-draft}"
+      GINKGOID_PRIVACY_KEYS_FILE: /run/ginkgoid/privacy-keys.json
+      GINKGOID_PRIVACY_JOURNAL_PATH: /privacy-state/actions.log
+      GINKGOID_LISTEN_ADDR: ":8080"
+      GINKGOID_DB_PATH: /data/ginkgoid.db
+      GINKGOID_SIGNING_KEY_FILE: /run/ginkgoid/signing-key.pem
+      GINKGOID_ALLOW_REGISTRATION: "${GINKGOID_ALLOW_REGISTRATION:-false}"
+      GINKGOID_ENABLE_OFFLINE_ACCESS: "${GINKGOID_ENABLE_OFFLINE_ACCESS:-false}"
+      GINKGOID_TRUSTED_PROXY_CIDRS: "${GINKGOID_TRUSTED_PROXY_CIDRS:-}"
+    ports:
+      # 由宿主机的 HTTPS 入口转发，应用 HTTP 只监听宿主机回环端口。
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # SQLite 主文件、WAL 和 SHM 必须位于同一本地卷，不入镜像。
+      - ginkgoid-data:/data
+      - ginkgoid-privacy-state:/privacy-state
+      - type: bind
+        source: ./secrets/signing-key.pem
+        target: /run/ginkgoid/signing-key.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/privacy-keys.json
+        target: /run/ginkgoid/privacy-keys.json
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  ginkgoid-data:
+  ginkgoid-privacy-state:

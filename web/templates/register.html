@@ -1,0 +1,28 @@
+{{define "content"}}
+<h1>注册 GinkgoID 账号</h1>
+{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
+{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+
+<h2>第一步：获取邮箱验证码</h2>
+<p class="muted">注册前须验证邮箱。验证邮件由受托邮件服务投递，邮箱地址仅用于本服务准入，不会自动提供给接入站点。</p>
+<form method="post" action="/register/email">
+  <input type="hidden" name="csrf" value="{{.EmailCSRF}}">
+  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+  <label>邮箱地址 <input type="email" name="email" autocomplete="email" required></label>
+  <button type="submit" class="secondary">发送验证码</button>
+</form>
+
+<hr>
+<h2>第二步：填写账号信息</h2>
+<form method="post" action="/register">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+  <label>邮箱挑战句柄 <input type="text" name="email_challenge" value="{{.EmailChallenge}}" required></label>
+  <label>8 位邮箱验证码 <input type="text" name="email_code" autocomplete="one-time-code" required></label>
+  <label>用户名（3–32 位 ASCII 字母数字） <input type="text" name="username" autocomplete="username" required></label>
+  <label>密码（至少 12 个字符，不超过 72 字节） <input type="password" name="password" autocomplete="new-password" required></label>
+  <label><input type="checkbox" name="accept_terms" value="on" required> 我已阅读并同意<a href="/terms" target="_blank" rel="noopener noreferrer">账号服务协议</a>与<a href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a></label>
+  <label><input type="checkbox" name="age_confirm" value="on" required> 我确认已年满 14 周岁</label>
+  <button type="submit">完成注册</button>
+</form>
+{{end}}

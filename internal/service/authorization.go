@@ -1,0 +1,814 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"slices"
+
+	"github.com/lushi78778/GinkgoID/internal/model"
+	"github.com/lushi78778/GinkgoID/internal/oidc"
+	"github.com/lushi78778/GinkgoID/internal/store"
+)
+
+const maxConcurrentFlowCookies = 32
+
+// AuthorizationService 实现 OIDC Authorization Code Flow 校验、交互流程编排、同意证据与授权撤回，见技术文档 §6.2、§9.4。
+type AuthorizationService struct {
+	rt *sharedRuntime
+}
+
+// StartAuthorization 验证初次 GET /authorize 参数并评估会话与同意状态，直接签码、返回协议错误或创建流程，见 OIDC Core §3.1.2。
+func (s *AuthorizationService) StartAuthorization(ctx context.Context, in AuthorizationInput) (AuthorizationStep, error) {
+	now := s.rt.nowUnix()
+	if in.ClientID == "" || in.RedirectURI == "" {
+		return localErrorStep("invalid_request", "缺少 client_id 或 redirect_uri"), nil
+	}
+	client, err := s.rt.root.ClientByID(ctx, in.ClientID)
+	if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil {
+		return localErrorStep("invalid_request", "客户端不存在或已停用"), nil
+	}
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	if !hasRedirectURI(client.RedirectURIs, in.RedirectURI) || !s.isRedirectHostAllowed(in.RedirectURI) {
+		return localErrorStep("invalid_request", "redirect_uri 未登记或不在允许主机清单内"), nil
+	}
+	// Core §3.1.2.6：不支持的 response_mode 禁止重定向回回调地址。
+	if in.ResponseMode != "" && in.ResponseMode != "query" {
+		return localErrorStep("invalid_request", "不支持的 response_mode"), nil
+	}
+
+	// 以下为可信回调上的协议校验。
+	if in.RequestParam != "" {
+		return redirectErrorStep(in.RedirectURI, in.State, "request_not_supported", "不支持 request 参数"), nil
+	}
+	if in.RequestURIParam != "" {
+		return redirectErrorStep(in.RedirectURI, in.State, "request_uri_not_supported", "不支持 request_uri 参数"), nil
+	}
+	if in.RegistrationParam != "" {
+		return redirectErrorStep(in.RedirectURI, in.State, "registration_not_supported", "不支持 registration 参数"), nil
+	}
+	if in.IDTokenHint != "" {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "不支持 id_token_hint 参数"), nil
+	}
+	if in.Display != "" && in.Display != "page" {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "不支持的 display 参数"), nil
+	}
+	if in.ResponseType != "code" {
+		return redirectErrorStep(in.RedirectURI, in.State, "unsupported_response_type", "仅支持 response_type=code"), nil
+	}
+	if in.Scope == "" {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "缺少 scope 参数"), nil
+	}
+	rawScopes, err := model.ParseScopeList(in.Scope)
+	if err != nil || !slices.Contains(rawScopes, "openid") {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_scope", "scope 格式错误或缺少 openid"), nil
+	}
+	if in.CodeChallengeMethod != "S256" || !oidc.ValidateCodeChallenge(in.CodeChallenge) {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "必须使用合法的 PKCE S256 code_challenge"), nil
+	}
+	if in.State == "" || len(in.State) > 512 {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "state 缺失或过长"), nil
+	}
+	if (s.rt.opts.RequireNonce && in.Nonce == "") || len(in.Nonce) > 512 {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "nonce 缺失或过长"), nil
+	}
+	prompts, err := parsePromptTokens(in.Prompt)
+	if err != nil {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "prompt 参数非法"), nil
+	}
+	maxAge, err := ParseMaxAge(in.MaxAge)
+	if err != nil {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "max_age 参数非法"), nil
+	}
+
+	// §6.2：离线能力关闭或未显式带 prompt=consent 时忽略 offline_access。
+	allowOffline := s.rt.opts.EnableOfflineAccess && prompts["consent"]
+	effectiveScope := model.FilterKnownScopes(rawScopes, allowOffline)
+	onlineScope := model.RemoveScope(effectiveScope, "offline_access")
+	wantOffline := model.HasScope(effectiveScope, "offline_access")
+
+	sess, user, browser, sessErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
+	needLogin := false
+	needEmail := false
+	switch {
+	case errors.Is(sessErr, ErrUnauthenticated):
+		needLogin = true
+	case sessErr != nil:
+		return AuthorizationStep{}, sessErr
+	case sess.SetupOnly:
+		needEmail = true
+	case prompts["login"]:
+		needLogin = true
+	case maxAge != nil && (*maxAge == 0 || (now-sess.AuthTime) > *maxAge):
+		needLogin = true
+	}
+
+	if !needLogin && !needEmail {
+		emailErr := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, client.AllowedEmailDomains)
+		switch {
+		case errors.Is(emailErr, ErrEmailRequired):
+			needEmail = true
+		case errors.Is(emailErr, ErrEmailNotAllowed):
+			return redirectErrorStep(in.RedirectURI, in.State, "access_denied", "邮箱域不满足目标站点准入策略"), nil
+		case emailErr != nil:
+			return AuthorizationStep{}, emailErr
+		}
+	}
+
+	needConsent := prompts["consent"] || wantOffline
+	if !needLogin && !needEmail && !needConsent {
+		needConsent, err = s.consentRequired(ctx, s.rt.root, user.ID, client, onlineScope)
+		if err != nil {
+			return AuthorizationStep{}, err
+		}
+	}
+
+	// prompt=none 绝不创建流程，直接 303 返回协议错误或当场签码。
+	if prompts["none"] {
+		if needLogin {
+			return redirectErrorStep(in.RedirectURI, in.State, "login_required", "需要用户重新认证"), nil
+		}
+		if needEmail {
+			return redirectErrorStep(in.RedirectURI, in.State, "interaction_required", "需要完成邮箱验证"), nil
+		}
+		if needConsent {
+			return redirectErrorStep(in.RedirectURI, in.State, "consent_required", "需要用户授权同意"), nil
+		}
+	}
+
+	// 已满足全部认证、邮箱与在线同意且无需离线确认时，直接单事务签发授权码。
+	if !needLogin && !needEmail && !needConsent {
+		code, browserExp, err := s.issueDirectCode(ctx, client, sess, user, browser, in.RedirectURI, onlineScope, in.Nonce, in.CodeChallenge)
+		if err != nil {
+			return AuthorizationStep{}, err
+		}
+		return AuthorizationStep{
+			Kind:             StepRedirectCode,
+			RedirectURI:      in.RedirectURI,
+			Code:             code,
+			State:            in.State,
+			BrowserExpiresAt: browserExp,
+		}, nil
+	}
+
+	if in.FlowCookieCount >= maxConcurrentFlowCookies {
+		return redirectErrorStep(in.RedirectURI, in.State, "temporarily_unavailable", "当前浏览器并发授权流程过多"), nil
+	}
+
+	txToken, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	flowCookie, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	flowExp := now + model.FlowTTL
+
+	var browserIDPtr *int64
+	if in.BrowserCredential != "" {
+		if b, bErr := s.rt.root.BrowserByHash(ctx, model.HashCredential(in.BrowserCredential)); bErr == nil && b.ExpiresAt > now {
+			bID := b.ID
+			browserIDPtr = &bID
+		}
+	}
+
+	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		return tx.InsertFlow(ctx, model.AuthorizationRequest{
+			TxHash:        model.HashCredential(txToken),
+			BrowserHash:   model.HashCredential(flowCookie),
+			BrowserID:     browserIDPtr,
+			ClientID:      client.ID,
+			RedirectURI:   in.RedirectURI,
+			Scope:         effectiveScope,
+			State:         in.State,
+			Nonce:         in.Nonce,
+			CodeChallenge: in.CodeChallenge,
+			NoticeVersion: client.NoticeVersion,
+			PolicyVersion: s.rt.opts.PrivacyPolicyVersion,
+			Prompt:        in.Prompt,
+			MaxAge:        maxAge,
+			ExpiresAt:     flowExp,
+		})
+	}); err != nil {
+		return AuthorizationStep{}, err
+	}
+
+	nextKind := StepNeedConsent
+	if needLogin {
+		nextKind = StepNeedLogin
+	} else if needEmail {
+		nextKind = StepNeedEmail
+	}
+	return AuthorizationStep{
+		Kind:          nextKind,
+		Tx:            txToken,
+		FlowCookie:    flowCookie,
+		FlowExpiresAt: flowExp,
+	}, nil
+}
+
+// AdvanceAuthorization 在登录或邮箱验证完成后经 /authorize/resume?tx=... 续接流程，重查会话、RP 与同意并决定下一步。
+func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in FlowInput) (AuthorizationStep, error) {
+	if !model.ValidateBase64URL32(in.Tx) || !model.ValidateBase64URL32(in.FlowCookie) {
+		return AuthorizationStep{}, ErrFlowUnavailable
+	}
+	now := s.rt.nowUnix()
+	flow, err := s.rt.root.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
+	if errors.Is(err, store.ErrNotFound) || flow.FinishedAt != nil || flow.ExpiresAt <= now {
+		return AuthorizationStep{}, ErrFlowUnavailable
+	}
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	client, err := s.rt.root.ClientByID(ctx, flow.ClientID)
+	if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil ||
+		!hasRedirectURI(client.RedirectURIs, flow.RedirectURI) || !s.isRedirectHostAllowed(flow.RedirectURI) ||
+		client.NoticeVersion != flow.NoticeVersion || s.rt.opts.PrivacyPolicyVersion != flow.PolicyVersion {
+		return AuthorizationStep{}, ErrFlowUnavailable
+	}
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+
+	sess, user, browser, sessErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
+	if errors.Is(sessErr, ErrUnauthenticated) {
+		return AuthorizationStep{Kind: StepNeedLogin, Tx: in.Tx}, nil
+	}
+	if sessErr != nil {
+		return AuthorizationStep{}, sessErr
+	}
+	if flow.BrowserID != nil && *flow.BrowserID != browser.ID {
+		return AuthorizationStep{}, ErrFlowUnavailable
+	}
+	if sess.SetupOnly {
+		return AuthorizationStep{Kind: StepNeedEmail, Tx: in.Tx}, nil
+	}
+
+	prompts, _ := parsePromptTokens(flow.Prompt)
+	needReauth := prompts["login"] || (flow.MaxAge != nil && *flow.MaxAge == 0)
+	if needReauth && (flow.ReauthSessionID == nil || *flow.ReauthSessionID != sess.ID) {
+		return AuthorizationStep{Kind: StepNeedLogin, Tx: in.Tx}, nil
+	}
+	if flow.MaxAge != nil && *flow.MaxAge > 0 && (now-sess.AuthTime) > *flow.MaxAge {
+		return AuthorizationStep{Kind: StepNeedLogin, Tx: in.Tx}, nil
+	}
+
+	emailErr := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, client.AllowedEmailDomains)
+	switch {
+	case errors.Is(emailErr, ErrEmailRequired):
+		return AuthorizationStep{Kind: StepNeedEmail, Tx: in.Tx}, nil
+	case errors.Is(emailErr, ErrEmailNotAllowed):
+		_ = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+			_, err := tx.FinishFlow(ctx, flow.ID, now)
+			return err
+		})
+		step := redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "邮箱域不满足目标站点准入策略")
+		step.ClearFlowCookie = true
+		return step, nil
+	case emailErr != nil:
+		return AuthorizationStep{}, emailErr
+	}
+
+	onlineScope := model.RemoveScope(flow.Scope, "offline_access")
+	wantOffline := model.HasScope(flow.Scope, "offline_access") && s.rt.opts.EnableOfflineAccess
+	needConsent := prompts["consent"] || wantOffline
+	if !needConsent {
+		needConsent, err = s.consentRequired(ctx, s.rt.root, user.ID, client, onlineScope)
+		if err != nil {
+			return AuthorizationStep{}, err
+		}
+	}
+	if needConsent {
+		return AuthorizationStep{Kind: StepNeedConsent, Tx: in.Tx}, nil
+	}
+
+	// 已满足认证、邮箱与在线同意，原子结束流程并签发授权码。
+	rawCode, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	eventID, err := s.rt.randBytes16()
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	var browserExp int64
+	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		txNow := s.rt.nowUnix()
+		n, err := tx.FinishFlow(ctx, flow.ID, txNow)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrFlowUnavailable
+		}
+		if err := tx.InsertCode(ctx, model.AuthorizationCode{
+			CodeHash:      model.HashCredential(rawCode),
+			ClientID:      client.ID,
+			UserID:        user.ID,
+			SessionID:     sess.ID,
+			RedirectURI:   flow.RedirectURI,
+			Scope:         onlineScope,
+			Nonce:         flow.Nonce,
+			CodeChallenge: flow.CodeChallenge,
+			AuthTime:      sess.AuthTime,
+			CreatedAt:     txNow,
+			ExpiresAt:     txNow + model.AuthorizationCodeTTL,
+		}); err != nil {
+			return err
+		}
+		if client.SeparateHandler {
+			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.Subject, client, onlineScope, txNow); err != nil {
+				return err
+			}
+		}
+		browserExp = txNow + model.BrowserCookieTTL
+		_, err = tx.TouchBrowser(ctx, browser.ID, browserExp)
+		return err
+	})
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	return AuthorizationStep{
+		Kind:             StepRedirectCode,
+		RedirectURI:      flow.RedirectURI,
+		Code:             rawCode,
+		State:            flow.State,
+		ClearFlowCookie:  true,
+		BrowserExpiresAt: browserExp,
+	}, nil
+}
+
+// InspectAuthorization 读取已绑定浏览器的授权上下文及同意修订号，用于渲染登录、注册或同意页，见技术文档 §9.2。
+func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in FlowInput) (FlowView, error) {
+	if !model.ValidateBase64URL32(in.Tx) || !model.ValidateBase64URL32(in.FlowCookie) {
+		return FlowView{}, ErrFlowUnavailable
+	}
+	now := s.rt.nowUnix()
+	flow, err := s.rt.root.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
+	if errors.Is(err, store.ErrNotFound) || flow.FinishedAt != nil || flow.ExpiresAt <= now {
+		return FlowView{}, ErrFlowUnavailable
+	}
+	if err != nil {
+		return FlowView{}, err
+	}
+	client, err := s.rt.root.ClientByID(ctx, flow.ClientID)
+	if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil ||
+		client.NoticeVersion != flow.NoticeVersion || s.rt.opts.PrivacyPolicyVersion != flow.PolicyVersion {
+		return FlowView{}, ErrFlowUnavailable
+	}
+	if err != nil {
+		return FlowView{}, err
+	}
+
+	var revision int64
+	if in.SessionCredential != "" && in.BrowserCredential != "" {
+		if _, user, _, sErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false); sErr == nil {
+			if c, cErr := s.rt.root.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
+				revision = c.Revision
+			}
+		}
+	}
+
+	onlineScope := model.RemoveScope(flow.Scope, "offline_access")
+	offerOffline := s.rt.opts.EnableOfflineAccess && model.HasScope(flow.Scope, "offline_access")
+	return FlowView{
+		Tx:               in.Tx,
+		ClientID:         client.ID,
+		ClientName:       client.Name,
+		ClientPurpose:    client.Purpose,
+		ClientContact:    client.Contact,
+		ClientPrivacyURL: client.PrivacyPolicyURL,
+		SeparateHandler:  client.SeparateHandler,
+		NoticeVersion:    client.NoticeVersion,
+		PolicyVersion:    flow.PolicyVersion,
+		ConsentRevision:  revision,
+		RequestedScope:   flow.Scope,
+		OnlineScope:      onlineScope,
+		OfferOffline:     offerOffline,
+		ExpiresAt:        flow.ExpiresAt,
+	}, nil
+}
+
+// DecideConsent 复核会话、版本与修订号，按用户决定记录同意证据并签发授权码，或拒绝并关闭流程，见技术文档 §9.4。
+func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInput) (AuthorizationStep, error) {
+	if !model.ValidateBase64URL32(in.Tx) || !model.ValidateBase64URL32(in.FlowCookie) {
+		return AuthorizationStep{}, ErrFlowUnavailable
+	}
+	if in.Decision != "allow" && in.Decision != "deny" {
+		return AuthorizationStep{}, ErrInvalidInput
+	}
+	rawCode, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	onlineEventID, err := s.rt.randBytes16()
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	offlineEventID, err := s.rt.randBytes16()
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+
+	var step AuthorizationStep
+	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		flow, err := tx.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
+		if errors.Is(err, store.ErrNotFound) || flow.FinishedAt != nil || flow.ExpiresAt <= now {
+			return ErrFlowUnavailable
+		}
+		if err != nil {
+			return err
+		}
+		client, err := tx.ClientByID(ctx, flow.ClientID)
+		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil ||
+			!hasRedirectURI(client.RedirectURIs, flow.RedirectURI) || !s.isRedirectHostAllowed(flow.RedirectURI) {
+			return ErrFlowUnavailable
+		}
+		if err != nil {
+			return err
+		}
+		sess, user, browser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
+		if err != nil {
+			return err
+		}
+		if flow.BrowserID != nil && *flow.BrowserID != browser.ID {
+			return ErrFlowUnavailable
+		}
+		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
+			if errors.Is(err, ErrEmailNotAllowed) {
+				_, _ = tx.FinishFlow(ctx, flow.ID, now)
+				step = redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "邮箱域不满足目标站点准入策略")
+				step.ClearFlowCookie = true
+				return nil
+			}
+			return err
+		}
+
+		// 复核告知版本、OP 规则版本与授权修订号，防旧表单重放，见技术文档 §9.4。
+		var curRevision int64
+		var existingConsent *model.Consent
+		if c, cErr := tx.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
+			curRevision = c.Revision
+			existingConsent = &c
+		} else if !errors.Is(cErr, store.ErrNotFound) {
+			return cErr
+		}
+		if client.NoticeVersion != flow.NoticeVersion ||
+			client.NoticeVersion != in.SnapshotNoticeVer ||
+			s.rt.opts.PrivacyPolicyVersion != flow.PolicyVersion ||
+			s.rt.opts.PrivacyPolicyVersion != in.SnapshotPolicyVer ||
+			curRevision != in.SnapshotRevision ||
+			flow.Scope != in.SnapshotScope {
+			return ErrConsentChanged
+		}
+
+		n, err := tx.FinishFlow(ctx, flow.ID, now)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrFlowUnavailable
+		}
+
+		if in.Decision == "deny" {
+			step = redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "用户拒绝了授权请求")
+			step.ClearFlowCookie = true
+			return nil
+		}
+
+		onlineScope := model.RemoveScope(flow.Scope, "offline_access")
+		mergedOnline := onlineScope
+		if existingConsent != nil && existingConsent.Scope != "" &&
+			existingConsent.NoticeVersion == client.NoticeVersion &&
+			existingConsent.PolicyVersion == flow.PolicyVersion {
+			mergedOnline = model.MergeScopes(existingConsent.Scope, onlineScope)
+		}
+		grantedAt := now
+		un, err := tx.UpsertConsent(ctx, model.Consent{
+			UserID:        user.ID,
+			ClientID:      client.ID,
+			Scope:         mergedOnline,
+			NoticeVersion: client.NoticeVersion,
+			PolicyVersion: flow.PolicyVersion,
+			GrantedAt:     &grantedAt,
+		}, curRevision)
+		if err != nil {
+			return err
+		}
+		if un != 1 {
+			return ErrConsentChanged
+		}
+
+		grantedScope := onlineScope
+		var offlineEventRef []byte
+		if s.rt.opts.EnableOfflineAccess && model.HasScope(flow.Scope, "offline_access") && in.OfflineDecision == "allow" {
+			grantedScope = model.MergeScopes(onlineScope, "offline_access")
+			offlineEventRef = offlineEventID[:]
+			if err := s.insertRPOfflineEvent(ctx, tx, offlineEventID, user.Subject, client, grantedScope, now); err != nil {
+				return err
+			}
+		}
+		if err := s.insertRPOnlineEvent(ctx, tx, onlineEventID, user.Subject, client, onlineScope, now); err != nil {
+			return err
+		}
+
+		if err := tx.InsertCode(ctx, model.AuthorizationCode{
+			CodeHash:              model.HashCredential(rawCode),
+			ClientID:              client.ID,
+			UserID:                user.ID,
+			SessionID:             sess.ID,
+			RedirectURI:           flow.RedirectURI,
+			Scope:                 grantedScope,
+			Nonce:                 flow.Nonce,
+			CodeChallenge:         flow.CodeChallenge,
+			OfflineConsentEventID: offlineEventRef,
+			AuthTime:              sess.AuthTime,
+			CreatedAt:             now,
+			ExpiresAt:             now + model.AuthorizationCodeTTL,
+		}); err != nil {
+			return err
+		}
+
+		browserExp := now + model.BrowserCookieTTL
+		if _, err := tx.TouchBrowser(ctx, browser.ID, browserExp); err != nil {
+			return err
+		}
+		step = AuthorizationStep{
+			Kind:             StepRedirectCode,
+			RedirectURI:      flow.RedirectURI,
+			Code:             rawCode,
+			State:            flow.State,
+			ClearFlowCookie:  true,
+			BrowserExpiresAt: browserExp,
+		}
+		return nil
+	})
+	if err != nil {
+		return AuthorizationStep{}, err
+	}
+	return step, nil
+}
+
+// ListActiveConsents 列出当前会话用户已授权且仍有效的 RP 摘要，用于账户页展示，见技术文档 §6.5。
+func (s *AuthorizationService) ListActiveConsents(ctx context.Context, credential, browserCredential string) ([]UserConsentView, error) {
+	now := s.rt.nowUnix()
+	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, credential, browserCredential, now, false)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.rt.root.ListActiveUserConsents(ctx, user.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UserConsentView, 0, len(items))
+	for _, it := range items {
+		out = append(out, UserConsentView{
+			ClientID:         it.ClientID,
+			ClientName:       it.ClientName,
+			OnlineScope:      it.OnlineScope,
+			GrantedAt:        it.GrantedAt,
+			HasActiveOffline: it.HasActiveOffline,
+		})
+	}
+	return out, nil
+}
+
+// RevokeClientConsent 按在线会话或 CLI 办理编号撤回用户对指定 RP 的在线与离线授权，支持人工办理编号幂等重试，见技术文档 §9.4。
+func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in RevokeConsentInput) error {
+	if in.ClientID == "" {
+		return ErrInvalidInput
+	}
+	eventID, err := s.rt.randBytes16()
+	if err != nil {
+		return err
+	}
+	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		if in.RequestID != "" {
+			done, err := tx.ConsentEventExistsByRequestID(ctx, in.RequestID)
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+		}
+
+		var user model.User
+		if in.Subject != "" {
+			u, err := tx.UserBySubject(ctx, in.Subject)
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrInvalidInput
+			}
+			if err != nil {
+				return err
+			}
+			user = u
+		} else {
+			_, u, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
+			if err != nil {
+				return err
+			}
+			user = u
+		}
+
+		client, err := tx.ClientByID(ctx, in.ClientID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrClientNotFound
+		}
+		if err != nil {
+			return err
+		}
+
+		var curRev int64
+		if c, cErr := tx.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
+			curRev = c.Revision
+		} else if !errors.Is(cErr, store.ErrNotFound) {
+			return cErr
+		}
+		if _, err := tx.UpsertConsent(ctx, model.Consent{
+			UserID:        user.ID,
+			ClientID:      client.ID,
+			Scope:         "",
+			NoticeVersion: client.NoticeVersion,
+			PolicyVersion: s.rt.opts.PrivacyPolicyVersion,
+			GrantedAt:     nil,
+		}, curRev); err != nil {
+			return err
+		}
+		if _, err := tx.InvalidateUserClientCodes(ctx, user.ID, client.ID, now); err != nil {
+			return err
+		}
+		sel := model.TokenSelector{PairUserID: &user.ID, PairClientID: &client.ID}
+		if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
+			return err
+		}
+		if _, err := tx.RevokeRefreshTokens(ctx, sel, now); err != nil {
+			return err
+		}
+
+		keyVer, subMAC := s.rt.subjectMACActive(user.Subject)
+		cid := client.ID
+		nver := client.NoticeVersion
+		var reqID *string
+		if in.RequestID != "" {
+			r := in.RequestID
+			reqID = &r
+		}
+		retain := model.ConsentEventRetainShort
+		if client.SeparateHandler {
+			retain = model.ConsentEventRetainLong
+		}
+		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+			ID:                    eventID,
+			KeyVersion:            keyVer,
+			SubjectMAC:            subMAC,
+			EventType:             model.ConsentEventRPWithdraw,
+			ClientID:              &cid,
+			NoticeVersion:         &nver,
+			PolicyVersion:         s.rt.opts.PrivacyPolicyVersion,
+			NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"action": "withdraw", "client_name": client.Name}),
+			RequestID:             reqID,
+			RetainOnAccountDelete: client.SeparateHandler,
+			OccurredAt:            now,
+			RetainUntil:           now + retain,
+		})
+	})
+}
+
+func (s *AuthorizationService) issueDirectCode(ctx context.Context, client model.Client, sess model.Session, user model.User, browser model.Browser, redirectURI, scope, nonce, challenge string) (string, int64, error) {
+	rawCode, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return "", 0, err
+	}
+	eventID, err := s.rt.randBytes16()
+	if err != nil {
+		return "", 0, err
+	}
+	var browserExp int64
+	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		if err := tx.InsertCode(ctx, model.AuthorizationCode{
+			CodeHash:      model.HashCredential(rawCode),
+			ClientID:      client.ID,
+			UserID:        user.ID,
+			SessionID:     sess.ID,
+			RedirectURI:   redirectURI,
+			Scope:         scope,
+			Nonce:         nonce,
+			CodeChallenge: challenge,
+			AuthTime:      sess.AuthTime,
+			CreatedAt:     now,
+			ExpiresAt:     now + model.AuthorizationCodeTTL,
+		}); err != nil {
+			return err
+		}
+		// §9.4：向独立处理者 RP 复用已有在线同意签码时，同步写入当次提供记录以覆盖最近提供后 3 年。
+		if client.SeparateHandler {
+			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.Subject, client, scope, now); err != nil {
+				return err
+			}
+		}
+		browserExp = now + model.BrowserCookieTTL
+		_, err := tx.TouchBrowser(ctx, browser.ID, browserExp)
+		return err
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	return rawCode, browserExp, nil
+}
+
+func (s *AuthorizationService) consentRequired(ctx context.Context, st *store.Store, userID int64, client model.Client, onlineScope string) (bool, error) {
+	c, err := st.ConsentByPair(ctx, userID, client.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if c.Scope == "" || c.NoticeVersion != client.NoticeVersion || c.PolicyVersion != s.rt.opts.PrivacyPolicyVersion {
+		return true, nil
+	}
+	return !model.IsScopeSubset(onlineScope, c.Scope), nil
+}
+
+func (s *AuthorizationService) insertRPOnlineEvent(ctx context.Context, tx *store.Store, id [16]byte, subject string, client model.Client, scope string, now int64) error {
+	keyVer, subMAC := s.rt.subjectMACActive(subject)
+	cid := client.ID
+	nver := client.NoticeVersion
+	retain := model.ConsentEventRetainShort
+	if client.SeparateHandler {
+		retain = model.ConsentEventRetainLong
+	}
+	return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+		ID:                    id,
+		KeyVersion:            keyVer,
+		SubjectMAC:            subMAC,
+		EventType:             model.ConsentEventRPOnline,
+		ClientID:              &cid,
+		NoticeVersion:         &nver,
+		PolicyVersion:         s.rt.opts.PrivacyPolicyVersion,
+		NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"client_name": client.Name, "purpose": client.Purpose, "scope": scope, "separate_handler": client.SeparateHandler}),
+		RetainOnAccountDelete: client.SeparateHandler,
+		OccurredAt:            now,
+		RetainUntil:           now + retain,
+	})
+}
+
+func (s *AuthorizationService) insertRPOfflineEvent(ctx context.Context, tx *store.Store, id [16]byte, subject string, client model.Client, scope string, now int64) error {
+	keyVer, subMAC := s.rt.subjectMACActive(subject)
+	cid := client.ID
+	nver := client.NoticeVersion
+	retain := model.ConsentEventRetainShort
+	if client.SeparateHandler {
+		retain = model.ConsentEventRetainLong
+	}
+	return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+		ID:                    id,
+		KeyVersion:            keyVer,
+		SubjectMAC:            subMAC,
+		EventType:             model.ConsentEventRPOffline,
+		ClientID:              &cid,
+		NoticeVersion:         &nver,
+		PolicyVersion:         s.rt.opts.PrivacyPolicyVersion,
+		NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"client_name": client.Name, "purpose": client.Purpose, "scope": scope, "offline": true}),
+		RetainOnAccountDelete: client.SeparateHandler,
+		OccurredAt:            now,
+		RetainUntil:           now + retain,
+	})
+}
+
+func (s *AuthorizationService) isRedirectHostAllowed(rawURI string) bool {
+	if len(s.rt.opts.RPRedirectHosts) == 0 {
+		return true
+	}
+	u, err := url.Parse(rawURI)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(s.rt.opts.RPRedirectHosts, u.Hostname())
+}
+
+func localErrorStep(code, desc string) AuthorizationStep {
+	return AuthorizationStep{
+		Kind:             StepLocalError,
+		ErrorCode:        code,
+		ErrorDescription: desc,
+		HTTPStatus:       400,
+	}
+}
+
+func redirectErrorStep(uri, state, code, desc string) AuthorizationStep {
+	return AuthorizationStep{
+		Kind:             StepRedirectError,
+		RedirectURI:      uri,
+		State:            state,
+		ErrorCode:        code,
+		ErrorDescription: desc,
+	}
+}

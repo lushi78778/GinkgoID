@@ -1,0 +1,28 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} - GinkgoID</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main>
+    {{template "content" .}}
+  </main>
+  <footer>
+    {{if .ICPRecordNumber}}
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{.ICPRecordNumber}}</a>
+    {{end}}
+    {{if .PSBRecordNumber}}
+      <a href="https://beian.mps.gov.cn/" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
+    {{end}}
+    <a href="/terms">账号服务协议</a>
+    <a href="/privacy">个人信息处理规则</a>
+  </footer>
+  {{if .NeedBrowserInit}}
+  {{/* 首次进入同源交互页且缺少浏览器关联 Cookie 时，由同源脚本请求 /browser/init 并刷新。 */}}
+  <script src="/static/browser-init.js"></script>
+  {{end}}
+</body>
+</html>{{end}}

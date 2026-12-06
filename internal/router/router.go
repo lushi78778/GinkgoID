@@ -1,0 +1,81 @@
+package router
+
+import (
+	"net/http"
+
+	"github.com/lushi78778/GinkgoID/internal/handler"
+)
+
+const maxRequestTargetBytes = 8 << 10 // 8 KiB，见技术文档 §6。
+
+// New 注册 GinkgoID 的全部 HTTP 路由并返回挂载全局中间件后的 http.Handler，见技术文档 §6 与 §13.1。
+func New(h *handler.Handler) http.Handler {
+	mux := http.NewServeMux()
+
+	// 公开元数据端点。
+	mux.HandleFunc("GET /.well-known/openid-configuration", h.Discovery)
+	mux.HandleFunc("GET /jwks.json", h.JWKS)
+
+	// OIDC 核心协议端点。
+	mux.HandleFunc("GET /authorize", h.Authorize)
+	mux.HandleFunc("GET /authorize/resume", h.AuthorizeResume)
+	mux.HandleFunc("POST /token", h.Token)
+	mux.HandleFunc("GET /userinfo", h.UserInfo)
+	mux.HandleFunc("POST /userinfo", h.UserInfo)
+
+	// 公开页与静态资源。
+	mux.HandleFunc("GET /{$}", h.Home)
+	mux.HandleFunc("GET /terms", h.Terms)
+	mux.HandleFunc("GET /privacy", h.Privacy)
+	mux.HandleFunc("GET /static/{asset}", h.Static)
+
+	// 浏览器交互端点。
+	mux.HandleFunc("POST /browser/init", h.BrowserInit)
+	mux.HandleFunc("GET /login", h.LoginGet)
+	mux.HandleFunc("POST /login", h.LoginPost)
+	mux.HandleFunc("GET /register", h.RegisterGet)
+	mux.HandleFunc("POST /register/email", h.RegisterEmailPost)
+	mux.HandleFunc("POST /register", h.RegisterPost)
+	mux.HandleFunc("GET /consent", h.ConsentGet)
+	mux.HandleFunc("POST /consent", h.ConsentPost)
+	mux.HandleFunc("GET /account", h.AccountGet)
+	mux.HandleFunc("POST /account/username", h.AccountUsernamePost)
+	mux.HandleFunc("POST /account/consents/{client_id}/revoke", h.AccountRevokeConsentPost)
+	mux.HandleFunc("GET /account/email", h.AccountEmailGet)
+	mux.HandleFunc("POST /account/email", h.AccountEmailPost)
+	mux.HandleFunc("POST /logout", h.LogoutPost)
+
+	// 管理页面与同源管理 API。
+	mux.HandleFunc("GET /admin/reauth", h.AdminReauthGet)
+	mux.HandleFunc("POST /admin/reauth", h.AdminReauthPost)
+	mux.HandleFunc("GET /admin/clients", h.AdminClientsGet)
+	mux.HandleFunc("POST /admin/clients", h.AdminClientsPost)
+	mux.HandleFunc("GET /admin/clients/{client_id}", h.AdminClientDetailGet)
+	mux.HandleFunc("GET /admin/clients/{client_id}/secret", h.AdminClientSecretGet)
+	mux.HandleFunc("POST /admin/clients/{client_id}", h.AdminClientDetailPost)
+	mux.HandleFunc("GET /admin/api/clients", h.AdminAPIClientsGet)
+	mux.HandleFunc("POST /admin/api/clients", h.AdminAPIClientsPost)
+	mux.HandleFunc("GET /admin/api/clients/{client_id}", h.AdminAPIClientGet)
+	mux.HandleFunc("PATCH /admin/api/clients/{client_id}", h.AdminAPIClientPatch)
+	mux.HandleFunc("POST /admin/api/clients/{client_id}/rotate-secret", h.AdminAPIClientRotatePost)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 统一安全响应头，见技术文档 §13.1。
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
+		if len(r.RequestURI) > maxRequestTargetBytes || len(r.URL.String()) > maxRequestTargetBytes {
+			http.Error(w, "request URI too long", http.StatusRequestURITooLong)
+			return
+		}
+
+		// 显式拦截 HEAD，防止 ServeMux 将 HEAD 分派到会创建授权流程的 GET，见技术文档 §6。
+		if r.Method == http.MethodHead {
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		mux.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,37 @@
+{{define "content"}}
+<h1>邮箱验证与管理</h1>
+{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
+{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+{{if .Email.Bound}}
+  <p>当前已验证邮箱：<strong>{{.Email.MaskedAddr}}</strong>。更换邮箱将撤销全部浏览器的现有会话与站点令牌。</p>
+{{else}}
+  <p class="notice">您的账号尚未验证邮箱。完成首次绑定后需重新登录方可正式使用服务。</p>
+{{end}}
+
+<h2>第一步：发送验证码</h2>
+<form method="post" action="/account/email">
+  <input type="hidden" name="csrf" value="{{.SendCSRF}}">
+  <input type="hidden" name="action" value="send">
+  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+  <label>目标邮箱 <input type="email" name="email" autocomplete="email" required></label>
+  <label>当前密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+  <button type="submit" class="secondary">发送验证码</button>
+</form>
+
+<hr>
+<h2>第二步：确认验证码</h2>
+<form method="post" action="/account/email">
+  <input type="hidden" name="csrf" value="{{.ConfirmCSRF}}">
+  <input type="hidden" name="action" value="confirm">
+  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+  <label>邮箱挑战句柄 <input type="text" name="email_challenge" value="{{.EmailChallenge}}" required></label>
+  <label>8 位验证码 <input type="text" name="email_code" autocomplete="one-time-code" required></label>
+  <button type="submit">确认绑定</button>
+</form>
+
+<hr>
+<form method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+  <button type="submit" class="secondary">退出登录</button>
+</form>
+{{end}}
