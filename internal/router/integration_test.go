@@ -162,12 +162,12 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("Discovery issuer 受到 Host 污染: %v", disc["issuer"])
 	}
 
-	// 2. 验证 HEAD /authorize 与 POST /authorize 均返回 405。
+	// 2. HEAD 不启动流程，POST 必须提供表单。
 	if rec := doReq(httptest.NewRequest(http.MethodHead, "/authorize", nil), nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("HEAD /authorize 应返回 405，实际 %d", rec.Code)
 	}
-	if rec := doReq(httptest.NewRequest(http.MethodPost, "/authorize", nil), nil); rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /authorize 应返回 405，实际 %d", rec.Code)
+	if rec := doReq(httptest.NewRequest(http.MethodPost, "/authorize", nil), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("无表单的 POST /authorize 应返回 400，实际 %d", rec.Code)
 	}
 
 	// 3. CLI 引导管理员、完成邮箱验证并在后台登记 RP。
@@ -407,6 +407,10 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("重用触发撤销后新 Access Token 必须返回 401，实际 %d", rec.Code)
 	}
 
+	t.Run("授权表单与并行浏览器流程", func(t *testing.T) {
+		verifyAuthorizationPost(t, doReq, jar, authQuery)
+	})
+
 	t.Run("verified registration and application review", func(t *testing.T) {
 		verifyApplicationLifecycle(t, doReq, jar, dnsRecords, func() string {
 			mailMu.Lock()
@@ -418,6 +422,76 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			return code[1]
 		})
 	})
+}
+
+func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) *httptest.ResponseRecorder, signedIn cookieJar, base url.Values) {
+	t.Helper()
+	const issuer = "https://id.example.org"
+	post := func(path, body string, jar cookieJar) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, issuer+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://app.example.org")
+		return doReq(req, jar)
+	}
+	form, _ := url.ParseQuery(base.Encode())
+	form.Set("scope", "openid profile")
+	form.Set("prompt", "none")
+	for _, tc := range []struct{ path, form string }{
+		{path: "/authorize?state=in-query", form: form.Encode()},
+		{path: "/authorize", form: form.Encode() + "&client_id=duplicate"},
+	} {
+		rec := post(tc.path, tc.form, nil)
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+			t.Fatalf("歧义授权表单应在 OP 返回 400，实际 %d", rec.Code)
+		}
+	}
+
+	start := func(state string, jar cookieJar) string {
+		t.Helper()
+		form.Set("state", state)
+		rec := post("/authorize", form.Encode(), nil)
+		resume := rec.Header().Get("Location")
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(resume, "/authorize/resume?tx=") ||
+			rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("跨站表单应先跳转到 OP 续接页，实际 %d", rec.Code)
+		}
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, "__Host-ginkgo_flow_") ||
+			!cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+			t.Fatal("POST 应仅签发独立的短期流程 Cookie")
+		}
+		jar.absorb(rec.Result())
+		return resume
+	}
+	resume := func(path string, jar cookieJar) (int, url.Values) {
+		t.Helper()
+		rec := doReq(httptest.NewRequest(http.MethodGet, issuer+path, nil), jar)
+		next, _ := url.Parse(rec.Header().Get("Location"))
+		return rec.Code, next.Query()
+	}
+
+	// 模拟跨站 POST 无 OP Cookie，303 后恢复 Lax 会话。交错完成多个流程。
+	first := start("post-first", signedIn)
+	second := start("post-second", signedIn)
+	for _, tc := range []struct{ path, state string }{
+		{path: second, state: "post-second"},
+		{path: first, state: "post-first"},
+	} {
+		code, values := resume(tc.path, signedIn)
+		if code != http.StatusSeeOther || values.Get("state") != tc.state || values.Get("code") == "" {
+			t.Fatalf("续接应沿用登录和授权，实际 HTTP %d", code)
+		}
+		if code, _ := resume(tc.path, signedIn); code != http.StatusBadRequest {
+			t.Fatalf("已完成授权不能再次续接，实际 HTTP %d", code)
+		}
+	}
+
+	anonymous := cookieJar{}
+	path := start("anonymous", anonymous)
+	code, values := resume(path, anonymous)
+	if code != http.StatusSeeOther || values.Get("error") != "login_required" || values.Get("state") != "anonymous" {
+		t.Fatalf("无会话的 prompt=none 应直接返回协议错误，实际 HTTP %d", code)
+	}
 }
 
 func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, wantNonce string) {

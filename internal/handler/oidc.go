@@ -49,15 +49,27 @@ func (h *Handler) JWKS(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, false, h.cfg.JWKS)
 }
 
-// Authorize 处理顶层 GET /authorize 授权请求，见 OIDC Core §3.1.2 与技术文档 §6.2。
+// Authorize 接受查询参数或 POST 表单。POST 的会话检查推迟到 GET 续接。
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
-	q, err := parseSingleQuery(r)
+	var q map[string]string
+	var err error
+	var sessCred, browserCred string
+	fromPost := r.Method == http.MethodPost
+	if fromPost {
+		if r.URL.RawQuery != "" {
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "授权 POST 参数须放在表单中")
+			return
+		}
+		q, err = parseURLEncodedForm(w, r)
+	} else {
+		q, err = parseSingleQuery(r)
+		sessCred, _ = singleCookieValue(r, cookieSession)
+		browserCred, _ = singleCookieValue(r, cookieBrowser)
+	}
 	if err != nil {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "请求参数包含重复项或编码非法")
 		return
 	}
-	sessCred, _ := singleCookieValue(r, cookieSession)
-	browserCred, _ := singleCookieValue(r, cookieBrowser)
 
 	step, err := h.cfg.Services.Authorization.StartAuthorization(r.Context(), service.AuthorizationInput{
 		ResponseType:        q["response_type"],
@@ -79,6 +91,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		SessionCredential:   sessCred,
 		BrowserCredential:   browserCred,
 		FlowCookieCount:     countFlowCookies(r),
+		DeferSessionCheck:   fromPost,
 	})
 	if err != nil {
 		h.logger.Error("处理 /authorize 失败", "err", err)
@@ -162,6 +175,8 @@ func (h *Handler) applyAuthorizationStep(w http.ResponseWriter, r *http.Request,
 			"state": step.State,
 		})
 		http.Redirect(w, r, loc, http.StatusSeeOther)
+	case service.StepResume:
+		http.Redirect(w, r, "/authorize/resume?tx="+url.QueryEscape(step.Tx), http.StatusSeeOther)
 	case service.StepNeedLogin:
 		http.Redirect(w, r, "/login?tx="+url.QueryEscape(step.Tx), http.StatusSeeOther)
 	case service.StepNeedEmail:

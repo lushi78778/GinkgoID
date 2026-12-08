@@ -18,6 +18,7 @@ func New(h *handler.Handler) http.Handler {
 
 	// OIDC 核心协议端点。
 	mux.HandleFunc("GET /authorize", h.Authorize)
+	mux.HandleFunc("POST /authorize", h.Authorize)
 	mux.HandleFunc("GET /authorize/resume", h.AuthorizeResume)
 	mux.HandleFunc("POST /token", h.Token)
 	mux.HandleFunc("GET /userinfo", h.UserInfo)

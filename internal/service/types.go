@@ -188,6 +188,7 @@ type AuthorizationInput struct {
 	SessionCredential   string
 	BrowserCredential   string
 	FlowCookieCount     int
+	DeferSessionCheck   bool
 }
 
 // FlowInput 表示继续或检查已有授权流程时的绑定参数。
@@ -222,6 +223,8 @@ const (
 	StepRedirectError AuthorizationStepKind = "redirect_error"
 	// StepRedirectCode 表示已完成认证与同意，303 携带 code 与 state 回跳 RP。
 	StepRedirectCode AuthorizationStepKind = "redirect_code"
+	// StepResume 表示表单 POST 已校验，浏览器先以 GET 续接再评估会话。
+	StepResume AuthorizationStepKind = "resume"
 	// StepNeedLogin 表示需要浏览器进入 OP 登录页。
 	StepNeedLogin AuthorizationStepKind = "need_login"
 	// StepNeedEmail 表示账户尚未验证邮箱或域不满足策略，需进入邮箱绑定页。
