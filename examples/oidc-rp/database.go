@@ -37,7 +37,11 @@ CREATE TABLE IF NOT EXISTS sessions (
 ) STRICT;
 `
 
-var errFlowLimit = errors.New("待完成的登录太多，请稍后重试")
+type flowLimitError struct {
+	retryAfterSeconds int64
+}
+
+func (e *flowLimitError) Error() string { return "待完成的 Demo 登录已达上限" }
 
 func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	path, err := filepath.Abs(path)
@@ -129,7 +133,11 @@ SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM login_flows) < 64
 		return err
 	}
 	if n == 0 {
-		return errFlowLimit
+		var nextExpiry int64
+		if err := tx.QueryRowContext(ctx, "SELECT MIN(expires_at) FROM login_flows").Scan(&nextExpiry); err != nil {
+			return err
+		}
+		return &flowLimitError{retryAfterSeconds: max(1, nextExpiry-now.Unix())}
 	}
 	return tx.Commit()
 }

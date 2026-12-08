@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +22,31 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/oauth2"
 )
+
+func TestLoginFlowLimitReportsNextExpiry(t *testing.T) {
+	ctx := context.Background()
+	db, err := openDatabase(ctx, filepath.Join(t.TempDir(), "demo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	d := &demo{db: db}
+	now := time.Unix(1700000000, 0)
+	flow := loginFlow{state: "state", nonce: "nonce", verifier: "verifier"}
+	for i := 0; i < 64; i++ {
+		flow.expiresAt = now.Add(15*time.Second + time.Duration(i)*time.Second)
+		if err := d.saveFlow(ctx, fmt.Sprint(i), "", flow, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var limit *flowLimitError
+	if err := d.saveFlow(ctx, "next", "", flow, now); !errors.As(err, &limit) || limit.retryAfterSeconds != 15 {
+		t.Fatalf("预期待 15 秒，实际错误为 %v", err)
+	}
+	if err := d.saveFlow(ctx, "next", "", flow, now.Add(15*time.Second)); err != nil {
+		t.Fatalf("最早流程过期后应恢复登录容量: %v", err)
+	}
+}
 
 func TestDemoLogin(t *testing.T) {
 	const (

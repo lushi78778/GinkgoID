@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -275,8 +276,11 @@ func (d *demo) startFlow(w http.ResponseWriter, r *http.Request, renewalSession 
 	if old, err := r.Cookie(flowCookie); err == nil {
 		oldKey = old.Value
 	}
-	if err := d.saveFlow(r.Context(), key, oldKey, flow, now); errors.Is(err, errFlowLimit) {
-		d.render(w, http.StatusTooManyRequests, nil, err.Error())
+	var flowLimit *flowLimitError
+	if err := d.saveFlow(r.Context(), key, oldKey, flow, now); errors.As(err, &flowLimit) {
+		w.Header().Set("Retry-After", strconv.FormatInt(flowLimit.retryAfterSeconds, 10))
+		d.render(w, http.StatusTooManyRequests, nil,
+			fmt.Sprintf("%s。请在 %d 秒后重试。", flowLimit.Error(), flowLimit.retryAfterSeconds))
 		return
 	} else if err != nil {
 		d.databaseError(w, err)
