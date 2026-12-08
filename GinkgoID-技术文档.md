@@ -1770,12 +1770,14 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 - RP 为每次认证保存独立 `state` 和 `nonce`，回调检查 `state`，验证 ID Token 后检查 `nonce`。OP 只回送这一请求绑定的值。授权码、令牌、回调比较分别遵循 Core §3.1.2、§3.1.3 与 RFC 9700 §4.1、§4.5。
 - 注册回调须是绝对 HTTPS URI，无 userinfo、fragment、通配符、空 host、控制字符、反斜杠，且 query 不能预占 `code,state,error,error_description,error_uri,iss`。每个 RP 1–10 条回调，单条最多 2048 字节，禁止重复。使用解析器验证 URI 语法，比较原始注册字符串，不做大小写、端口、路径或百分号编码归一化。RP 对回调自身的开放重定向负责。〔Core §3.1.2.1；RFC 6749 §3.1.2.3；RFC 9700 §4.1〕
 - 会话、浏览器关联、授权流程和独立表单 Cookie 分别命名 `__Host-ginkgo_session`、`__Host-ginkgo_browser`、`__Host-ginkgo_flow_<tx>`、`__Host-ginkgo_form`，使用 `Secure; HttpOnly; SameSite=Lax; Path=/`，省略 Domain。以服务端过期时间设置 `Expires` 和 Max-Age。删除时使用同名 Cookie、相同 Path 和 Secure 属性，设置 Max-Age=0（Go 设 `MaxAge: -1`）。切换账户建立新会话时，在同一事务撤销请求携带的旧会话、未消费码及派生凭据；同一账户强制重新认证或独立登录仅撤销旧浏览器会话并建立新会话；普通授权流程允许按 §6.5 沿用有效会话。
-- 服务端模板默认转义，禁止把用户字段包装成 `template.HTML` 或 `template.URL`。页面样式由嵌入的同源 `/static/app.css` 提供。纯同源 HTML 页（含 `/`、`/terms`、`/privacy`、`/admin/*`、`/account`、`/register` 及本地 HTML 错误页）配置 `Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'`；表单提交后可能 303 重定向至外部 RP 回调的 `/login`、`/consent` 页省略 `form-action` 指令，避免 Chromium 内核与 Safari 拦截跨源回调跳转。需要初始化浏览器关联的同源页面额外使用 `script-src 'self'; connect-src 'self'`，脚本从嵌入的同源静态资源加载。所有响应均配置 `Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`，由可信入口提供 HSTS。反向代理访问日志禁记查询串、表单和 Authorization。
+- 服务端模板默认转义，禁止把用户字段包装成 `template.HTML` 或 `template.URL`。页面样式由嵌入的同源 `/static/app.css` 提供。纯同源 HTML 页（含 `/`、`/terms`、`/privacy`、`/admin/*`、`/account`、`/register` 及本地 HTML 错误页）配置 `Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'`；表单提交后可能 303 重定向至外部 RP 回调的 `/login`、`/consent` 页省略 `form-action` 指令，避免 Chromium 内核与 Safari 拦截跨源回调跳转。前端交互脚本从嵌入的同源静态资源加载。需要初始化浏览器关联的页面额外使用 `connect-src 'self'`。HTML 页面使用 `Referrer-Policy: strict-origin`，让同源表单发送来源并避免 Referer 携带路径及查询参数；其他响应默认使用 `no-referrer`。所有响应配置 `X-Content-Type-Options: nosniff`，由可信入口提供 HSTS。反向代理访问日志禁记查询串、表单和 Authorization。
 - 仅允许同源管理，本期无跨域 CORS。日志可包含内部请求 ID、路由模式、状态和耗时，跳过密码、secret、授权码、verifier、Cookie、处置中的原始参数与 token 摘要。重用审计通过已验证的内部用户与 RP ID 关联。
 
 ### 13.2 用户、密码和限流
 
-用户名先确认 ASCII，再转小写，正则 `^[a-z0-9][a-z0-9._-]{2,31}$`，不去除空白。不变的 `sub` 取 16 随机字节并 base64url 编码。密码要求合法 UTF-8、最少 12 个 Unicode 码点且最多 72 字节，原样交给 bcrypt，不进行 Unicode 规范化，不允许 NUL，默认 cost 12。登录不存在账户时使用同 cost 预生成的虚拟摘要，失败统一 401。注册重复用户名按产品契约返回 409。
+用户名先确认 ASCII，再转小写，正则 `^[a-z0-9][a-z0-9._-]{2,31}$`，不去除空白。新账户的 `sub` 是从 `"066001"` 递增的十进制字符串，至少六位，保留前导零。改名、换绑和注销后新建均不会复用旧账号的 `sub`。密码要求合法 UTF-8、最少 12 个 Unicode 码点且最多 72 字节，原样交给 bcrypt，不进行 Unicode 规范化，不允许 NUL，默认 cost 12。登录不存在账户时使用同 cost 预生成的虚拟摘要，失败统一 401。注册重复用户名按产品契约返回 409。
+
+账户页仅向已完成邮箱验证的登录账号展示其最近两次成功登录的时间和 IP。带有效凭据提交的正式登录更新记录，续期、自动复用 SSO 和验证邮箱专用会话不更新。IP 使用可信代理校验后的完整地址。OIDC 响应保持既有声明与授权范围。
 
 限流 key 为操作类别加可信来源规范化标识。来源地址统一用 `netip.ParseAddr` 解析后先调用 `Unmap()` 消除双栈监听（`:8080`）产生的 `::ffff:` IPv4 映射前缀，再执行代理 CIDR 匹配与限流归并；IPv4 按 `/32` 单地址计数，IPv6 按 `/64` 前缀归并计数，防止利用隐私扩展轮换接口标识绕过限流。取 `window_start = now - now % windowSeconds`、`window_end = window_start + windowSeconds`，Service 在 bcrypt 之前调用 §8.1 原子 UPSERT，计数大于阈值返回 429，`Retry-After=window_end-now`。限流写入独立于账户事务，因此失败尝试仍计数。默认注册每来源每 3600 秒 5 次，登录、管理员密码确认、改名及邮箱操作的当前密码校验共享每来源每 900 秒 20 次的额度。未配置可信代理时使用 TCP peer；仅当 `Unmap()` 后的 peer 匹配显式配置的代理 CIDR 时接受代理覆盖的单值 `X-Real-IP`。其余来源头不参与判断，可信代理的来源头缺失或不合法时拒绝需要限流的请求。
 
@@ -1803,9 +1805,11 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 |---|---|---|
 | `GINKGOID_ISSUER` | 必填 | 规范化的 HTTPS origin，如 `https://id.example.org`。只允许 scheme、主机和可选显式端口，不含末尾斜杠、path、query、fragment 或 userinfo。 |
 | `GINKGOID_ICP_RECORD_NUMBER` | 空 | 中国大陆公开部署填入核对后的实际网站 ICP 备案号，供主页页脚展示。内网或本地开发可留空。 |
-| `GINKGOID_PSB_RECORD_NUMBER` | 空 | 中国大陆公开部署按需填入公安机关互联网站联网备案号，供主页页脚展示。内网或本地开发可留空。 |
+| `GINKGOID_PSB_RECORD_NUMBER` | 空 | 中国大陆公开部署按需填入公安机关互联网站联网备案号。页脚根据标准编号中的 14 位数字生成查询链接。内网或本地开发可留空。 |
 | `GINKGOID_TERMS_VERSION` | `local-draft` | 当前生效并在 `/terms` 展示的账号服务协议版本。真实用户环境须替换为唯一正式版本，创建账户时写入记录。 |
 | `GINKGOID_PRIVACY_POLICY_VERSION` | `local-draft` | 当前生效并对用户展示的规则版本。每份正式规则使用唯一版本，真实用户环境须替换草稿值。变更时按 §9.4 处置。 |
+| `GINKGOID_PRIVACY_CONTROLLER_NAME` | 空 | `/privacy` 公示的个人信息处理者姓名或名称，通过部署环境配置。 |
+| `GINKGOID_PRIVACY_CONTACT_EMAIL` | 空 | `/privacy` 公示的个人信息事务联系邮箱。填写单个邮件地址，通过部署环境配置。 |
 | `GINKGOID_PRIVACY_KEYS_FILE` | 必填 | 只读版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
 | `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
 | `GINKGOID_LISTEN_ADDR` | `:8080` | 容器内 HTTP 监听地址。生产 TLS 由可信入口提供。 |
@@ -1867,6 +1871,8 @@ services:
       GINKGOID_PSB_RECORD_NUMBER: "${GINKGOID_PSB_RECORD_NUMBER:-}"
       GINKGOID_TERMS_VERSION: "${GINKGOID_TERMS_VERSION:-local-draft}"
       GINKGOID_PRIVACY_POLICY_VERSION: "${GINKGOID_PRIVACY_POLICY_VERSION:-local-draft}"
+      GINKGOID_PRIVACY_CONTROLLER_NAME: "${GINKGOID_PRIVACY_CONTROLLER_NAME:-}"
+      GINKGOID_PRIVACY_CONTACT_EMAIL: "${GINKGOID_PRIVACY_CONTACT_EMAIL:-}"
       GINKGOID_PRIVACY_KEYS_FILE: /run/ginkgoid/privacy-keys.json
       GINKGOID_PRIVACY_JOURNAL_PATH: /privacy-state/actions.log
       GINKGOID_LISTEN_ADDR: ":8080"
@@ -1940,6 +1946,10 @@ backups/
 管理员交接前，受让者用自己的普通账号完成登录，运维核对归属并记录交接意图。执行时同一立即事务重查双方状态和角色，先授予再撤销管理权限，并使双方的未消费码、会话、Access/Refresh Token 失效。交接一旦进入写事务，其他停用和注销操作使用相同的最后管理员保护及锁。交接提交后，核对受让者完整登录和管理入口，原管理员可继续以普通身份使用服务或申请注销。失败时按持久化状态判定是否需要重试，权限不作部分交接。
 
 #### 备份、恢复与密钥事件
+
+独立发号记录位于 `GINKGOID_PRIVACY_JOURNAL_PATH` 同目录，文件名为处置日志文件名加 `.subject-sequence`。SQLite 回滚可能产生跳号。恢复业务快照时保留最新的独立发号记录，不能随业务数据库回退。未能核对发号记录时暂停建号。
+
+测试环境迁移已签发的旧 `sub` 时，停服备份后运行 `maintenance migrate-test-subject --username <测试用户名>`。该命令撤销该账号旧凭据和站点授权，保留内部账号与隐私证据关联。接入站点需要重新绑定新标识。迁移后立即取得新快照，旧快照仅用于隔离回滚，避免恢复旧 `sub` 后对外提供服务。
 
 1. 备份记录快照时间、schema 版本、issuer、活动 `kid`、密钥版本和独立处置日志的核对序号。在线使用 SQLite Backup API 或等价命令，离线停服务后保存一致的数据卷。数据库备份与签名/HMAC 等秘密分开加密保存。独立保存并加密备份账号删停和密码重置、用户名变更、邮箱换绑、管理员交接、RP 停用、回调和准入策略变更及密钥轮换的最少核对记录。合规证据按 §18.6 的期限独立归档。还原业务卷时直接使用经核对的最新处置日志和归档。
 2. 隔离外网入口、停止服务和定时任务，在隔离环境恢复并检查 `integrity_check`、`foreign_key_check`、schema 版本、有效的密钥集合及处置日志覆盖范围。按独立记录顺序重放快照后已完成的处置，以及快照前后仍待执行的处置。按 `sub` 核对当前用户名、邮箱绑定和管理员名单、RP 配置和当前 OP 规则。若无法核实账号状态或绑定，先停用账号或隔离邮箱绑定。若无法恢复当前密码状态，受控重置后方可恢复登录。对无法核实的 RP 保持停用。可能回退的 RP secret 必须重新轮换，验证 RP 已切换且旧 secret 无法认证。日志或密钥缺失且无法确认影响范围时保持入口隔离。
@@ -2223,7 +2233,7 @@ errorCode = 1
 | `verified` | 创建账户前必须完成邮箱挑战。 | 适用于所有账号。未验证邮箱的人工开通账户和历史账户只能取得验证用会话。 |
 | `allowed_domains` | 邮箱挑战成功且邮箱域在全局允许清单后创建账户。 | 有效邮箱须继续符合当前全局清单。RP 可再设置更窄的独立清单；同一访问要满足全部适用条件。 |
 
-- 邮箱先验证为普通的 ASCII `local@host`，只支持 dot-atom 本地部分且最多 64 字节，总长不超过 254 字节。拒绝 display name、引号、控制字符、地址列表、末尾点、IP 字面量。域名转小写并按 ASCII DNS 标签语法校验。本地部分保留原大小写和符号。非 ASCII 域名由部署者预先配置 ASCII A-label，首期不处理 SMTPUTF8，也不做加号别名或点号归并。发信时只使用服务端校验后的地址。
+- 邮箱先验证为普通的 ASCII `local@host`，只支持 dot-atom 本地部分且最多 64 字节，总长不超过 254 字节。拒绝 display name、引号、控制字符、地址列表、末尾点、IP 字面量。域名转小写并按 ASCII DNS 标签语法校验。本地部分保留原大小写和符号以供投递，已验证邮箱的唯一索引按 ASCII 大小写不敏感匹配。非 ASCII 域名由部署者预先配置 ASCII A-label，首期不处理 SMTPUTF8，也不做加号别名或点号归并。发信时只使用服务端校验后的地址。
 - 注册或绑定发信前、确认时及 RP 准入时逐字符比较规范化域。初始授权、签码、换码、刷新和 UserInfo 都复查有效策略。有交互的用户可先跳同源绑定页；非交互授权返回 `interaction_required`，资格不符返回 `access_denied`；换码或刷新不满足资格采用 `invalid_grant`，UserInfo 发 Bearer `invalid_token`。如果新增邮箱限制后检测到旧授权的邮箱曾变更，按 §18.4 撤销旧凭据。资格变化无法撤回已交给 RP 的 JWT，现有 RP 本地 session 由 RP 管理。〔OIDC Core §3.1.2.6、§3.1.3、§5.3.3、§12；RFC 6749 §5.2；RFC 6750 §3.1〕
 - 第一阶段邮箱用于 OP 内部准入，现有 Discovery、ID Token、UserInfo 无需增加 `email` 或 `email_verified`，RP 继续以 `iss + sub` 作为用户键。将来确有接入方需要邮箱时，再评估 `email` scope 和独立授权页面，按 Core §5.1、§5.4 控制 disclosure。
 - 回调主机清单由 `GINKGOID_RP_REDIRECT_HOSTS` 指定。启用时，新增、编辑、授权及兑换均要求主机匹配，同时维持 §13.1 的完整 URI 匹配。对管理者已控制的站点可根据域名管理账户核验；如使用 DNS TXT，给每个待批准 RP 和精确 host 生成一条短期随机挑战，从可信解析器核对 `_ginkgoid-verify.<host>` 的完整值，并记录核验时间、方式和操作者。首期人工核验后才更新部署清单，无需为此运行在线 DNS 验证服务。变更到新 host 需要重新核验。
@@ -2323,10 +2333,20 @@ Service 内用 `EmailVerificationService` 编排发送与确认，复用基础�
 | `GINKGOID_EMAIL_MODE` | 默认 `verified`，可用 `allowed_domains` 附加全局邮箱域限制。 |
 | `GINKGOID_ALLOWED_EMAIL_DOMAINS` | 逗号分隔精确域名，`allowed_domains` 下必非空。 |
 | `GINKGOID_RP_REDIRECT_HOSTS` | 逗号分隔精确 HTTPS 回调 host；空则沿用每 RP 的完整 URI 登记。已知固定 RP 的生产部署设置此项。 |
-| `GINKGOID_SMTP_ADDR`、`GINKGOID_SMTP_USER`、`GINKGOID_SMTP_FROM` | `serve` 必填，使用指定服务器和隐式 TLS，通常 465。校验 TLS 证书和服务器名，设置连接与命令超时。 |
+| `GINKGOID_SMTP_PROVIDER` | 支持 `resend`、`aliyun` 和 `custom`，留空时使用 `custom`。 |
+| `GINKGOID_SMTP_ADDR`、`GINKGOID_SMTP_USER` | `custom` 下必填。使用服务商预设时可留空，也可显式填写。连接使用隐式 TLS，通常使用 465 端口，校验 TLS 证书和服务器名。 |
+| `GINKGOID_SMTP_FROM` | `serve` 必填，填写服务商控制台允许发信的邮件地址。 |
 | `GINKGOID_SMTP_PASSWORD_FILE`、`GINKGOID_EMAIL_HMAC_KEY_FILE` | `serve` 必填，引用独立的只读 Secret 文件。HMAC 密钥为至少 32 随机字节，轮换时使所有未完成的挑战失效。 |
 
 部署时将邮件覆盖文件与 §14.2 的 `compose.yaml` 一起加载。默认采用 `verified`，示例中的域名用于替换发信配置和回调主机。先替换地址并配置发信域，准备只读文件 `secrets/smtp-password` 和至少 32 随机字节的 `secrets/email-hmac-key`，其权限沿用签名密钥的运行 UID。验收后才将注册环境变量设为 `true`。
+
+在 `.env` 中选择一个服务商，并在切换时一起更新地址、用户名、发件人和密码文件。要使用服务商的默认地址和用户名，将已有的 `GINKGOID_SMTP_ADDR` 和 `GINKGOID_SMTP_USER` 清空。
+
+| 服务商 | 默认地址 | SMTP 用户名 | `secrets/smtp-password` 内容 |
+|---|---|---|---|
+| `resend` | `smtp.resend.com:465` | `resend` | 具备发信权限的 Resend API Key。使用已在 Resend 验证的发信域名。[官方 SMTP 配置](https://resend.com/docs/send-with-smtp) |
+| `aliyun` | `smtpdm.aliyun.com:465`（华东 1 / 杭州） | 同 `GINKGOID_SMTP_FROM` | 在阿里云邮件推送控制台为该发信地址设置的 SMTP 密码。其他区域在 `GINKGOID_SMTP_ADDR` 中填写对应地址并使用 465 端口。[官方 SMTP 配置](https://help.aliyun.com/zh/direct-mail/user-guide/send-emails-using-smtp) · [区域地址](https://help.aliyun.com/zh/direct-mail/smtp-endpoints) |
+| `custom` | 自行填写，例如 `smtp.example.org:465` | 由 SMTP 服务商提供 | 对应的 SMTP 认证凭据。 |
 
 ```yaml
 # compose.email.yaml
@@ -2335,9 +2355,10 @@ services:
     environment:
       GINKGOID_EMAIL_MODE: verified
       GINKGOID_RP_REDIRECT_HOSTS: notes.example.org
-      GINKGOID_SMTP_ADDR: smtp.example.org:465
-      GINKGOID_SMTP_USER: noreply@example.org
-      GINKGOID_SMTP_FROM: noreply@example.org
+      GINKGOID_SMTP_PROVIDER: "${GINKGOID_SMTP_PROVIDER:-custom}"
+      GINKGOID_SMTP_ADDR: "${GINKGOID_SMTP_ADDR:-}"
+      GINKGOID_SMTP_USER: "${GINKGOID_SMTP_USER:-}"
+      GINKGOID_SMTP_FROM: "${GINKGOID_SMTP_FROM:?请设置发件人地址}"
       GINKGOID_SMTP_PASSWORD_FILE: /run/ginkgoid/smtp-password
       GINKGOID_EMAIL_HMAC_KEY_FILE: /run/ginkgoid/email-hmac-key
     volumes:
@@ -2370,7 +2391,7 @@ services:
     <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{.ICPRecordNumber}}</a>
   {{end}}
   {{if .PSBRecordNumber}}
-    <a href="https://beian.mps.gov.cn/" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
+    <a href="{{.PSBRecordURL}}" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
   {{end}}
   <a href="/terms">账号服务协议</a>
   <a href="/privacy">个人信息处理规则</a>

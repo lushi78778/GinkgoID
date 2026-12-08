@@ -11,7 +11,17 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 
 首期接入范围为预登记的服务端站点，使用顶层 GET 发起 Authorization Code Flow，采用 PKCE S256 和 `client_secret_basic`。授权端点的 POST 支持和完整 OIDC 兼容性有独立验收项。
 
+## 注册与站点接入申请
+
+启用 `GINKGOID_ALLOW_REGISTRATION` 后，普通用户通过邮箱验证码完成注册。用户名和已验证邮箱各自全局唯一，仅大小写不同的写法视为同一个用户名或邮箱。
+
+1. 登录后从「我的账户」进入「我的接入申请」，提交完整域名、网站名称、负责人、两类备案号、信息处理地址、公开联系渠道、隐私规则、回调地址、用途和权限范围。每份申请仅对应一个精确域名，子域名单独申请，回调地址必须使用该申请域名。
+2. 添加申请页给出的 DNS TXT，再点击「验证 DNS」。通过后页面显示「提交审核」，用户提交才进入管理员队列。
+3. 管理员在 RP 管理后台审核备案和申请资料。申请获批后，申请人确认当前密码，在申请页启用客户端并领取一次性凭据。启用后可轮换密钥或停用应用。
+
 ## 质量检查与构建
+
+修改网页或 Tailwind 样式后，使用 `npm ci` 和 `npm run build:css` 更新 `web/static/app.css`。该样式文件由 Go 内嵌，运行和部署时无需 Node.js 或 CDN。
 
 ```sh
 gofmt -l cmd internal web
@@ -23,3 +33,5 @@ CGO_ENABLED=0 go build -trimpath -o ginkgoid ./cmd/ginkgoid
 ## 部署参考
 
 复制 `.env.example` 为 `.env`，按 [技术文档 §14.3](GinkgoID-技术文档.md#143-启动初始化与恢复) 与 [§18.5](GinkgoID-技术文档.md#185-配置和验收) 准备只读密钥文件后使用 `compose.yaml` 与 `compose.email.yaml` 启动，SQLite 数据库通过独立卷 `/data` 挂载，不入镜像。
+
+邮件发送可在 `.env` 中用 `GINKGOID_SMTP_PROVIDER` 选择 `resend`、`aliyun`（阿里云邮件推送）或 `custom`（默认）。发件人和密码文件的配置见[邮件配置说明](GinkgoID-技术文档.md#185-配置和验收)。

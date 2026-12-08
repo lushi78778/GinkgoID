@@ -10,3 +10,4 @@ backups/
 /ginkgoid
 /bin/
 coverage.out
+/node_modules/
