@@ -1,0 +1,1 @@
+{"error":"rate_limited","error_description":"当前网络短时间内向 GinkgoID 发出的请求过多，建议等约 3 秒后重试。","retry_after":3}

@@ -39,3 +39,7 @@ CGO_ENABLED=0 go build -trimpath -o ginkgoid ./cmd/ginkgoid
 邮件发送可在 `.env` 中用 `GINKGOID_SMTP_PROVIDER` 选择 `resend`、`aliyun`（阿里云邮件推送）或 `custom`（默认）。发件人和密码文件的配置见[邮件配置说明](GinkgoID-技术文档.md#185-配置和验收)。
 
 恢复业务快照时保持入口隔离，挂载最新独立处置日志和发号记录，在恢复副本上运行 `maintenance restore-backup`。命令会重放邮箱换绑和注销，并使备份中的会话和其他登录凭据失效。完整流程见[备份、恢复与密钥事件](GinkgoID-技术文档.md#备份恢复与密钥事件)。
+
+需要清空当前应用限流计数时，在运行中的服务执行 `docker compose exec -T ginkgoid /usr/local/bin/ginkgoid maintenance reset-rate-limits`。命令仅清空应用计数。入口 Nginx 可通过更换限流共享区的名称并重载，独立重置入口计数。
+
+对启用了 `limit_req_status 429` 的 Nginx 入口，可用 [deploy/nginx](deploy/nginx) 中的错误页配置。在 `http` 中加载映射，在 HTTPS `server` 中加载错误页规则，将两个静态文件安装到 `/var/www/ginkgoid-errors/`。反代保持 `proxy_intercept_errors off`，让应用返回自己的重试时间。

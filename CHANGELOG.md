@@ -2,6 +2,17 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
 
+## [v1.1.0-rc.4] - 2026-12-08
+
+### 新增
+
+- 运维可用 `maintenance reset-rate-limits` 清空应用的全部限流计数。
+
+### 修复
+
+- 主站的 429 页面和接口响应提供触发原因及等待时间。示例站在待完成登录达到容量上限时提示最近的预计恢复时间。
+- Nginx 入口提供中文 429 错误页和 JSON 响应，并发送 `Retry-After`。
+
 ## [v1.1.0-rc.3] - 2026-12-08
 
 ### 新增
