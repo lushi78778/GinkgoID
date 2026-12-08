@@ -257,3 +257,26 @@ func TestStore_RateLimitAndSessionRenewal(t *testing.T) {
 		t.Fatalf("普通用户会话应被续期 1 行: n=%d err=%v", nUser, err)
 	}
 }
+
+func TestStore_ResetRateLimits(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	now := int64(1700000000)
+	keys := []string{"login:198.51.100.1/32", "register:198.51.100.2/32", "application-dns:9"}
+	for _, key := range keys {
+		if _, err := st.IncrementRateLimit(ctx, key, now, now+900); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count, err := st.ResetRateLimits(ctx); err != nil || count != int64(len(keys)) {
+		t.Fatalf("清除计数返回 %d，错误 %v", count, err)
+	}
+	if count, err := st.ResetRateLimits(ctx); err != nil || count != 0 {
+		t.Fatalf("重复清除计数返回 %d，错误 %v", count, err)
+	}
+	for _, key := range keys {
+		if count, err := st.IncrementRateLimit(ctx, key, now, now+900); err != nil || count != 1 {
+			t.Fatalf("重置后首次计数返回 %d，错误 %v", count, err)
+		}
+	}
+}

@@ -427,8 +427,13 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 }
 
 func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdout io.Writer) error {
-	if len(args) == 0 || (args[0] != "invalidate-credentials" && args[0] != "migrate-test-subject" && args[0] != "restore-backup") {
-		return errors.New("maintenance 支持 restore-backup、invalidate-credentials 或 migrate-test-subject 子命令")
+	if len(args) == 0 {
+		return errors.New("maintenance 需要子命令")
+	}
+	switch args[0] {
+	case "restore-backup", "invalidate-credentials", "migrate-test-subject", "reset-rate-limits":
+	default:
+		return fmt.Errorf("未知 maintenance 子命令 %q", args[0])
 	}
 	var username string
 	if args[0] == "migrate-test-subject" {
@@ -448,6 +453,14 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 		return err
 	}
 	defer func() { _ = st.Close(context.Background()) }()
+	if args[0] == "reset-rate-limits" {
+		n, err := svcs.Maintenance.ResetRateLimits(ctx)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "已清除 %d 条应用限流计数。\n", n)
+		return nil
+	}
 	if args[0] == "restore-backup" {
 		if err := svcs.Maintenance.RestoreBackup(ctx); err != nil {
 			return err

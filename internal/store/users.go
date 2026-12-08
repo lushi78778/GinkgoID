@@ -429,3 +429,12 @@ func (s *Store) IncrementRateLimit(ctx context.Context, key string, start, end i
 	}
 	return count, nil
 }
+
+// ResetRateLimits 原子清空应用保存的全部限流窗口。
+func (s *Store) ResetRateLimits(ctx context.Context) (int64, error) {
+	res, err := s.exec.ExecContext(ctx, "DELETE FROM rate_limits")
+	if err != nil {
+		return 0, fmt.Errorf("清空应用限流计数: %w", err)
+	}
+	return res.RowsAffected()
+}

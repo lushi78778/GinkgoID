@@ -16,6 +16,11 @@ type MaintenanceService struct {
 	rt *sharedRuntime
 }
 
+// ResetRateLimits 清空应用中的所有固定窗口计数。
+func (s *MaintenanceService) ResetRateLimits(ctx context.Context) (int64, error) {
+	return s.rt.root.ResetRateLimits(ctx)
+}
+
 // RunStartupChecks 在 HTTP 监听前顺序执行待重放处置日志、OP 隐私规则版本升级处置与离线能力关闭校正，见技术文档 §14.3。
 func (s *MaintenanceService) RunStartupChecks(ctx context.Context) error {
 	if err := s.replayPendingJournal(ctx); err != nil {
