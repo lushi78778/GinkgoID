@@ -38,6 +38,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 type testEnv struct {
 	svcs       *Services
 	st         *store.Store
+	dbPath     string
 	clock      *fakeClock
 	signingKey *rsa.PrivateKey
 	mu         sync.Mutex
@@ -48,7 +49,8 @@ func newTestEnv(t *testing.T, enableOffline, allowReg bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
@@ -67,7 +69,7 @@ func newTestEnv(t *testing.T, enableOffline, allowReg bool) *testEnv {
 	if err != nil {
 		t.Fatalf("打开测试处置日志失败: %v", err)
 	}
-	env := &testEnv{st: st, clock: clk, signingKey: key}
+	env := &testEnv{st: st, dbPath: dbPath, clock: clk, signingKey: key}
 	svcs, err := NewServices(ctx, st, Options{
 		Issuer:               "https://id.example.org",
 		TermsVersion:         "v1",

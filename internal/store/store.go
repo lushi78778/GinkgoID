@@ -101,6 +101,26 @@ func (s *Store) SQLiteVersion(ctx context.Context) (string, error) {
 	return ver, nil
 }
 
+// CheckIntegrity 在恢复期间检查数据库完整性和外键。
+func (s *Store) CheckIntegrity(ctx context.Context) error {
+	var result string
+	if err := s.exec.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+		return fmt.Errorf("检查 SQLite 完整性: %w", err)
+	}
+	if result != "ok" {
+		return errors.New("SQLite 完整性检查失败")
+	}
+	rows, err := s.exec.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("检查 SQLite 外键: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("SQLite 存在不一致的外键")
+	}
+	return rows.Err()
+}
+
 // WithTx 在立即写入事务（BEGIN IMMEDIATE）内执行 fn，回调返回 nil 时提交，其他情况确保回滚。
 func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
 	if s.tx != nil {

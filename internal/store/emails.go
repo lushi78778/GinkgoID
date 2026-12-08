@@ -69,20 +69,21 @@ func (s *Store) UpsertUserEmail(ctx context.Context, email model.UserEmail) erro
 }
 
 // DeleteUserEmailByBinding 按不可变 binding_id 清理旧邮箱绑定及关联挑战，用于处置日志重放，见技术文档 §14.3。
-func (s *Store) DeleteUserEmailByBinding(ctx context.Context, userID int64, bindingID [16]byte) error {
+func (s *Store) DeleteUserEmailByBinding(ctx context.Context, userID int64, bindingID [16]byte) (int64, error) {
 	if _, err := s.exec.ExecContext(ctx,
 		`DELETE FROM email_challenges WHERE user_id = :user_id AND expected_binding_id = :old_binding_id`,
 		sql.Named("user_id", userID), sql.Named("old_binding_id", bindingID[:]),
 	); err != nil {
-		return fmt.Errorf("清理旧绑定邮箱挑战: %w", err)
+		return 0, fmt.Errorf("清理旧绑定邮箱挑战: %w", err)
 	}
-	if _, err := s.exec.ExecContext(ctx,
+	res, err := s.exec.ExecContext(ctx,
 		`DELETE FROM user_emails WHERE user_id = :user_id AND binding_id = :old_binding_id`,
 		sql.Named("user_id", userID), sql.Named("old_binding_id", bindingID[:]),
-	); err != nil {
-		return fmt.Errorf("清理旧邮箱绑定: %w", err)
+	)
+	if err != nil {
+		return 0, fmt.Errorf("清理旧邮箱绑定: %w", err)
 	}
-	return nil
+	return singleRowConditional(res)
 }
 
 // DeletePendingChallengesForTarget 重发验证码前移除同浏览器、同用途和同地址的未消费旧挑战，见技术文档 §18.4。

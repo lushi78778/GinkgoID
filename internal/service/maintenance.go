@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -49,6 +50,62 @@ func (s *MaintenanceService) InvalidateCredentials(ctx context.Context) error {
 	})
 }
 
+// RestoreBackup 在隔离环境重放独立处置日志并使备份内的凭据失效。
+func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
+	if s.rt.opts.Journal == nil {
+		return errors.New("恢复需要独立处置日志")
+	}
+	entries, err := s.rt.opts.Journal.ReadAll(ctx)
+	if err != nil {
+		return err
+	}
+	// 相同动作的 pending 与 completed 内容一致，状态以已办结为准。
+	actions := make([]model.PrivacyJournalEntry, 0, len(entries))
+	indices := make(map[string]int)
+	for _, entry := range entries {
+		if entry.ActionID == "" || (entry.Status != "pending" && entry.Status != "completed") {
+			return errors.New("处置日志包含无效的动作编号或状态")
+		}
+		if i, ok := indices[entry.ActionID]; ok {
+			prior := actions[i]
+			prior.Status = entry.Status
+			if prior != entry {
+				return fmt.Errorf("处置日志的同一动作存在不同内容: %s", entry.ActionID)
+			}
+			if entry.Status == "completed" {
+				actions[i] = entry
+			}
+			continue
+		}
+		indices[entry.ActionID] = len(actions)
+		actions = append(actions, entry)
+	}
+
+	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		if err := tx.CheckIntegrity(ctx); err != nil {
+			return err
+		}
+		now := s.rt.nowUnix()
+		for _, entry := range actions {
+			if err := s.applyJournalEntry(ctx, tx, entry, now); err != nil {
+				return fmt.Errorf("恢复处置 %s: %w", entry.ActionID, err)
+			}
+		}
+		return tx.InvalidateAllCredentials(ctx, now)
+	}); err != nil {
+		return err
+	}
+
+	for _, entry := range actions {
+		if entry.Status == "pending" {
+			if err := s.completeJournalEntry(ctx, entry); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 	if s.rt.opts.Journal == nil {
 		return nil
@@ -58,19 +115,24 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 		return err
 	}
 	for _, entry := range pending {
-		if err := s.replaySingleEntry(ctx, entry); err != nil {
+		if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+			return s.applyJournalEntry(ctx, tx, entry, s.rt.nowUnix())
+		}); err != nil {
 			return err
 		}
-		done := entry
-		done.Status = "completed"
-		if err := s.rt.opts.Journal.Append(ctx, done); err != nil {
+		if err := s.completeJournalEntry(ctx, entry); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *MaintenanceService) replaySingleEntry(ctx context.Context, entry model.PrivacyJournalEntry) error {
+func (s *MaintenanceService) completeJournalEntry(ctx context.Context, entry model.PrivacyJournalEntry) error {
+	entry.Status = "completed"
+	return s.rt.opts.Journal.Append(ctx, entry)
+}
+
+func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.Store, entry model.PrivacyJournalEntry, now int64) error {
 	key, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]
 	if !ok {
 		return fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
@@ -80,68 +142,70 @@ func (s *MaintenanceService) replaySingleEntry(ctx context.Context, entry model.
 		return fmt.Errorf("处置日志 subject_mac 非法: action_id=%s", entry.ActionID)
 	}
 
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-		now := s.rt.nowUnix()
-		identities, err := tx.ListUserIdentities(ctx)
+	identities, err := tx.ListUserIdentities(ctx)
+	if err != nil {
+		return err
+	}
+	var userID int64
+	for _, identity := range identities {
+		mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identity.PrivacySubject)
+		if subtle.ConstantTimeCompare(mac[:], wantMAC) == 1 {
+			userID = identity.ID
+			break
+		}
+	}
+
+	switch entry.Action {
+	case "email_rebind":
+		var bindingID [16]byte
+		decoded, err := hex.DecodeString(entry.BindingID)
+		if err != nil || len(decoded) != len(bindingID) {
+			return fmt.Errorf("处置日志 binding_id 非法: action_id=%s", entry.ActionID)
+		}
+		if userID == 0 {
+			return nil
+		}
+		copy(bindingID[:], decoded)
+		n, err := tx.DeleteUserEmailByBinding(ctx, userID, bindingID)
+		if err != nil || n == 0 {
+			return err
+		}
+		if _, err := tx.ClearUserConsents(ctx, userID); err != nil {
+			return err
+		}
+		return revokeUserCredentialsInTx(ctx, tx, userID, now)
+
+	case "user_delete":
+		if entry.OccurredAt <= 0 {
+			return errors.New("注销动作缺少有效的处置时间")
+		}
+		decoded, err := hex.DecodeString(entry.UsernameMAC)
+		if err != nil || len(decoded) != 32 || entry.UsernameKeyVersion == "" {
+			return errors.New("注销动作缺少有效的用户名指纹")
+		}
+		until := entry.OccurredAt + model.UsernameReserveTTL
+		if until > now {
+			if _, ok := s.rt.opts.PrivacyKeys.Keys[entry.UsernameKeyVersion]; !ok {
+				return fmt.Errorf("缺少注销用户名指纹的密钥 %q", entry.UsernameKeyVersion)
+			}
+			var mac [32]byte
+			copy(mac[:], decoded)
+			if err := tx.ReserveUsername(ctx, entry.UsernameKeyVersion, mac, until, now); err != nil {
+				return err
+			}
+		}
+		if userID == 0 {
+			return nil
+		}
+		target, err := tx.UserByID(ctx, userID)
 		if err != nil {
 			return err
 		}
-		var target *model.UserIdentity
-		for i := range identities {
-			mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identities[i].PrivacySubject)
-			if string(mac[:]) == string(wantMAC) {
-				target = &identities[i]
-				break
-			}
-		}
+		return s.rt.deleteUserInTx(ctx, tx, target, now)
 
-		switch entry.Action {
-		case "email_rebind":
-			if target == nil {
-				return nil
-			}
-			bBytes, err := hex.DecodeString(entry.BindingID)
-			if err != nil || len(bBytes) != 16 {
-				return fmt.Errorf("处置日志 binding_id 非法: action_id=%s", entry.ActionID)
-			}
-			var bindingID [16]byte
-			copy(bindingID[:], bBytes)
-			if err := tx.DeleteUserEmailByBinding(ctx, target.ID, bindingID); err != nil {
-				return err
-			}
-			if _, err := tx.ClearUserConsents(ctx, target.ID); err != nil {
-				return err
-			}
-			return revokeUserCredentialsInTx(ctx, tx, target.ID, now)
-
-		case "user_delete":
-			if entry.UsernameKeyVersion != "" && entry.UsernameMAC != "" {
-				uBytes, err := hex.DecodeString(entry.UsernameMAC)
-				if err == nil && len(uBytes) == 32 {
-					var umac [32]byte
-					copy(umac[:], uBytes)
-					if err := tx.ReserveUsername(ctx, entry.UsernameKeyVersion, umac, entry.OccurredAt+model.UsernameReserveTTL, now); err != nil {
-						return err
-					}
-				}
-			}
-			if target == nil {
-				return nil
-			}
-			for ver, k := range s.rt.opts.PrivacyKeys.Keys {
-				cmac := model.DerivePrivacyMAC(k, purposeConsentSubject, target.PrivacySubject)
-				if _, err := tx.DeleteUserConsentEvents(ctx, ver, cmac, now); err != nil {
-					return err
-				}
-			}
-			if err := disableOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
-				return err
-			}
-			return tx.DeleteUser(ctx, target.ID)
-		default:
-			return fmt.Errorf("未知处置日志动作 %q", entry.Action)
-		}
-	})
+	default:
+		return fmt.Errorf("未知处置日志动作 %q", entry.Action)
+	}
 }
 
 func (s *MaintenanceService) reconcilePrivacyPolicyVersion(ctx context.Context) error {

@@ -744,74 +744,40 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 	if in.Subject == "" || in.RequestID == "" {
 		return ErrInvalidInput
 	}
-	now := s.rt.nowUnix()
-	u, err := s.rt.root.UserBySubject(ctx, in.Subject)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrInvalidInput
-	}
-	if err != nil {
-		return err
-	}
-	if u.IsAdmin && u.DisabledAt == nil {
-		cnt, err := s.rt.root.ActiveAdminCount(ctx)
-		if err != nil {
-			return err
-		}
-		if cnt <= 1 {
-			return ErrLastAdmin
-		}
-	}
-
-	subVer, subMAC := s.rt.journalSubjectMAC(u.PrivacySubject)
-	unVer, unMACBytes := s.rt.usernameMACActive(u.Username)
-	entry := model.PrivacyJournalEntry{
-		ActionID:           "user_delete:" + in.RequestID,
-		Action:             "user_delete",
-		Status:             "pending",
-		KeyVersion:         subVer,
-		SubjectMAC:         subMAC,
-		UsernameKeyVersion: unVer,
-		UsernameMAC:        hex.EncodeToString(unMACBytes[:]),
-		RequestID:          in.RequestID,
-		OccurredAt:         now,
-	}
-	if s.rt.opts.Journal != nil {
-		if err := s.rt.opts.Journal.Append(ctx, entry); err != nil {
-			return err
-		}
-	}
-
+	var entry model.PrivacyJournalEntry
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-		txNow := s.rt.nowUnix()
+		now := s.rt.nowUnix()
 		target, err := tx.UserBySubject(ctx, in.Subject)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil
+			return ErrInvalidInput
 		}
 		if err != nil {
 			return err
 		}
-		if target.IsAdmin && target.DisabledAt == nil {
-			cnt, err := tx.ActiveAdminCount(ctx)
-			if err != nil {
-				return err
-			}
-			if cnt <= 1 {
-				return ErrLastAdmin
-			}
-		}
-		if err := tx.ReserveUsername(ctx, unVer, unMACBytes, now+model.UsernameReserveTTL, txNow); err != nil {
+
+		unVer, unMAC := s.rt.usernameMACActive(target.Username)
+		if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
 			return err
 		}
-		for ver, key := range s.rt.opts.PrivacyKeys.Keys {
-			cmac := model.DerivePrivacyMAC(key, purposeConsentSubject, target.PrivacySubject)
-			if _, err := tx.DeleteUserConsentEvents(ctx, ver, cmac, txNow); err != nil {
-				return err
-			}
-		}
-		if err := disableOwnedClientsInTx(ctx, tx, target.ID, txNow); err != nil {
+		if err := s.rt.deleteUserInTx(ctx, tx, target, now); err != nil {
 			return err
 		}
-		return tx.DeleteUser(ctx, target.ID)
+		if s.rt.opts.Journal == nil {
+			return nil
+		}
+		subVer, subMAC := s.rt.journalSubjectMAC(target.PrivacySubject)
+		entry = model.PrivacyJournalEntry{
+			ActionID:           "user_delete:" + in.RequestID,
+			Action:             "user_delete",
+			Status:             "pending",
+			KeyVersion:         subVer,
+			SubjectMAC:         subMAC,
+			UsernameKeyVersion: unVer,
+			UsernameMAC:        hex.EncodeToString(unMAC[:]),
+			RequestID:          in.RequestID,
+			OccurredAt:         now,
+		}
+		return s.rt.opts.Journal.Append(ctx, entry)
 	}); err != nil {
 		return err
 	}
@@ -823,6 +789,28 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 		}
 	}
 	return nil
+}
+
+func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *store.Store, target model.User, now int64) error {
+	if target.IsAdmin && target.DisabledAt == nil {
+		n, err := tx.ActiveAdminCount(ctx)
+		if err != nil {
+			return err
+		}
+		if n <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	for ver, key := range rt.opts.PrivacyKeys.Keys {
+		mac := model.DerivePrivacyMAC(key, purposeConsentSubject, target.PrivacySubject)
+		if _, err := tx.DeleteUserConsentEvents(ctx, ver, mac, now); err != nil {
+			return err
+		}
+	}
+	if err := disableOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
+		return err
+	}
+	return tx.DeleteUser(ctx, target.ID)
 }
 
 func revokeUserCredentialsInTx(ctx context.Context, tx *store.Store, userID, now int64) error {

@@ -427,8 +427,8 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 }
 
 func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdout io.Writer) error {
-	if len(args) == 0 || (args[0] != "invalidate-credentials" && args[0] != "migrate-test-subject") {
-		return errors.New("maintenance 支持 invalidate-credentials 或 migrate-test-subject 子命令")
+	if len(args) == 0 || (args[0] != "invalidate-credentials" && args[0] != "migrate-test-subject" && args[0] != "restore-backup") {
+		return errors.New("maintenance 支持 restore-backup、invalidate-credentials 或 migrate-test-subject 子命令")
 	}
 	var username string
 	if args[0] == "migrate-test-subject" {
@@ -441,13 +441,20 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 			return errors.New("请用 --username 指定一个已有测试账号")
 		}
 	} else if len(args) != 1 {
-		return errors.New("invalidate-credentials 不接收参数")
+		return fmt.Errorf("%s 不接收参数", args[0])
 	}
 	st, svcs, err := openCLIServices(ctx, lookup)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close(context.Background()) }()
+	if args[0] == "restore-backup" {
+		if err := svcs.Maintenance.RestoreBackup(ctx); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "备份完整性检查、隐私处置重放和全量凭据失效已完成。")
+		return nil
+	}
 	if args[0] == "migrate-test-subject" {
 		subject, err := svcs.Account.MigrateTestSubject(ctx, username)
 		if err != nil {

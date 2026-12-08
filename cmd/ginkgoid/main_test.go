@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,5 +53,14 @@ func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	// 5. maintenance invalidate-credentials 成功。
 	if err := run(ctx, []string{"maintenance", "invalidate-credentials"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("maintenance invalidate-credentials 失败: %v", err)
+	}
+	if err := run(ctx, []string{"maintenance", "restore-backup"}, lookup, strings.NewReader(""), &out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("恢复时缺少独立日志应失败，实际 %v", err)
+	}
+	if err := os.WriteFile(env["GINKGOID_PRIVACY_JOURNAL_PATH"], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, []string{"maintenance", "restore-backup"}, lookup, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("恢复时明确提供空处置日志应成功，实际 %v", err)
 	}
 }

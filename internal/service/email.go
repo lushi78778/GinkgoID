@@ -271,11 +271,6 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 	if !model.ValidateBase64URL32(in.Challenge) || len(in.Code) != 8 || in.FlowOrFormKey == "" {
 		return false, ErrInvalidInput
 	}
-	now := s.rt.nowUnix()
-	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
-	if err != nil {
-		return false, err
-	}
 	newBindingID, err := s.rt.randBytes16()
 	if err != nil {
 		return false, err
@@ -289,31 +284,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		return false, err
 	}
 
-	// 检查是否为换绑：换绑前先写入独立处置日志 pending 记录并 fsync，见技术文档 §14.3。
-	var oldBinding *model.UserEmail
-	if cur, err := s.rt.root.UserEmailByUserID(ctx, user.ID); err == nil {
-		oldBinding = &cur
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return false, err
-	}
-
 	var journalEntry *model.PrivacyJournalEntry
-	if oldBinding != nil && s.rt.opts.Journal != nil {
-		subVer, subMAC := s.rt.journalSubjectMAC(user.PrivacySubject)
-		e := model.PrivacyJournalEntry{
-			ActionID:   "email_rebind:" + actionID,
-			Action:     "email_rebind",
-			Status:     "pending",
-			KeyVersion: subVer,
-			SubjectMAC: subMAC,
-			BindingID:  hex.EncodeToString(oldBinding.BindingID[:]),
-			OccurredAt: now,
-		}
-		if err := s.rt.opts.Journal.Append(ctx, e); err != nil {
-			return false, err
-		}
-		journalEntry = &e
-	}
 
 	chHash := model.HashCredential(in.Challenge)
 	browserHash := model.HashCredential(in.FlowOrFormKey)
@@ -406,13 +377,13 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			if _, err := tx.RevokeSetupSessions(ctx, txUser.ID, txNow); err != nil {
 				return err
 			}
-			if _, err := tx.RevokeSession(ctx, sess.ID, txNow); err != nil {
+			if _, err := tx.RevokeSession(ctx, txSess.ID, txNow); err != nil {
 				return err
 			}
 		}
 
 		keyVer, subMAC := s.rt.subjectMACActive(txUser.PrivacySubject)
-		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+		if err := tx.InsertConsentEvent(ctx, model.ConsentEvent{
 			ID:                    eventID,
 			KeyVersion:            keyVer,
 			SubjectMAC:            subMAC,
@@ -422,7 +393,24 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			RetainOnAccountDelete: true,
 			OccurredAt:            txNow,
 			RetainUntil:           txNow + model.ConsentEventRetainLong,
-		})
+		}); err != nil {
+			return err
+		}
+		if isRebind && s.rt.opts.Journal != nil {
+			subVer, subMAC := s.rt.journalSubjectMAC(txUser.PrivacySubject)
+			journalEntry = &model.PrivacyJournalEntry{
+				ActionID:   "email_rebind:" + actionID,
+				Action:     "email_rebind",
+				Status:     "pending",
+				KeyVersion: subVer,
+				SubjectMAC: subMAC,
+				BindingID:  hex.EncodeToString(curBindingBytes),
+				OccurredAt: txNow,
+			}
+			// 只有通过验证码与绑定复核的换绑才进入日志，并在数据库提交前刷盘。
+			return s.rt.opts.Journal.Append(ctx, *journalEntry)
+		}
+		return nil
 	})
 	if err != nil {
 		return false, err

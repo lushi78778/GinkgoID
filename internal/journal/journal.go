@@ -72,16 +72,13 @@ func (j *Journal) Append(ctx context.Context, entry model.PrivacyJournalEntry) e
 	return nil
 }
 
-// ReadAll 在排他 flock 下按写入顺序读取全部处置记录；文件尚不存在时返回空切片。
+// ReadAll 在共享 flock 下按写入顺序读取全部处置记录，日志缺失时返回错误。
 func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	f, err := os.Open(j.path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("读取处置日志: %w", err)
 	}
 	defer func() {
@@ -117,6 +114,9 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 // Pending 返回所有已写入 pending 但尚未有对应 completed 状态的待重放处置记录。
 func (j *Journal) Pending(ctx context.Context) ([]model.PrivacyJournalEntry, error) {
 	entries, err := j.ReadAll(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
