@@ -8,7 +8,7 @@
 |---|---|
 | 【待确认】首批 RP 的形态与回调地址 | 只接入能在服务端保管 secret 的 Web RP，采用 `client_secret_basic` 和 PKCE S256。回调只接受预登记的 HTTPS URI。 |
 | 【待确认】注册入口与外网入口 | 应用和 Compose 默认关闭自助注册，封闭试用由本地 CLI 创建账户。生产采用已有 HTTPS 反向代理，Compose 只运行 GinkgoID。 |
-| 【待确认】首批 RP 的离线授权需求 | 离线能力默认关闭；启用后仅在明确授权 `offline_access` 时签发 Refresh Token，闲置上限 30 天、单次授权总上限 90 天。重用处置以单次授权为范围。显式登出撤销当前浏览器历次会话派生的两类令牌。RP 停用后如需恢复接入，登记新的 RP。 |
+| 【待确认】首批 RP 的离线授权需求 | 离线能力默认关闭；启用后仅在明确授权 `offline_access` 时签发 Refresh Token，闲置上限 30 天、单次授权总上限 90 天。重用处置以单次授权为范围。显式登出撤销当前浏览器历次会话派生的两类令牌。暂停的 RP 可恢复，原授权需由用户重新同意。 |
 | 【待确认】实际 RP 库所需的可选 OIDC 能力 | 封闭试用支持配置型 Discovery、顶层 GET 或表单 POST Code Flow 和 UserInfo。用首批 RP 的实际库验收 `prompt`、`max_age`、客户端认证和签名轮换，再按实际需求启用离线能力。 |
 | 中国大陆公开服务 | 主要在中国大陆提供非经营性服务，运营者确认已有 ICP 备案。正式域名、网站备案号、主办主体、隐私联系方式、RP 功能及实际托管和发信位置待核对，见 §18.6。 |
 | 未满 14 周岁用户 | 首期主要面向成年人，暂不开放未满 14 周岁用户注册和使用。开放真实用户前落实注册、人工建号及发现误收后的处置。将来若面向该年龄段，按 §18.6 单独验收。 |
@@ -391,7 +391,7 @@ Cache-Control: no-store
 
 ### 6.5 浏览器交互端点
 
-页面为 UTF-8 HTML，浏览器表单用 URL-encoded POST，除 `/static/` 外所有页面禁止缓存。需要会话的页面同时校验会话和浏览器关联 Cookie。表中 `tx` 为授权句柄。先校验 `tx` 是 32 随机字节的规范 base64url 编码，再用它选择唯一的 `__Host-ginkgo_flow_<tx>` Cookie；值为独立随机凭据，服务端同时比对两项摘要。缺失、重复或不匹配时流程失败。每个首次授权使用独立 Cookie 名，同一浏览器两个首次请求的响应可以乱序抵达。流程到达任何终态（签码、拒绝、协议错误回跳、`409` 或带同名 Cookie 的 `400`）均清除本次 Cookie；无 `tx` 的登录、注册和邮箱管理使用单独的 `__Host-ginkgo_form`。有 `tx` 的请求始终使用对应流程 Cookie。新授权请求若已携带至少 32 个不同的流程 Cookie 名，则按 §6.2 返回 `temporarily_unavailable`，已有流程仍可完成。
+页面为 UTF-8 HTML，浏览器表单用 URL-encoded POST，除 `/static/` 外所有页面禁止缓存。需要会话的页面同时校验会话和浏览器关联 Cookie。表中 `tx` 为授权句柄。先校验 `tx` 是 32 随机字节的规范 base64url 编码，再用它选择唯一的 `__Host-ginkgo_flow_<tx>` Cookie；值为独立随机凭据，服务端同时比对两项摘要。缺失、重复或不匹配时流程失败。每个首次授权使用独立 Cookie 名，同一浏览器两个首次请求的响应可以乱序抵达。流程到达任何终态（签码、拒绝、协议错误回跳、`409` 或带同名 Cookie 的 `400`）均清除本次 Cookie；无 `tx` 时，登录绑定浏览器和代数，注册绑定表单专属 Cookie，邮箱管理绑定当前会话。有 `tx` 的请求始终使用对应流程 Cookie。新授权请求若已携带至少 32 个不同的流程 Cookie 名，则按 §6.2 返回 `temporarily_unavailable`，已有流程仍可完成。
 
 无强制重新认证要求时，若提交登录时同一账户已有有效会话且满足本次 `max_age`，校验本次密码后可沿用该会话，避免另一个页签刚登录便吊销它。同一账户因 `prompt=login`、`max_age` 或独立登录重新认证时，在同一浏览器关联下新建会话并撤销请求携带的旧会话。旧会话的 Access/Refresh Token 和在途未消费码继续有效，显式登出时一并撤销。切换至不同账户时按 §13.1 立即撤销被切换的旧会话派生凭据和未消费码。两个尚无会话 Cookie 的并行登录可在同一浏览器关联下分别创建会话；当前会话以最后设置的会话 Cookie 为准，两个已签发的码各自可以换码。
 
@@ -484,23 +484,30 @@ Content-Type: application/x-www-form-urlencoded
 csrf=example-logout-csrf
 ```
 
+独立注册页用独立 Cookie 和表单句柄绑定发码及注册确认，多个并行页签各自签名。登录使用已解析的浏览器关联凭据与登录代数，邮箱管理使用当前会话。关联 RP 流程时，这三处仍使用各自的流程 Cookie。来源校验优先校验唯一且精确匹配的 Origin，Origin 缺失时校验唯一的同源 Referer。过期表单提供返回相关入口的链接。
+
+### 开发者认证与接入申请
+
+普通账户从「我的接入申请」进入「开发者认证」，提交个人或组织、名称、联系人、选填主页和接入用途，联系邮箱沿用账号的已验证邮箱。管理员在开发者审核队列核对资料，可以通过或给出拒绝理由。被拒后可补交。普通账户创建和管理 RP 时，服务端在写事务内复核邮箱和开发者权限。
+
+通过认证后，站点的精确域名通过 DNS TXT 核验即自动批准。申请页面随后可启用客户端、领取一次性凭据。开发者可以替换每条回调的路径，保持已核验的域名、协议、端口及查询参数。暂停和删除立即中止待办流程并撤销凭据，恢复后需重新授权。开发者只能管理自己的客户端，管理员暂停的客户端由管理员恢复。
+
 ### 6.6 管理页面和 API
 
-均要求管理员 session。页面变更含 `csrf` 字段，JSON 变更用 `X-CSRF-Token`。无会话时页面 GET 303 登录，写页面/API 401 `unauthenticated`，有会话但无管理员权限时 403 `forbidden`。所有 RP 变更要求最近 5 分钟内完成密码验证，过期返回 403 `reauth_required`；页面提供重新认证入口，API 调用方完成认证后重新获取 CSRF 再发起变更。所有响应禁止缓存。
+均要求管理员 session。页面变更含 `csrf` 字段，JSON 变更用 `X-CSRF-Token`。无会话时页面 GET 303 登录，写页面/API 401 `unauthenticated`，有会话但无管理员权限时 403 `forbidden`。RP 变更在写事务中复核当前管理员或开发者权限。所有响应禁止缓存。
 
 | 端点 | 参数 | 响应 | 端点错误 |
 |---|---|---|---|
-| GET `/admin/reauth` | 无 | 200 密码确认页 | 通用鉴权错误。 |
-| POST `/admin/reauth` | `current_password,csrf` | 303 RP 列表，轮换会话 Cookie | 401 密码错误，403 CSRF，429 限流。 |
 | GET `/admin/clients` | 无 | 200 列表及新增表单 | 通用鉴权错误。 |
 | POST `/admin/clients` | `name,redirect_uris,csrf`，可选 `purpose,contact,privacy_policy_url,separate_handler`。URI 文本域每行一条。 | 303 到一次性凭据页 `/admin/clients/{client_id}/secret?once=…` 展示 secret | 400 输入，403 CSRF。 |
 | GET `/admin/clients/{client_id}` | path `client_id` | 200 详情、编辑和操作表单 | 404 `client_not_found`。 |
 | GET `/admin/clients/{client_id}/secret` | path `client_id`，query `once` | 200 HTML 当次展示明文 secret，读取即消费 | 404/410 凭据页已过期或已展示。 |
-| POST `/admin/clients/{client_id}` | `action=update\|rotate_secret\|disable`，`csrf`；update 带 `name,redirect_uris` 及可选 `purpose,contact,privacy_policy_url,separate_handler,refresh_notice` | 轮换 303 到一次性凭据页展示 secret；其他成功 303 详情 | 400 输入，403 CSRF，404 未找到，409 `client_disabled`。 |
+| POST `/admin/clients/{client_id}` | `action=update\|rotate_secret\|pause\|resume\|delete`，`csrf`；update 带 `name,redirect_uris` 及可选 `purpose,contact,privacy_policy_url,separate_handler,refresh_notice` | 轮换 303 到一次性凭据页展示 secret；暂停和恢复 303 详情，删除 303 RP 列表 | 400 输入，403 CSRF，404 未找到，409 `client_disabled`。 |
 | GET `/admin/api/clients` | 无 | 200 JSON `{"clients":[…]}` | 通用鉴权错误。 |
 | POST `/admin/api/clients` | JSON `name,redirect_uris`，可选 `purpose,contact,privacy_policy_url,separate_handler` | 201 JSON 详情与 `client_secret`，Location 指向详情 API | 400 输入，403 CSRF，415 类型。 |
 | GET `/admin/api/clients/{client_id}` | path `client_id` | 200 JSON 详情 | 404 未找到。 |
-| PATCH `/admin/api/clients/{client_id}` | JSON 为 `name,redirect_uris,purpose,contact,privacy_policy_url,separate_handler` 至少一个字段、单独或组合 `refresh_notice:true`，或仅 `disabled:true` | 200 JSON 详情 | 400 输入，403 CSRF，404 未找到，409 已停用，415 类型。 |
+| PATCH `/admin/api/clients/{client_id}` | JSON 为 `name,redirect_uris,purpose,contact,privacy_policy_url,separate_handler` 至少一个字段、单独或组合 `refresh_notice:true`，或仅 `disabled:true` 暂停、`disabled:false` 恢复 | 200 JSON 详情 | 400 输入，403 CSRF，404 未找到，409 已停用，415 类型。 |
+| DELETE `/admin/api/clients/{client_id}` | 无 body，含同源 CSRF | 204，永久关闭接入并撤销凭据 | 403 CSRF，404 未找到。 |
 | POST `/admin/api/clients/{client_id}/rotate-secret` | 无 body | 200 JSON `client_id,client_secret` | 403 CSRF，404 未找到，409 已停用。 |
 
 列表和详情含 `client_id,name,redirect_uris,purpose,contact,privacy_policy_url,separate_handler,notice_version,created_at,updated_at,disabled_at`、`allowed_email_domains`，时间为 Unix 秒，未停用时 `disabled_at` 为 null。`purpose`、`contact`、`privacy_policy_url`、`separate_handler` 供授权同意页按 §18.6 展示 RP 用途、联系方式、隐私规则链接、独立处理者单独同意提示及确定同意证据留存策略，文本未填写时返回空字符串，`separate_handler` 默认为 `false`。表中 API 亦适用通用 500/503。行间空行用于分隔独立请求。
@@ -626,7 +633,7 @@ CREATE TABLE browsers (
 ) STRICT;
 CREATE INDEX browsers_exp_idx ON browsers(expires_at);
 
--- 保存浏览器会话、认证时间和最近一次管理员密码确认的时间。
+-- 保存浏览器会话与认证时间，保留历史密码确认字段兼容旧库。
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY,
     session_hash BLOB NOT NULL UNIQUE CHECK (length(session_hash) = 32),
@@ -894,8 +901,6 @@ func (s *Store) RevokeSession(ctx context.Context, id, now int64) (int64, error)
 // RevokeUserSessions 撤销指定用户尚未撤销的全部会话，返回影响行数。
 func (s *Store) RevokeUserSessions(ctx context.Context, userID, now int64) (int64, error)
 
-// ReauthenticateAdminSession 轮换管理员会话凭据并刷新密码确认时间，返回影响行数。
-func (s *Store) ReauthenticateAdminSession(ctx context.Context, id int64, oldHash, newHash [32]byte, now int64) (int64, error)
 
 // IncrementRateLimit 原子累加指定窗口的计数，返回写入后的计数。
 func (s *Store) IncrementRateLimit(ctx context.Context, key string, start, end int64) (int64, error)
@@ -933,11 +938,11 @@ UPDATE users SET disabled_at = :now WHERE id = :id AND disabled_at IS NULL;
 SELECT EXISTS(SELECT 1 FROM users WHERE is_admin = 1);
 
 -- InsertSession 认证和续期分别记录，auth_time 此后保持不变。
-INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at, admin_verified_at)
-VALUES (:hash, :user_id, :browser_id, :setup_only, :now, :expires_at, :admin_verified_at) RETURNING id;
+INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at)
+VALUES (:hash, :user_id, :browser_id, :setup_only, :now, :expires_at) RETURNING id;
 
 -- SessionByHash 显式返回状态，让 Service 决定过期和权限。
-SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at, admin_verified_at
+SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at
 FROM sessions WHERE session_hash = :hash;
 
 -- 管理员会话不滑动；账户停用后不能续期。
@@ -953,12 +958,7 @@ UPDATE sessions SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL;
 UPDATE sessions SET revoked_at = :now WHERE user_id = :user_id AND revoked_at IS NULL;
 
 -- 管理员确认密码后更换 Cookie 凭据，保留原会话 ID 和截止时间。
-UPDATE sessions SET session_hash = :new_hash, admin_verified_at = :now
-WHERE id = :id AND session_hash = :old_hash AND expires_at > :now AND revoked_at IS NULL
-  AND setup_only = 0
-  AND EXISTS (
-      SELECT 1 FROM users WHERE id = sessions.user_id AND is_admin = 1 AND disabled_at IS NULL
-  );
+
 
 -- IncrementRateLimit 依靠唯一键和 UPSERT 串行递增，RETURNING 给出本次额度。
 INSERT INTO rate_limits(key, window_start, window_end, count) VALUES (:key, :start, :end, 1)
@@ -1291,11 +1291,11 @@ WHERE revoked_at IS NULL AND code_id IN (
 
 | Service | 职责 | Store 协作 |
 |---|---|---|
-| `AccountService` | 用户名/密码规则、必需邮箱验证的注册和登录入口、改名、管理员密码确认和本地账户运维。 | 限流先独立提交，再做 bcrypt。改名复用全局唯一约束。密码重置、停用与会话撤销同事务。 |
+| `AccountService` | 用户名/密码规则、必需邮箱验证的注册和登录入口、改名和本地账户运维。 | 限流先独立提交，再做 bcrypt。改名复用全局唯一约束。密码重置、停用与会话撤销同事务。 |
 | `SessionService` | 会话解析、认证时间、普通账户滑动续期、显式登出。 | 读取当前账户状态和角色，条件续期，以单事务级联登出。 |
 | `AuthorizationService` | 验证 RP、URI、scope、PKCE，控制登录/同意/签发，处理 `prompt` 与 `max_age`。 | Flow 作为短期服务端状态，重读客户端、会话和 consent，再原子完成流程并写码。 |
 | `TokenService` | 客户端认证、换码、刷新和重用检测、UserInfo。 | 凭据查验、条件消费、写令牌与签名失败一同回滚。 |
-| `ClientService` | 管理端 RP 查询、登记、修改、轮换 secret、停用。 | RP 写事务重查当前会话凭据、账户角色和管理员密码确认时间。 |
+| `ClientService` | 管理端 RP 查询、登记、修改、轮换 secret、停用。 | RP 写事务重查当前会话凭据和当前账户角色。 |
 
 `model.User` 只在认证读取路径填充 `PasswordHash`。`model.Client` 只在认证/管理写事务填充 `SecretHash`。Handler 只取 Service 明确返回的展示字段。所有时间样本取自注入时钟，写路径在获得事务后取一次 `now`。随机数据源默认为 `crypto/rand.Reader`，生成失败时拒绝签发。
 
@@ -1373,8 +1373,6 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 // BootstrapAdmin 在首位管理员不存在时创建管理员，判断与写入位于同一事务。
 func (s *AccountService) BootstrapAdmin(ctx context.Context, in BootstrapInput) error
 
-// ReauthenticateAdmin 验证当前密码并轮换管理员会话凭据，不延长会话有效期。
-func (s *AccountService) ReauthenticateAdmin(ctx context.Context, in AdminReauthInput) (SessionResult, error)
 
 // ResolveSession 按会话与浏览器 Cookie 读取有效会话和现时角色，可尝试滑动续期。
 // 返回值含服务器过期时间及是否需要更新 Cookie，见本文 §11.1。
@@ -1438,9 +1436,9 @@ func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id 
 | `RegisterInput, LoginInput, BootstrapInput` | 规范前的用户名与原密码；登录/注册带可信来源的限流键，登录可带现有会话及流程绑定。Bootstrap 的输入仅来自本地 CLI，不提供 HTTP 路由。 |
 | `ChangeUsernameInput, LogoutInput` | 改名含正式会话、表单绑定的现用户名、新用户名、当前密码及可信来源；登出含浏览器关联凭据、签名表单确认的登录代数和请求中可核实的流程绑定。 |
 | `AuthorizationInput, FlowInput, ConsentInput` | 初始协议参数与浏览器绑定；提交同意时另带签过名的表单快照及在线、离线选择。 |
-| `AuthorizationStep, FlowView, SessionResult` | 下一步枚举、可选可信 RP 回调查询值、用于页面的展示字段、会话公开状态及 Cookie 更新决策。新会话凭据只随创建会话或管理员密码确认的结果返回。 |
+| `AuthorizationStep, FlowView, SessionResult` | 下一步枚举、可选可信 RP 回调查询值、用于页面的展示字段、会话公开状态及 Cookie 更新决策。新会话凭据只随创建会话的结果返回。 |
 | `CodeInput, RefreshInput, TokenResult` | 标准 grant 参数与解码后的客户端认证，成功结果携带明文令牌。 |
-| `AdminActor, AdminReauthInput, ClientInput, ClientPatch, ClientView, ClientCreated` | 操作者原会话凭据、密码确认所需的当前密码和可信来源、RP 配置、可选更新字段、公开 RP 详情、一次性 secret。 |
+| `AdminActor, ClientInput, ClientPatch, ClientView, ClientCreated` | 操作者原会话凭据、RP 配置、可选更新字段、公开 RP 详情、一次性 secret。 |
 
 ### 9.3 领域错误
 
@@ -1716,7 +1714,7 @@ WHERE id = :id AND expires_at < :renew_before
 
 ### 11.3 UserInfo 与浏览器登出
 
-UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户与 RP 是否有效、邮箱准入和 scope。普通会话自然过期后，已有离线授权按本身的期限继续有效。同一账号重新认证时新旧会话归入同一浏览器，旧会话及其派生授权分别按 §6.5 处理。切换账号和 RP 停用继续按各自范围撤销。
+UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户与 RP 是否有效、邮箱准入和 scope。普通会话自然过期后，已有离线授权按本身的期限继续有效。同一账号重新认证时新旧会话归入同一浏览器，旧会话及其派生授权分别按 §6.5 处理。切换账号和 RP 暂停按各自范围撤销。RP 的本地登录状态由 RP 负责复核。Demo 每次加载账号资料时查 UserInfo，活动页面每五秒复核一次。OP 返回授权失效时，Demo 删除本站会话。
 
 1. **识别浏览器。** 首次进入需要创建会话的 OP 同源页面且缺少关联 Cookie 时，由同源脚本持有 [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) 同源锁，再请求 `POST /browser/init`。请求执行时重新携带最新 Cookie，服务端复用已知关联或原子创建新的关联。第一个响应设置 `__Host-ginkgo_browser` 后，其他页签复用同一关联，再加载登录表单。跨站初始授权 GET 仍可独立发放流程 Cookie。拒绝在缺少有效关联 Cookie 时提交登录。支持的浏览器须可在 HTTPS 下完成跨页签初始化。Cookie 不使用浏览器指纹；清除站点数据、无痕窗口与不同浏览器配置各按实际 Cookie 存储范围处理。
 2. **绑定会话和流程。** 所有会话写入 `browser_id`。浏览器请求中的会话 Cookie 与关联 Cookie 须一致。初始请求已有浏览器关联时写入流程；首次进入同源交互页后，才把未关联流程绑定到经 Cookie 验证的浏览器。创建会话和受影响的流程写入在事务内复核浏览器及表单代数。签码或登录更新关联到期时间时，先提交再发送 Cookie。
@@ -1725,21 +1723,21 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 
 ## 12. 管理端
 
-管理端使用固定 8 小时的管理员会话。Router 为 `/admin/` 下已登记的 Handler 挂载中间件，检查当前会话及账户角色。所有 RP 写操作在事务中按当前 Cookie 摘要重读会话和用户，确认有效、未停用、仍为管理员且 `0 <= now-admin_verified_at < 300`。管理员完整登录时记录初始 `admin_verified_at`。
-
-密码确认走 §6.6 的同源表单，先检查会话、CSRF 和限流，在事务外执行 bcrypt，再按 §8.1 原子更新 `admin_verified_at` 并轮换会话凭据。更新前复核密码摘要、旧会话凭据和角色。确认成功后重新加载表单，主动提交所需操作；旧 Cookie 和旧 CSRF 值失效。密码确认不重放表单，也不延长 8 小时截止时间。
+管理端使用固定 8 小时的管理员会话。所有 RP 写操作在事务中复核当前会话、账户状态和角色，保留严格同源与 CSRF 校验。普通账号须先通过开发者认证，才能发起站点接入或管理自己的 RP。暂停和删除会撤销 RP 全部授权、登录流程和凭据。管理员可管理所有 RP，只有管理员能恢复被管理员暂停的 RP。删除后旧密钥和回调永久失效，保留已关联的审核与同意证据。
 
 ### 12.1 页面和管理 API
 
 | 页面 | 功能 |
 |---|---|
 | RP 列表 | 展示名称、client ID、启用状态，提供新增表单。 |
-| RP 详情 | 显示回调清单，编辑、轮换 secret、停用。 |
+| RP 详情 | 显示回调清单，编辑、轮换 secret、暂停、恢复和删除。 |
+| 开发者审核 | 审核账号提交的个人或组织资料，通过后开放普通账号的 RP 权限。 |
+| 站点核验记录 | 查看自动 DNS 核验和已登记站点资料。 |
 | 一次性凭据页 | 新建或轮换成功后通过 PRG 303 跳转至 `handler` 持有的有界短期内存凭据缓存（绑定当前管理员 `session.ID`、上限 64 条、60 秒有效、首次 GET 即消费）显示 client ID、secret 和 issuer。刷新既不会重放 POST 重复新建或二次轮换，也不会重新得到明文。 |
 
 管理 API 采用管理员浏览器 session 与同源 CSRF Header，既适用于管理页面的同源调用，也可由本地 HTTP 客户端按同样的 Cookie 与 CSRF 规则调用。本期不发管理 API Token。RP secret 仅用于 `/token` 的 RP 认证。普通 GET 页面进入详情只输出允许字段，提交 JSON 限为 JSON 对象，由 `handler` 先以 `json.Decoder.Token()` 扫描拒绝重复键，再配合 `DisallowUnknownFields` 拒绝未知字段、额外顶层值和错误类型。
 
-创建使用 16 随机字节 `client_id` 与 32 随机字节（256 位）`client_secret`，统一编码为无填充 `base64.RawURLEncoding`（仅含 `[A-Za-z0-9-_]`），使严格执行 RFC 6749 §2.3.1 表单编码的客户端与直接发送 HTTP Basic 的客户端产出一致结果。单独更新回调即时影响后续授权和码兑换，已签发的 Access/Refresh Token 保持有效。轮换 secret 后旧 secret 立即失效，新 secret 能续用已发给同一 RP 的 Refresh Token。告知内容变更走 §9.4 的撤销事务。停用先更新 RP 状态，再在一个事务内撤销其现有 Access/Refresh Token。OP 启用安全审计日志，记录操作者内部 ID、client ID、动作、时间、结果和请求 ID。
+创建使用 16 随机字节 `client_id` 与 32 随机字节（256 位）`client_secret`，统一编码为无填充 `base64.RawURLEncoding`（仅含 `[A-Za-z0-9-_]`），使严格执行 RFC 6749 §2.3.1 表单编码的客户端与直接发送 HTTP Basic 的客户端产出一致结果。单独更新回调立即结束旧待办流程并撤销尚未消费的授权码。可用的 Access/Refresh Token 继续按其授权期限处理。轮换 secret 后旧 secret 立即失效，新 secret 能续用已发给同一 RP 的 Refresh Token。告知内容变更走 §9.4 的撤销事务。暂停和删除在一个事务内更新状态并撤销现有 Access/Refresh Token，终止待办流程和可兑换的授权码。OP 启用安全审计日志，记录操作者内部 ID、client ID、动作、时间、结果和请求 ID。
 
 ### 12.2 CSRF
 
@@ -1769,7 +1767,7 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 - PKCE challenge 绑定到授权请求再绑定到 code。兑换时用 RFC 7636 §4.6 的计算校验，S256 是唯一允许方法。RP 为每次授权生成新 verifier，按照 RFC 7636 §4.1、§7.1 使用至少 256 位随机输入。
 - RP 为每次认证保存独立 `state` 和 `nonce`，回调检查 `state`，验证 ID Token 后检查 `nonce`。OP 只回送这一请求绑定的值。授权码、令牌、回调比较分别遵循 Core §3.1.2、§3.1.3 与 RFC 9700 §4.1、§4.5。
 - 注册回调须是绝对 HTTPS URI，无 userinfo、fragment、通配符、空 host、控制字符、反斜杠，且 query 不能预占 `code,state,error,error_description,error_uri,iss`。每个 RP 1–10 条回调，单条最多 2048 字节，禁止重复。使用解析器验证 URI 语法，比较原始注册字符串，不做大小写、端口、路径或百分号编码归一化。RP 对回调自身的开放重定向负责。〔Core §3.1.2.1；RFC 6749 §3.1.2.3；RFC 9700 §4.1〕
-- 会话、浏览器关联、授权流程和独立表单 Cookie 分别命名 `__Host-ginkgo_session`、`__Host-ginkgo_browser`、`__Host-ginkgo_flow_<tx>`、`__Host-ginkgo_form`，使用 `Secure; HttpOnly; SameSite=Lax; Path=/`，省略 Domain。以服务端过期时间设置 `Expires` 和 Max-Age。删除时使用同名 Cookie、相同 Path 和 Secure 属性，设置 Max-Age=0（Go 设 `MaxAge: -1`）。切换账户建立新会话时，在同一事务撤销请求携带的旧会话、未消费码及派生凭据；同一账户强制重新认证或独立登录仅撤销旧浏览器会话并建立新会话；普通授权流程允许按 §6.5 沿用有效会话。
+- 会话、浏览器关联、授权流程和独立表单 Cookie 分别命名 `__Host-ginkgo_session`、`__Host-ginkgo_browser`、`__Host-ginkgo_flow_<tx>`、`__Host-ginkgo_register_<form_id>`，使用 `Secure; HttpOnly; SameSite=Lax; Path=/`，省略 Domain。以服务端过期时间设置 `Expires` 和 Max-Age。删除时使用同名 Cookie、相同 Path 和 Secure 属性，设置 Max-Age=0（Go 设 `MaxAge: -1`）。切换账户建立新会话时，在同一事务撤销请求携带的旧会话、未消费码及派生凭据；同一账户强制重新认证或独立登录仅撤销旧浏览器会话并建立新会话；普通授权流程允许按 §6.5 沿用有效会话。
 - 服务端模板默认转义，禁止把用户字段包装成 `template.HTML` 或 `template.URL`。页面样式由嵌入的同源 `/static/app.css` 提供。纯同源 HTML 页（含 `/`、`/terms`、`/privacy`、`/admin/*`、`/account`、`/register` 及本地 HTML 错误页）配置 `Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'`；表单提交后可能 303 重定向至外部 RP 回调的 `/login`、`/consent` 页省略 `form-action` 指令，避免 Chromium 内核与 Safari 拦截跨源回调跳转。前端交互脚本从嵌入的同源静态资源加载。需要初始化浏览器关联的页面额外使用 `connect-src 'self'`。HTML 页面使用 `Referrer-Policy: strict-origin`，让同源表单发送来源并避免 Referer 携带路径及查询参数；其他响应默认使用 `no-referrer`。所有响应配置 `X-Content-Type-Options: nosniff`，由可信入口提供 HSTS。反向代理访问日志禁记查询串、表单和 Authorization。
 - 仅允许同源管理，本期无跨域 CORS。日志可包含内部请求 ID、路由模式、状态和耗时，跳过密码、secret、授权码、verifier、Cookie、处置中的原始参数与 token 摘要。重用审计通过已验证的内部用户与 RP ID 关联。
 
@@ -1781,7 +1779,7 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 
 限流 key 为操作类别加可信来源规范化标识。来源地址统一用 `netip.ParseAddr` 解析后先调用 `Unmap()` 消除双栈监听（`:8080`）产生的 `::ffff:` IPv4 映射前缀，再执行代理 CIDR 匹配与限流归并；IPv4 按 `/32` 单地址计数，IPv6 按 `/64` 前缀归并计数，防止利用隐私扩展轮换接口标识绕过限流。取 `window_start = now - now % windowSeconds`、`window_end = window_start + windowSeconds`，Service 在 bcrypt 之前调用 §8.1 原子 UPSERT，计数大于阈值返回 429，`Retry-After=window_end-now`。限流写入独立于账户事务，因此失败尝试仍计数。默认注册每来源每 3600 秒 5 次，登录、管理员密码确认、改名及邮箱操作的当前密码校验共享每来源每 900 秒 20 次的额度。未配置可信代理时使用 TCP peer；仅当 `Unmap()` 后的 peer 匹配显式配置的代理 CIDR 时接受代理覆盖的单值 `X-Real-IP`。其余来源头不参与判断，可信代理的来源头缺失或不合法时拒绝需要限流的请求。
 
-生产反向代理在请求到达应用前对 `/authorize`、登录、管理员密码确认和启用的注册入口设每来源限速，并限制入口总并发。应用用进程级并发上限约束所有 HTTP bcrypt 操作，达到上限时返回 503 和短 `Retry-After`。bcrypt 在写事务外运行。达到限流阈值的请求仍可能写 SQLite，因此要同时验证入口拒绝量、应用限流和写事务开销。
+生产反向代理在请求到达应用前对 `/authorize`、登录和启用的注册入口设每来源限速，并限制入口总并发。应用用进程级并发上限约束所有 HTTP bcrypt 操作，达到上限时返回 503 和短 `Retry-After`。bcrypt 在写事务外运行。达到限流阈值的请求仍可能写 SQLite，因此要同时验证入口拒绝量、应用限流和写事务开销。
 
 ### 13.3 必须拒绝
 
@@ -2078,7 +2076,7 @@ func TestVerifyS256_RFCVector(t *testing.T) {
 - 模拟刷新响应丢失但事务已提交，RP 清除旧令牌后重新授权。重新授权取得的凭据应正常工作，其他授权保持可用。
 - 用提交、签名和插入失败注入验证旧码/旧 token 在已确定回滚时仍可使用。模拟重复使用分支提交失败时，没有成功撤销的业务结果。
 - 并发续期最多更新一次；撤销后的续期不复活。增加同一来源并发计数，允许次数必须等于窗口阈值。
-- 同一流程的两个确认请求只产出一条授权码。测试 RP 告知或 OP 规则版本变化后的旧表单、用户撤回与换码或刷新并发、拒绝离线但允许在线、同一办理编号重试、同 RP 其他用户及同用户其他 RP 不受影响。管理员密码确认、账户密码重置、并发停用与换码、轮换 secret 与换码均按提交顺序得到可解释结果。
+- 同一流程的两个确认请求只产出一条授权码。测试 RP 告知或 OP 规则版本变化后的旧表单、用户撤回与换码或刷新并发、拒绝离线但允许在线、同一办理编号重试、同 RP 其他用户及同用户其他 RP 不受影响。管理员权限、账户密码重置、并发停用与换码、轮换 secret 与换码均按提交顺序得到可解释结果。
 - 管理员交接验收覆盖正常接管、双方旧会话及派生凭据失效、旧管理员注销、角色更新失败回滚，以及交接期间并发停用或注销最后一位管理员。
 - 恢复验收覆盖 A 换绑到 B 后恢复 A、快照已经包含 B、操作持久化后业务提交失败、业务提交后完成记账失败、重复重放及处置日志缺失。验证原绑定不能重新用于准入，新绑定只在快照确有其有效记录时继续可用。
 - 用户名保留验收覆盖注册与本地建号共享检查、有效期边界、密钥轮换、重复恢复及保留期已过后同名注册再注销。业务备份中按原处置时间重放。
@@ -2097,7 +2095,7 @@ revive -set_exit_status -config revive.toml ./...
 docker compose -f compose.yaml -f compose.email.yaml config --quiet
 ```
 
-- 默认启动时确认自助注册关闭。CLI 创建普通账号和初始管理员，重复初始化应拒绝，未验证邮箱时两类账号均只能进入验证页。验证并重新登录后，普通用户访问管理页得到 403，管理员可以登记 RP。另在开启自助注册的测试配置下确认缺少有效邮件挑战时无法创建账户。验证 5 分钟管理员确认边界和 8 小时会话有效期。
+- 默认启动时确认自助注册关闭。CLI 创建普通账号和初始管理员，重复初始化应拒绝，未验证邮箱时两类账号均只能进入验证页。验证并重新登录后，普通用户访问管理页得到 403，管理员可以登记 RP。另在开启自助注册的测试配置下确认缺少有效邮件挑战时无法创建账户。验证 RP 管理权限和 8 小时管理员会话有效期。
 - 浏览器对第一个 RP 登录并同意，对第二个 RP 使用同一 OP session，确认在线同意按 RP 各自记录；第二个 RP 带 `prompt=login` 重新验证同一账号密码时，确认第一个 RP 已获得的 Access/Refresh Token 保持有效，而在 `/account` 一键撤回第一个 RP 授权后其凭据立即失效。分别核对授权回调和 ID Token 的 state/nonce、issuer、audience、kid 及 UserInfo subject。
 - 默认配置下确认 Discovery 只声明 `authorization_code`，请求离线范围只获得已支持的在线范围。另在离线配置中分别验证缺少 consent 和显式同意，核对只有后者获得 Refresh Token；关闭再开启后复查旧流程、码和刷新凭据均无法复活。
 - 两家真实 RP 分别在 Chrome/Edge、Safari 与 Firefox 中验证顶层 GET、表单 POST、Basic、`state`、`nonce`、`prompt`、`max_age`、回调错误、UserInfo、签名轮换及 `/login`、`/consent` 提交后 303 跳转至外部 RP 回调不被 CSP 拦截。在无既有 Cookie 的真实浏览器并发发起两个首次授权，覆盖响应乱序、其中一个先完成和两个流程的交互；验证交换 Cookie、跨浏览器提交句柄、错误 verifier 或 CSRF 均被拒。确认跨站 POST 缺少会话 Cookie 时，303 续接仍能复用原会话；并行 GET/POST 应各自完成授权。
@@ -2132,12 +2130,11 @@ docker compose -f compose.yaml -f compose.email.yaml config --quiet
 | `invalid_token`、`insufficient_scope` | userinfo | 401/403 + Bearer challenge。 |
 | `invalid_credentials`、`unauthenticated` | 浏览器写端或管理 API | 401。受保护的浏览器 GET 可 303 登录。 |
 | `forbidden`、`csrf_failed`、`registration_closed` | OP 与管理 | 403。 |
-| `reauth_required` | 管理变更 | 403。完成密码确认后重新加载表单或获取 CSRF。 |
 | `flow_unavailable` | OP 继续流程 | 400 本地错误页。 |
 | `consent_changed` | 同意表单 | 409 本地错误页，原签名表单对应的告知或同意状态已变化。 |
 | `client_not_found` | 管理 | 404。 |
 | `client_disabled`、`username_unavailable` | 管理/注册/改名 | 409。 |
-| `rate_limited` | 登录、管理员密码确认、注册 | 429 + Retry-After。 |
+| `rate_limited` | 登录、注册 | 429 + Retry-After。 |
 | `server_error`、`temporarily_unavailable` | 适用端点 | 500/503；authorize 有可用可信回调时传 OAuth 错误。 |
 
 ### 17.2 Claims 速查
@@ -2235,7 +2232,7 @@ errorCode = 1
 - 邮箱先验证为普通的 ASCII `local@host`，只支持 dot-atom 本地部分且最多 64 字节，总长不超过 254 字节。拒绝 display name、引号、控制字符、地址列表、末尾点、IP 字面量。域名转小写并按 ASCII DNS 标签语法校验。本地部分保留原大小写和符号以供投递，已验证邮箱的唯一索引按 ASCII 大小写不敏感匹配。非 ASCII 域名由部署者预先配置 ASCII A-label，首期不处理 SMTPUTF8，也不做加号别名或点号归并。发信时只使用服务端校验后的地址。
 - 注册或绑定发信前、确认时及 RP 准入时逐字符比较规范化域。初始授权、签码、换码、刷新和 UserInfo 都复查有效策略。有交互的用户可先跳同源绑定页；非交互授权返回 `interaction_required`，资格不符返回 `access_denied`；换码或刷新不满足资格采用 `invalid_grant`，UserInfo 发 Bearer `invalid_token`。如果新增邮箱限制后检测到旧授权的邮箱曾变更，按 §18.4 撤销旧凭据。资格变化无法撤回已交给 RP 的 JWT，现有 RP 本地 session 由 RP 管理。〔OIDC Core §3.1.2.6、§3.1.3、§5.3.3、§12；RFC 6749 §5.2；RFC 6750 §3.1〕
 - 第一阶段邮箱用于 OP 内部准入，现有 Discovery、ID Token、UserInfo 无需增加 `email` 或 `email_verified`，RP 继续以 `iss + sub` 作为用户键。将来确有接入方需要邮箱时，再评估 `email` scope 和独立授权页面，按 Core §5.1、§5.4 控制 disclosure。
-- 回调主机清单由 `GINKGOID_RP_REDIRECT_HOSTS` 指定。启用时，新增、编辑、授权及兑换均要求主机匹配，同时维持 §13.1 的完整 URI 匹配。对管理者已控制的站点可根据域名管理账户核验；如使用 DNS TXT，给每个待批准 RP 和精确 host 生成一条短期随机挑战，从可信解析器核对 `_ginkgoid-verify.<host>` 的完整值，并记录核验时间、方式和操作者。首期人工核验后才更新部署清单，无需为此运行在线 DNS 验证服务。变更到新 host 需要重新核验。
+- 回调主机清单由 `GINKGOID_RP_REDIRECT_HOSTS` 指定。启用时，新增、编辑、授权及兑换均要求主机匹配，同时维持 §13.1 的完整 URI 匹配。对管理者已控制的站点可根据域名管理账户核验；如使用 DNS TXT，给每个待批准 RP 和精确 host 生成一条短期随机挑战，从可信解析器核对 `_ginkgoid-verify.<host>` 的完整值，并记录核验时间、方式和操作者。开发者获批后通过申请页在线核验 DNS。核验成功且所有 HTTPS 回调使用同一精确域名时自动批准。开发者后续只能替换回调路径，原协议、主机、端口和查询参数保持固定。变更到新域名需要重新申请和核验。
 - 独立 RP 清单通过现有管理表单或 JSON 的新增可选字段 `allowed_email_domains` 编辑并由 Service 验证，JSON PATCH 可仅更新该字段，不能和 `disabled:true` 混用。允许清单空数组表示无额外限制。变更 RP 邮箱规则后，要求用户重新授权：在更新事务内撤销该 RP 已有 Access/Refresh Token，标记未消费码失效，清理该 RP 的待办流程与 consent。已消费码及刷新墓碑仍按 §8 清理窗口保留。全局规则或回调 host 清单变更时，短暂停机并对受影响 RP 执行同样操作，再用新配置启动，避免旧凭据在之后规则放宽时恢复有效。
 
 ### 18.4 邮箱流程
@@ -2243,12 +2240,12 @@ errorCode = 1
 | 端点 | 输入 | 响应 |
 |---|---|---|
 | GET `/register` | 原流程可选 `tx`，可选 `ch`（PRG 回跳挑战句柄） | 200 展示必需邮箱验证流程，注册关闭时 403。 |
-| POST `/register/email` | `email,csrf`，可选 `tx`，flow 或 form Cookie | 303 到 `GET /register`（携带挑战句柄并续期 `__Host-ginkgo_form`），避免浏览器刷新重放 POST；邮件投递结果与邮箱已占用状态走统一文案。错误输入 400，禁用或 CSRF 403，429 限流，发信系统整体不可用时 503。 |
+| POST `/register/email` | `email,csrf`，可选 `tx`，flow 或 form Cookie | 303 到 `GET /register`（携带挑战句柄并续期该注册表单 Cookie），避免浏览器刷新重放 POST；邮件投递结果与邮箱已占用状态走统一文案。错误输入 400，禁用或 CSRF 403，429 限流，发信系统整体不可用时 503。 |
 | POST `/register` | 按 §6.5 提交，`email_challenge,email_code` 必填 | 成功 303 登录；挑战、绑定、失败次数、邮箱占用等统一 400，用户名冲突仍按 §6.5。 |
 | GET `/account/email` | 正式或邮箱验证用会话，可选 `tx`、`ch`、flow 或 form Cookie | 200 显示首次绑定或换绑表单，已绑定邮箱只显示掩码，未认证 303 登录。 |
 | POST `/account/email` | `action=send`（`email,current_password,csrf`）或 `action=confirm`（`email_challenge,email_code,csrf`）；关联流程时带 `tx` | 发信后 303 回到表单，验证成功后撤销相应会话并 303 登录。无会话或当前密码错误 401，挑战或输入 400，CSRF 403，限流 429，统一系统错误 503。 |
 
-1. **发送。** 校验 CSRF、开放状态、发送模式、邮箱合法性和域。对来源和邮箱分别限制发送次数；账户侧在通过来源限流和密码限流桶检查后再用受控并发信号量校验 `current_password`。生成不可预测的 32 字节随机句柄与八位均匀随机数字（保留前导零），在短事务删除同浏览器、同用途和地址下未消费的旧挑战并写入新挑战，独立表单下同步重置 `__Host-ginkgo_form` 的 10 分钟有效期（带 `tx` 时挑战有效截止取 `min(now+600, flow.expires_at)` 并在页面提示剩余时间），提交后通过 TLS SMTP 发信并 PRG 303 回显。邮件只列出验证码、有效期和用途。已占用邮箱不写入有效验证码挑战，但通过同一 TLS SMTP 链路向该邮箱发送“有人尝试使用此邮箱在 GinkgoID 注册或绑定，如非本人操作请忽略”的安全提醒并返回相同格式的占位句柄与统一页面文案，消除响应耗时枚举侧信道。UI 不显示第三方 SMTP 原文。
+1. **发送。** 校验 CSRF、开放状态、发送模式、邮箱合法性和域。对来源和邮箱分别限制发送次数；账户侧在通过来源限流和密码限流桶检查后再用受控并发信号量校验 `current_password`。生成不可预测的 32 字节随机句柄与八位均匀随机数字（保留前导零），在短事务删除同浏览器、同用途和地址下未消费的旧挑战并写入新挑战，独立注册表单同步重置对应 Cookie 的 10 分钟有效期（带 `tx` 时挑战有效截止取 `min(now+600, flow.expires_at)` 并在页面提示剩余时间），提交后通过 TLS SMTP 发信并 PRG 303 回显。邮件只列出验证码、有效期和用途。已占用邮箱不写入有效验证码挑战，但通过同一 TLS SMTP 链路向该邮箱发送“有人尝试使用此邮箱在 GinkgoID 注册或绑定，如非本人操作请忽略”的安全提醒并返回相同格式的占位句柄与统一页面文案，消除响应耗时枚举侧信道。UI 不显示第三方 SMTP 原文。
 2. **绑定。** 注册挑战绑定 flow/form Cookie、可选授权 `tx` 和目标邮箱。账户侧挑战还绑定用户、会话及发送时的原 `binding_id`，首次绑定的原 ID 为空。验证码使用独立服务密钥计算 HMAC-SHA256，以长度编码绑定挑战、用途、规范化邮箱和验证码。确认时恒时比较 MAC。数据库仅存验证码 MAC。换绑成功前保留原验证邮箱。SMTP 使用独立账户，发信方按实际域配置 SPF/DKIM/DMARC。
 3. **尝试次数。** 发送默认每来源 10 分钟 10 次、每邮箱 1 小时 3 次，按已存在 SQLite 固定窗口实现。每挑战最多 10 分钟、最多 5 次错误。错误尝试在事务中条件递增并提交，避免错误响应回滚后可无限猜测；验证码失败后的同一窗口计数依然保留。
 4. **原子确认。** 发信前完成告知。确认时在事务内重读告知版本、挑战、浏览器、用户、会话和原绑定状态，条件消费成功后，在同一事务创建或替换绑定并写入最少处理证据。每个绑定使用独立随机 `binding_id`。换绑按 §14.3 先记录旧绑定失效意图，提交时清理原绑定、在线同意及关联流程，标记未消费码失效，撤销该用户在所有浏览器的会话和 Access/Refresh Token。首次绑定撤销该用户的所有验证用会话。两种情况都在提交后清除当前会话 Cookie 并返回登录；首次绑定可保留仍有效的授权 `tx`，由新正式会话继续。发信在事务外进行。
@@ -2323,7 +2320,7 @@ UPDATE authorization_codes SET invalidated_at = :now
 WHERE client_id = :client_id AND used_at IS NULL AND invalidated_at IS NULL;
 ```
 
-Service 内用 `EmailVerificationService` 编排发送与确认，复用基础版的账户停用和码失效规则。消费端定义每个至多 5 个方法的接口，将创建、查询和消费挑战与绑定邮箱分开声明。Store 做 SQL 和清理。策略查询读取受控邮箱域与 RP 规则，和授权决策保持同一快照。按邮箱计数使用独立 HMAC 用途标签生成索引键，原地址不进入限流 key。Handler 负责表单。带 `tx` 时使用专属流程 Cookie，独立账户表单使用 `__Host-ginkgo_form`；换绑时清除这些表单和流程的相关 Cookie。`internal/mailer` 做标准库 TLS SMTP 传输，`main.go` 将发送函数注入 Service，外部发信走事务之外。没有额外的运行容器或运行时 Go 依赖。测试用 fake 邮件发送器捕获验证码。
+Service 内用 `EmailVerificationService` 编排发送与确认，复用基础版的账户停用和码失效规则。消费端定义每个至多 5 个方法的接口，将创建、查询和消费挑战与绑定邮箱分开声明。Store 做 SQL 和清理。策略查询读取受控邮箱域与 RP 规则，和授权决策保持同一快照。按邮箱计数使用独立 HMAC 用途标签生成索引键，原地址不进入限流 key。Handler 负责表单。带 `tx` 时使用专属流程 Cookie，独立注册使用专属表单 Cookie，邮箱管理使用当前账号会话；换绑时清除这些表单和流程的相关 Cookie。`internal/mailer` 做标准库 TLS SMTP 传输，`main.go` 将发送函数注入 Service，外部发信走事务之外。没有额外的运行容器或运行时 Go 依赖。测试用 fake 邮件发送器捕获验证码。
 
 ### 18.5 配置和验收
 
