@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -41,6 +43,7 @@ func TestDemoLogin(t *testing.T) {
 	type exchange struct{ challenge, idToken string }
 	var pending atomic.Pointer[exchange]
 	var userInfoSubject atomic.Value
+	var revoked atomic.Bool
 	userInfoSubject.Store(subject)
 	op := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		issuer := "https://" + r.Host
@@ -64,11 +67,11 @@ func TestDemoLogin(t *testing.T) {
 				http.Error(w, "invalid exchange", http.StatusBadRequest)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]string{
-				"token_type": "Bearer", "access_token": accessToken, "id_token": request.idToken,
+			json.NewEncoder(w).Encode(map[string]any{
+				"token_type": "Bearer", "access_token": accessToken, "id_token": request.idToken, "expires_in": 600,
 			})
 		case "/userinfo":
-			if r.Header.Get("Authorization") != "Bearer "+accessToken {
+			if revoked.Load() || r.Header.Get("Authorization") != "Bearer "+accessToken {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -99,6 +102,7 @@ func TestDemoLogin(t *testing.T) {
 		status                        int
 	}{
 		{name: "verified user", userInfoSub: subject, status: http.StatusSeeOther},
+		{name: "revoked authorization", userInfoSub: subject, status: http.StatusSeeOther},
 		{name: "wrong nonce", tokenNonce: "wrong-nonce", userInfoSub: subject, status: http.StatusBadGateway},
 		{name: "wrong UserInfo subject", userInfoSub: "other-user", status: http.StatusBadGateway},
 	} {
@@ -154,7 +158,12 @@ func TestDemoLogin(t *testing.T) {
 				if response.Header().Get("Location") != "/" {
 					t.Fatal("callback should redirect to the home page")
 				}
-				body = verifyDemoSession(t, app, host, path, response.Result().Cookies(), subject, op.URL)
+				var revoke func()
+				if tt.name == "revoked authorization" {
+					revoke = func() { revoked.Store(true) }
+					defer revoked.Store(false)
+				}
+				body = verifyDemoSession(t, app, host, path, response.Result().Cookies(), subject, op.URL, revoke)
 			}
 			for _, secret := range []string{clientSecret, idToken, accessToken, "test@example.org"} {
 				if strings.Contains(body, secret) {
@@ -168,7 +177,60 @@ func TestDemoLogin(t *testing.T) {
 	}
 }
 
-func verifyDemoSession(t *testing.T, app *demo, host, path string, cookies []*http.Cookie, subject, issuer string) string {
+func TestExpiredAccessTokenRequiresFreshConsentForRenewal(t *testing.T) {
+	const host = "rp.localhost:8443"
+	ctx := context.Background()
+	db, err := openDatabase(ctx, filepath.Join(t.TempDir(), "demo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	block, err := aes.NewCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &demo{
+		db: db, issuer: "https://id.example.org", origin: "https://" + host, tokenCipher: aead,
+		oauth: oauth2.Config{Endpoint: oauth2.Endpoint{AuthURL: "https://id.example.org/authorize"}},
+	}
+	user := authenticatedUser{
+		profile: profile{Issuer: app.issuer, Subject: "066001"},
+		token:   &oauth2.Token{AccessToken: "test-expired-token", Expiry: time.Now().Add(-time.Minute)},
+	}
+	session := &http.Cookie{Name: sessionCookie, Value: "test-demo-session"}
+	if err := app.saveSession(ctx, session.Value, "", user, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	router := app.routes(host)
+	request := func(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, app.origin+path, nil)
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	start := request("/", session)
+	location, err := start.Result().Location()
+	if start.Code != http.StatusSeeOther || err != nil || location.Query().Get("prompt") != "none" {
+		t.Fatalf("expired access token should trigger a silent authorization request: %d", start.Code)
+	}
+	flow := start.Result().Cookies()[0]
+	result := request("/callback?error=consent_required&state="+url.QueryEscape(location.Query().Get("state")), flow, session)
+	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "/?authorization_ended=1" {
+		t.Fatalf("silent authorization failure should clear the session: %d", result.Code)
+	}
+	if got := request("/session", session); got.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after failed renewal: %d", got.Code)
+	}
+}
+
+func verifyDemoSession(t *testing.T, app *demo, host, path string, cookies []*http.Cookie, subject, issuer string, revoke func()) string {
 	t.Helper()
 	var session *http.Cookie
 	for _, c := range cookies {
@@ -204,6 +266,20 @@ func verifyDemoSession(t *testing.T, app *demo, host, path string, cookies []*ht
 	if got.Code != http.StatusOK || !strings.Contains(body, "&lt;Demo&gt;") ||
 		!strings.Contains(body, subject) || !strings.Contains(body, issuer) {
 		t.Fatal("verified user info missing after reopening SQLite")
+	}
+	if got := request(http.MethodGet, "/session", ""); got.Code != http.StatusNoContent {
+		t.Fatalf("active session status = %d", got.Code)
+	}
+	if revoke != nil {
+		revoke()
+		if got := request(http.MethodGet, "/session", ""); got.Code != http.StatusUnauthorized {
+			t.Fatalf("revoked session status = %d", got.Code)
+		}
+		revokePage := request(http.MethodGet, "/", "")
+		if strings.Contains(revokePage.Body.String(), subject) {
+			t.Fatal("profile remains available after revocation")
+		}
+		return body
 	}
 	if got := request(http.MethodPost, "/logout", "https://"+host); got.Code != http.StatusSeeOther {
 		t.Fatalf("logout status = %d", got.Code)

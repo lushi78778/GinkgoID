@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#f2f4ef">
   <title>统一登录体验 - GinkgoID</title>
   <link rel="stylesheet" href="/static/app.css">
+  {{if .Profile}}<script src="/static/session.js" defer></script>{{end}}
 </head>
 <body class="flex min-h-screen flex-col">
   <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>

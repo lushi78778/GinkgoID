@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"errors"
@@ -30,20 +34,23 @@ const (
 )
 
 type loginFlow struct {
-	state     string
-	nonce     string
-	verifier  string
-	expiresAt time.Time
+	state          string
+	nonce          string
+	verifier       string
+	expiresAt      time.Time
+	renewalSession []byte
 }
 
 type demo struct {
-	provider *oidc.Provider
-	verifier *oidc.IDTokenVerifier
-	client   *http.Client
-	oauth    oauth2.Config
-	db       *sql.DB
-	issuer   string
-	origin   string
+	provider    *oidc.Provider
+	verifier    *oidc.IDTokenVerifier
+	client      *http.Client
+	oauth       oauth2.Config
+	db          *sql.DB
+	issuer      string
+	origin      string
+	userInfoURL string
+	tokenCipher cipher.AEAD
 }
 
 type profile struct {
@@ -53,6 +60,11 @@ type profile struct {
 	AuthTime        string
 	AuthTimeRFC3339 string
 	authTime        int64
+}
+
+type authenticatedUser struct {
+	profile
+	token *oauth2.Token
 }
 
 func main() {
@@ -157,6 +169,15 @@ func discover(ctx context.Context, client *http.Client, db *sql.DB, issuer, clie
 		}
 	}
 	endpoint.AuthStyle = oauth2.AuthStyleInHeader
+	key := sha256.Sum256([]byte("GinkgoID Demo UserInfo\x00" + clientSecret))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	tokenCipher, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
 	callbackURL, err := url.Parse(redirectURI)
 	if err != nil {
 		return nil, err
@@ -176,6 +197,7 @@ func discover(ctx context.Context, client *http.Client, db *sql.DB, issuer, clie
 			Scopes:       []string{oidc.ScopeOpenID, oidc.ScopeProfile},
 		},
 		db: db, issuer: issuer, origin: callbackURL.Scheme + "://" + callbackURL.Host,
+		userInfoURL: metadata.UserInfo, tokenCipher: tokenCipher,
 	}, nil
 }
 
@@ -185,14 +207,18 @@ func (d *demo) routes(host string) http.Handler {
 	mux.HandleFunc("GET /static/app.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, web.FS, "static/app.css")
 	})
+	mux.HandleFunc("GET /static/session.js", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, pageFS, "static/session.js")
+	})
 	mux.HandleFunc("GET /login", d.login)
 	mux.HandleFunc("GET /callback", d.callback)
+	mux.HandleFunc("GET /session", d.sessionStatus)
 	mux.HandleFunc("POST /logout", d.logout)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		if r.Host != host {
 			http.Error(w, "请使用已登记的 Demo HTTPS 地址", http.StatusBadRequest)
 			return
@@ -204,30 +230,46 @@ func (d *demo) routes(host string) http.Handler {
 func (d *demo) home(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
-		d.render(w, http.StatusOK, nil, "")
+		var message string
+		if r.URL.Query().Get("authorization_ended") == "1" {
+			message = "授权已失效。请通过 GinkgoID 重新登录并确认授权。"
+		}
+		d.render(w, http.StatusOK, nil, message)
 		return
 	}
-	user, err := d.sessionProfile(r.Context(), cookie.Value, time.Now())
-	if errors.Is(err, sql.ErrNoRows) {
-		setDemoCookie(w, sessionCookie, "", -1)
-		d.render(w, http.StatusOK, nil, "")
+	user, err := d.checkSession(r.Context(), cookie.Value, time.Now())
+	if errors.Is(err, errDemoNeedsRenewal) {
+		d.startFlow(w, r, cookieDigest(cookie.Value))
+		return
+	}
+	if errors.Is(err, errDemoSessionInvalid) {
+		if err := d.removeSession(w, r, cookie.Value); err != nil {
+			d.databaseError(w, err)
+			return
+		}
+		d.render(w, http.StatusOK, nil, "授权已失效。请通过 GinkgoID 重新登录并确认授权。")
 		return
 	}
 	if err != nil {
-		d.databaseError(w, err)
+		d.render(w, http.StatusServiceUnavailable, nil, "暂时无法核验登录状态，请刷新重试。")
 		return
 	}
-	d.render(w, http.StatusOK, user, "")
+	d.render(w, http.StatusOK, &user.profile, "")
 }
 
 func (d *demo) login(w http.ResponseWriter, r *http.Request) {
+	d.startFlow(w, r, nil)
+}
+
+func (d *demo) startFlow(w http.ResponseWriter, r *http.Request, renewalSession []byte) {
 	now := time.Now()
 	key := rand.Text()
 	flow := loginFlow{
-		state:     rand.Text(),
-		nonce:     rand.Text(),
-		verifier:  oauth2.GenerateVerifier(),
-		expiresAt: now.Add(flowTTL),
+		state:          rand.Text(),
+		nonce:          rand.Text(),
+		verifier:       oauth2.GenerateVerifier(),
+		expiresAt:      now.Add(flowTTL),
+		renewalSession: renewalSession,
 	}
 	var oldKey string
 	if old, err := r.Cookie(flowCookie); err == nil {
@@ -241,7 +283,11 @@ func (d *demo) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setDemoCookie(w, flowCookie, key, int(flowTTL.Seconds()))
-	location := d.oauth.AuthCodeURL(flow.state, oidc.Nonce(flow.nonce), oauth2.S256ChallengeOption(flow.verifier))
+	options := []oauth2.AuthCodeOption{oidc.Nonce(flow.nonce), oauth2.S256ChallengeOption(flow.verifier)}
+	if len(renewalSession) > 0 {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "none"))
+	}
+	location := d.oauth.AuthCodeURL(flow.state, options...)
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
@@ -270,7 +316,20 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setDemoCookie(w, flowCookie, "", -1)
+	var oldKey string
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		oldKey = c.Value
+	}
+	renewing := len(flow.renewalSession) != 0
+	if renewing && !bytes.Equal(flow.renewalSession, cookieDigest(oldKey)) {
+		d.render(w, http.StatusBadRequest, nil, "续接会话已变更，请返回首页。")
+		return
+	}
 	if query.Has("error") || len(query["code"]) != 1 || query.Get("code") == "" {
+		if renewing {
+			d.endRenewal(w, r, oldKey)
+			return
+		}
 		d.render(w, http.StatusBadRequest, nil, "登录或授权未完成，请重新登录。")
 		return
 	}
@@ -282,9 +341,16 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 		d.render(w, http.StatusBadGateway, nil, err.Error())
 		return
 	}
-	var oldKey string
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		oldKey = c.Value
+	if renewing {
+		if err := d.renewSession(r.Context(), oldKey, *result, time.Now()); errors.Is(err, errDemoSessionInvalid) {
+			d.endRenewal(w, r, oldKey)
+			return
+		} else if err != nil {
+			d.databaseError(w, err)
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
 	}
 	key := rand.Text()
 	if err := d.saveSession(r.Context(), key, oldKey, *result, time.Now().Add(sessionTTL)); err != nil {
@@ -301,18 +367,19 @@ func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if _, err := d.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE cookie_digest = ?", cookieDigest(cookie.Value)); err != nil {
+		if err := d.removeSession(w, r, cookie.Value); err != nil {
 			d.databaseError(w, err)
 			return
 		}
+	} else {
+		setDemoCookie(w, sessionCookie, "", -1)
 	}
-	setDemoCookie(w, sessionCookie, "", -1)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*profile, error) {
+func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*authenticatedUser, error) {
 	token, err := d.oauth.Exchange(ctx, code, oauth2.VerifierOption(flow.verifier))
-	if err != nil {
+	if err != nil || token == nil || !token.Valid() || token.Expiry.IsZero() {
 		return nil, errors.New("授权码交换失败，请检查客户端凭据和回调地址")
 	}
 	rawIDToken, _ := token.Extra("id_token").(string)
@@ -336,10 +403,13 @@ func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*p
 	if info.Claims(&claims) != nil || identity.Claims(&identityClaims) != nil {
 		return nil, errors.New("读取用户信息失败")
 	}
-	return &profile{Username: claims.Username, Subject: identity.Subject, Issuer: identity.Issuer, authTime: identityClaims.AuthTime}, nil
+	return &authenticatedUser{
+		profile: profile{Username: claims.Username, Subject: identity.Subject, Issuer: identity.Issuer, authTime: identityClaims.AuthTime},
+		token:   token,
+	}, nil
 }
 
-//go:embed templates/index.html
+//go:embed templates/index.html static/session.js
 var pageFS embed.FS
 
 var page = template.Must(template.ParseFS(pageFS, "templates/index.html"))

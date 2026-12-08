@@ -63,11 +63,41 @@ func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	if err := migrateDatabase(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+func migrateDatabase(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 1 {
+		return errors.New("Demo 数据库版本高于当前程序")
+	}
+	if version == 0 {
+		if _, err := tx.ExecContext(ctx, `
+ALTER TABLE login_flows ADD COLUMN renewal_session BLOB;
+ALTER TABLE sessions ADD COLUMN access_ciphertext BLOB;
+ALTER TABLE sessions ADD COLUMN access_expires_at INTEGER NOT NULL DEFAULT 0;
+DELETE FROM sessions WHERE access_ciphertext IS NULL;
+PRAGMA user_version = 1;
+`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func cookieDigest(cookie string) []byte {
@@ -88,9 +118,9 @@ func (d *demo) saveFlow(ctx context.Context, key, oldKey string, flow loginFlow,
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO login_flows (cookie_digest, state, nonce, verifier, expires_at)
-SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM login_flows) < 64
-`, cookieDigest(key), flow.state, flow.nonce, flow.verifier, flow.expiresAt.Unix())
+INSERT INTO login_flows (cookie_digest, state, nonce, verifier, expires_at, renewal_session)
+SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM login_flows) < 64
+`, cookieDigest(key), flow.state, flow.nonce, flow.verifier, flow.expiresAt.Unix(), flow.renewalSession)
 	if err != nil {
 		return err
 	}
@@ -108,12 +138,12 @@ func (d *demo) consumeFlow(ctx context.Context, cookie, state string, now time.T
 	var flow loginFlow
 	err := d.db.QueryRowContext(ctx, `
 DELETE FROM login_flows WHERE cookie_digest = ? AND state = ? AND expires_at > ?
-RETURNING nonce, verifier
-`, cookieDigest(cookie), state, now.Unix()).Scan(&flow.nonce, &flow.verifier)
+RETURNING nonce, verifier, renewal_session
+`, cookieDigest(cookie), state, now.Unix()).Scan(&flow.nonce, &flow.verifier, &flow.renewalSession)
 	return flow, err
 }
 
-func (d *demo) saveSession(ctx context.Context, key, oldKey string, user profile, expires time.Time) error {
+func (d *demo) saveSession(ctx context.Context, key, oldKey string, user authenticatedUser, expires time.Time) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -131,21 +161,22 @@ ON CONFLICT (issuer, subject) DO UPDATE SET username = excluded.username
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO sessions (cookie_digest, issuer, subject, auth_time, expires_at)
-VALUES (?, ?, ?, ?, ?)
-`, cookieDigest(key), user.Issuer, user.Subject, user.authTime, expires.Unix()); err != nil {
+INSERT INTO sessions (cookie_digest, issuer, subject, auth_time, expires_at, access_ciphertext, access_expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+`, cookieDigest(key), user.Issuer, user.Subject, user.authTime, expires.Unix(),
+		d.tokenCipher.Seal(nil, nil, []byte(user.token.AccessToken), cookieDigest(key)), user.token.Expiry.Unix()); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (d *demo) sessionProfile(ctx context.Context, key string, now time.Time) (*profile, error) {
-	var user profile
+func (d *demo) loadSession(ctx context.Context, key string, now time.Time) (*demoSession, error) {
+	var user demoSession
 	err := d.db.QueryRowContext(ctx, `
-SELECT u.username, u.issuer, u.subject, s.auth_time
+SELECT u.username, u.issuer, u.subject, s.auth_time, s.access_ciphertext, s.access_expires_at
 FROM sessions s JOIN users u USING (issuer, subject)
 WHERE s.cookie_digest = ? AND s.expires_at > ?
-`, cookieDigest(key), now.Unix()).Scan(&user.Username, &user.Issuer, &user.Subject, &user.authTime)
+`, cookieDigest(key), now.Unix()).Scan(&user.Username, &user.Issuer, &user.Subject, &user.authTime, &user.tokenCiphertext, &user.tokenExpiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -155,4 +186,31 @@ WHERE s.cookie_digest = ? AND s.expires_at > ?
 		user.AuthTimeRFC3339 = t.Format(time.RFC3339)
 	}
 	return &user, nil
+}
+
+func (d *demo) renewSession(ctx context.Context, key string, user authenticatedUser, now time.Time) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
+UPDATE sessions SET access_ciphertext = ?, access_expires_at = ?, auth_time = ?
+WHERE cookie_digest = ? AND issuer = ? AND subject = ? AND expires_at > ?
+`, d.tokenCipher.Seal(nil, nil, []byte(user.token.AccessToken), cookieDigest(key)),
+		user.token.Expiry.Unix(), user.authTime, cookieDigest(key), user.Issuer, user.Subject, now.Unix())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errDemoSessionInvalid
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET username = ? WHERE issuer = ? AND subject = ?", user.Username, user.Issuer, user.Subject); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

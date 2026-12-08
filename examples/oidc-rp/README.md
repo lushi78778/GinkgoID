@@ -2,7 +2,7 @@
 
 这个独立 Go 进程作为 OIDC 接入方（RP），与主站共用 Tailwind 样式。首页提供登录、核对授权和体验单点登录的操作引导。登录后展示 UserInfo 返回的用户名、经 ID Token 验证的账号标识（`iss` 和 `sub`），以及认证时间。
 
-Demo 使用自己的 SQLite WAL 数据库，以 `iss + sub` 关联本站账户。SQLite 保存短期的授权流程和本站会话，浏览器凭据只保存摘要。授权码、ID Token 和 Access Token 均在验证完成后丢弃。本站会话到期或退出后失效。
+Demo 使用自己的 SQLite WAL 数据库，以 `iss + sub` 关联本站账户。SQLite 保存短期的授权流程和本站会话，浏览器凭据只保存摘要。授权码和 ID Token 在验证后丢弃。Access Token 用接入密钥派生的 AES-GCM 密钥加密并绑定到本站会话。每次访问账号页前向 OP 查询 UserInfo，活动的账号页每五秒复核。授权撤回、RP 暂停或删除后，OP 拒绝旧令牌，Demo 随即清除本地会话。令牌自然到期时尝试静默续接，只有会话及授权继续有效时才续期。
 
 ## 登记接入方
 
