@@ -1,6 +1,6 @@
 # GinkgoID 技术文档
 
-本文定义 GinkgoID 第一阶段的实现与验收契约。项目目前处于设计阶段，目录、接口、命令和部署示例供开发时落地。
+本文说明 GinkgoID 第一阶段的实现、部署操作与验收条件。第 16 节记录按需演进的能力。
 
 ## 需要澄清的问题
 
@@ -9,7 +9,7 @@
 | 【待确认】首批 RP 的形态与回调地址 | 只接入能在服务端保管 secret 的 Web RP，采用 `client_secret_basic` 和 PKCE S256。回调只接受预登记的 HTTPS URI。 |
 | 【待确认】注册入口与外网入口 | 应用和 Compose 默认关闭自助注册，封闭试用由本地 CLI 创建账户。生产采用已有 HTTPS 反向代理，Compose 只运行 GinkgoID。 |
 | 【待确认】首批 RP 的离线授权需求 | 离线能力默认关闭；启用后仅在明确授权 `offline_access` 时签发 Refresh Token，闲置上限 30 天、单次授权总上限 90 天。重用处置以单次授权为范围。显式登出撤销当前浏览器历次会话派生的两类令牌。RP 停用后如需恢复接入，登记新的 RP。 |
-| 【待确认】实际 RP 库所需的可选 OIDC 能力 | 封闭试用支持配置型 Discovery、顶层 GET Code Flow 和 UserInfo。用首批 RP 的实际库验收 `prompt`、`max_age`、客户端认证和签名轮换，再按实际需求启用离线能力。 |
+| 【待确认】实际 RP 库所需的可选 OIDC 能力 | 封闭试用支持配置型 Discovery、顶层 GET 或表单 POST Code Flow 和 UserInfo。用首批 RP 的实际库验收 `prompt`、`max_age`、客户端认证和签名轮换，再按实际需求启用离线能力。 |
 | 中国大陆公开服务 | 主要在中国大陆提供非经营性服务，运营者确认已有 ICP 备案。正式域名、网站备案号、主办主体、隐私联系方式、RP 功能及实际托管和发信位置待核对，见 §18.6。 |
 | 未满 14 周岁用户 | 首期主要面向成年人，暂不开放未满 14 周岁用户注册和使用。开放真实用户前落实注册、人工建号及发现误收后的处置。将来若面向该年龄段，按 §18.6 单独验收。 |
 
@@ -223,7 +223,7 @@ RP 发 Bearer Header → 查询 Access Token 摘要联表 → 校验未撤销、
 
 ## 6. 端点设计
 
-示例域名和凭据均为占位值。所有路径由 Router 显式登记，授权与静态资源只接受 GET，UserInfo 接受 GET/POST。未知路径返回 404，已知路径方法不符返回 405 和 `Allow`。显式拦截 HEAD，防止 ServeMux 将 HEAD 分派到会创建授权流程的 GET。GET 模式解析 URL query，POST 表单模式只解析 `application/x-www-form-urlencoded` body；`POST /userinfo` 允许空 body 且不强求 `Content-Type`。凭据和协议参数不得混用输入位置，已定义单值字段重复返回 `invalid_request`。表单/JSON 上限 16 KiB，请求目标上限 8 KiB，Header 上限 16 KiB。协议错误码见 §17.1。
+示例域名和凭据均为占位值。所有路径由 Router 显式登记，静态资源只接受 GET，授权与 UserInfo 接受 GET/POST。未知路径返回 404，已知路径方法不符返回 405 和 `Allow`。显式拦截 HEAD，防止 ServeMux 将 HEAD 分派到会创建授权流程的 GET。GET 模式解析 URL query，POST 表单模式只解析 `application/x-www-form-urlencoded` body；`POST /userinfo` 允许空 body 且不强求 `Content-Type`。凭据和协议参数不得混用输入位置，已定义单值字段重复返回 `invalid_request`。表单/JSON 上限 16 KiB，请求目标上限 8 KiB，Header 上限 16 KiB。协议错误码见 §17.1。
 
 ### 6.1 公开元数据
 
@@ -274,7 +274,7 @@ Cache-Control: public, max-age=300
 
 配置从受信任的入口配置与路由生成，忽略请求 Host 对 issuer 的影响。示例使用默认配置；启用离线能力后分别增加 `offline_access` 和 `refresh_token`。管理 API 没有标准注册语义，因此元数据省略 `registration_endpoint`。〔Discovery §3、§4；RFC 7517 §5；RFC 9700 §2.1.1〕
 
-### 6.2 GET /authorize
+### 6.2 GET/POST /authorize
 
 | 参数 | 要求与校验 |
 |---|---|
@@ -297,7 +297,7 @@ Cache-Control: public, max-age=300
 | 非交互授权需要登录、同意或邮箱绑定 | 无需创建流程，直接 303 回调，`login_required`、`consent_required` 或 `interaction_required`。 |
 | 拒绝、临时不可用、内部失败 | 已确认安全回调时 303 并发送 `access_denied`、`temporarily_unavailable` 或 `server_error`；否则本地响应。 |
 
-构造 Location 时保留注册 URI 已有的 query，追加百分号编码的响应参数，禁止注册 URI 预置 OAuth 响应字段。封闭试用的 RP 使用顶层 GET 导航；收到 POST 返回 405 及 `Allow: GET`。OIDC Core §3.1.2.1 要求 OP 支持 GET 和 POST。当前只验收已登记 RP 的 GET 子集；对外宣称完整的授权端点兼容性前，须按 §16 补齐 POST 并通过测试。首批 RP 还须验证 `nonce`、`state` 要求和 `prompt=none` 时对 `id_token_hint` 的依赖；必需的兼容能力在接入前补齐。〔Core §3.1.2、§5.5、§11、§13；RFC 6749 §3.1.2、§4.1.2；RFC 7636 §4.3–§4.4〕
+构造 Location 时保留注册 URI 已有的 query，追加百分号编码的响应参数，禁止注册 URI 预置 OAuth 响应字段。RP 可发起顶层 GET，或使用 `application/x-www-form-urlencoded` 表单 POST。POST 参数须完全位于表单体，校验通过后以独立短期 Cookie 和 303 跳转到 `GET /authorize/resume?tx=…`，续接页才评估会话，随后按相同授权规则决策。POST 的 `prompt=none` 只使用这个续接步骤，完成后直接回调并清理流程 Cookie。首批 RP 还须验证 `nonce`、`state` 要求和 `prompt=none` 时对 `id_token_hint` 的依赖；必需的兼容能力在接入前补齐。〔Core §3.1.2、§5.5、§11、§13；RFC 6749 §3.1.2、§4.1.2；RFC 7636 §4.3–§4.4〕
 
 ```http
 GET /authorize?response_type=code&client_id=rp1&redirect_uri=https%3A%2F%2Fapp.example.org%2Fcallback&scope=openid%20profile%20offline_access&prompt=consent&state=rp-state&nonce=rp-nonce&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256 HTTP/1.1
@@ -402,7 +402,7 @@ Cache-Control: no-store
 | GET `/privacy` | 无 | 200 可直接查阅的最新个人信息处理规则、版本和联系渠道 | 通用运营错误。 |
 | GET `/static/{asset}` | path `asset` | 200 嵌入的同源静态样式与浏览器初始化脚本，带 `Cache-Control: public, max-age=3600` 与 `X-Content-Type-Options: nosniff` | 404 未找到，405 方法不符。 |
 | POST `/browser/init` | 同源脚本请求，空 body、`X-Ginkgo-Browser-Init: 1` | 204，按 §11.3 建立或复用浏览器关联 Cookie | 403 来源或请求头不符，503 初始化失败。 |
-| GET `/authorize/resume` | query `tx`，flow Cookie | 303 同意、邮箱绑定或 RP 回调（登录或绑定完成后续接） | 400 流程无效，可信回调上的认证/同意错误同 §6.2。 |
+| GET `/authorize/resume` | query `tx`，flow Cookie | 303 登录、同意、邮箱绑定或 RP 回调（POST、登录或绑定完成后续接） | 400 流程无效，可信回调上的认证/同意错误同 §6.2。 |
 | GET `/login` | 可选 query `tx` | 200 登录页；已识别浏览器时提供登录及登出表单，否则加载初始化脚本，成功后刷新此页 | 400 流程无效。 |
 | POST `/login` | `username,password,csrf`，浏览器关联 Cookie，可选 `tx` | 303 `/authorize/resume?tx=…` 或 `/account`；未验证邮箱的账号仅获得验证用会话并转到 `/account/email` | 400 请求/流程，401 `invalid_credentials`，403 CSRF，409 浏览器登录状态已变化，429 限流。 |
 | GET `/register` | 可选 query `tx` | 200 注册页（含服务协议、隐私告知与年满 14 周岁确认项）及 CSRF | 400 流程无效，403 注册关闭。 |
@@ -1952,11 +1952,11 @@ backups/
 测试环境迁移已签发的旧 `sub` 时，停服备份后运行 `maintenance migrate-test-subject --username <测试用户名>`。该命令撤销该账号旧凭据和站点授权，保留内部账号与隐私证据关联。接入站点需要重新绑定新标识。迁移后立即取得新快照，旧快照仅用于隔离回滚，避免恢复旧 `sub` 后对外提供服务。
 
 1. 备份记录快照时间、schema 版本、issuer、活动 `kid`、密钥版本和独立处置日志的核对序号。在线使用 SQLite Backup API 或等价命令，离线停服务后保存一致的数据卷。数据库备份与签名/HMAC 等秘密分开加密保存。独立保存并加密备份账号删停和密码重置、用户名变更、邮箱换绑、管理员交接、RP 停用、回调和准入策略变更及密钥轮换的最少核对记录。合规证据按 §18.6 的期限独立归档。还原业务卷时直接使用经核对的最新处置日志和归档。
-2. 隔离外网入口、停止服务和定时任务，在隔离环境恢复并检查 `integrity_check`、`foreign_key_check`、schema 版本、有效的密钥集合及处置日志覆盖范围。按独立记录顺序重放快照后已完成的处置，以及快照前后仍待执行的处置。按 `sub` 核对当前用户名、邮箱绑定和管理员名单、RP 配置和当前 OP 规则。若无法核实账号状态或绑定，先停用账号或隔离邮箱绑定。若无法恢复当前密码状态，受控重置后方可恢复登录。对无法核实的 RP 保持停用。可能回退的 RP secret 必须重新轮换，验证 RP 已切换且旧 secret 无法认证。日志或密钥缺失且无法确认影响范围时保持入口隔离。
-3. 开放前运行本地 `maintenance invalidate-credentials`。一次写事务撤销全部 OP 会话和 Access/Refresh Token，保留已消费码、轮换历史及未到期的同意证据，标记全部未消费码失效，清理所有待办授权、在线同意状态和邮箱挑战，并递增浏览器登录代数。该操作可重试。恢复后的浏览器重新登录、RP 重新授权，已签发 JWT 与 RP 本地会话由各 RP 按事件范围处理。
+2. 隔离外网入口、停止服务和定时任务，在隔离环境恢复并检查 `integrity_check`、`foreign_key_check`、schema 版本、有效的密钥集合及处置日志覆盖范围。按独立记录顺序核对快照后已完成的处置，以及快照前后仍待执行的处置。按 `sub` 核对当前用户名、邮箱绑定和管理员名单、RP 配置和当前 OP 规则。若无法核实账号状态或绑定，先停用账号或隔离邮箱绑定。若无法恢复当前密码状态，受控重置后方可恢复登录。对无法核实的 RP 保持停用。可能回退的 RP secret 必须重新轮换，验证 RP 已切换且旧 secret 无法认证。日志或密钥缺失且无法确认影响范围时保持入口隔离。
+3. 保持入口隔离，在恢复副本上运行 `maintenance restore-backup`。命令读取最新独立处置日志，在一次写事务中检查 SQLite 完整性与外键，重放已办结和待办理的邮箱换绑与注销，并撤销全部 OP 会话和 Access/Refresh Token。保留已消费码、轮换历史及未到期的同意证据，标记全部未消费码失效，清理待办授权、在线同意和邮箱挑战，并递增浏览器登录代数。日志缺失、不可解析或密钥不齐时停止恢复。确认从未生成任何处置记录的部署可以准备空日志文件。命令支持重试，普通启动仍只处理待执行处置。恢复后的浏览器重新登录、RP 重新授权，已签发 JWT 与 RP 本地会话由各 RP 按事件范围处理。
 4. 核对 issuer、当前签名密钥、JWKS 和回调清单。恢复验收同时验证快照中的旧 Cookie、未消费码、Access Token、Refresh Token 和已轮换的 RP secret 均不可用，并确认新登录、换码、UserInfo 正常，再恢复入口。若怀疑签名私钥泄漏，先隔离公开入口，从 JWKS 移除受影响公钥，用独立新密钥恢复签名；逐个 RP 清理旧公钥缓存及受影响的本地会话，确认拒绝旧 `kid` 后再恢复接入。常规轮换的旧公钥保留期仅适用于可信密钥。
 
-邮箱换绑或依法移除邮箱时，核验请求及原绑定后，先由 `internal/journal` 获取 `/privacy-state/actions.log` 的排他 `flock`，追加一条单行 JSON `pending` 记录并执行文件与目录 `fsync`，再提交 SQLite 变更，成功后追加同 `action_id` 的 `completed` 记录并 `fsync`。记录包含操作编号、带版本的 subject MAC、失效的 `binding_id`、动作、时间和状态。提交后才反馈成功，完成状态写入失败时留下可重放记录。待执行记录在服务启动前核对，运行中发现的异常交由受控重试处理，受影响的旧绑定在处理完成前暂停用于准入。重放先调用 `ListUserIdentities` 扫描匹配 `subject_mac` 解析 `:user_id`，再按不可变的 `binding_id` 移除快照中的旧绑定及有关挑战；其他新绑定继续有效。若业务快照没有已经重新验证的新绑定，账号回到仅可验证邮箱的状态。重复重放为无操作。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
+邮箱换绑或依法移除邮箱时，核验请求及原绑定后，先由 `internal/journal` 获取 `/privacy-state/actions.log` 的排他 `flock`，追加一条单行 JSON `pending` 记录并执行文件与目录 `fsync`，再提交 SQLite 变更，成功后追加同 `action_id` 的 `completed` 记录并 `fsync`。记录包含操作编号、带版本的 subject MAC、失效的 `binding_id`、动作、时间和状态。验证码和当前绑定通过写事务内的复核后，才将待执行记录刷盘。提交后才反馈成功，完成状态写入失败时留下可重放记录。待执行记录在服务启动前核对，运行中发现的异常交由受控重试处理，受影响的旧绑定在处理完成前暂停用于准入。重放先调用 `ListUserIdentities` 扫描匹配 `subject_mac` 解析 `:user_id`，再按不可变的 `binding_id` 移除快照中的旧绑定及有关挑战；其他新绑定继续有效。若业务快照没有已经重新验证的新绑定，账号回到仅可验证邮箱的状态。已经失效的绑定和已注销账号可以重复重放。全量凭据失效仍会更新浏览器代数。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 ```sql
 -- 解析 subject 后仅清理待处置的旧绑定和基于该绑定申请的挑战。
@@ -1966,7 +1966,7 @@ DELETE FROM user_emails
 WHERE user_id = :user_id AND binding_id = :old_binding_id;
 ```
 
-`maintenance invalidate-credentials` 在同一事务执行以下更新。恢复前先应用首期所需迁移，表结构不完整时中止恢复。
+`maintenance restore-backup` 在重放处置后执行以下凭据更新。单独运行 `maintenance invalidate-credentials` 时也执行这些更新。CLI 会先应用数据库迁移，迁移失败时停止操作。
 
 ```sql
 UPDATE sessions SET revoked_at = :now WHERE revoked_at IS NULL;
@@ -2040,7 +2040,7 @@ openssl pkey -in secrets/next-signing-key.pem -pubout -out secrets/jwks-extra/ne
 | `store` | 临时文件数据库验证 WAL、外键和新连接 PRAGMA；验证邮箱必需迁移及旧状态升级；验证每次授权仅一个可轮换刷新记录、条件更新、回滚、墓碑清理及备份恢复。 |
 | `service` | 假时钟及窄接口，覆盖 prompt/nonce/max_age、旧流程、scope、回调精确匹配、管理员固定有效期、密码确认、旧密码摘要并发、旧 secret 及撤销事务提交顺序。 |
 | `handler/router` | `httptest` 校验路由和方法、限长、来源、CSRF、各流程 Cookie、管理错误、Bearer challenge、Token no-store、HTML 转义及 Host 对 issuer 无影响。 |
-| 端到端 | 用独立 RP 测试程序驱动 Code Flow，从 Discovery/JWKS 验 JWT，完成 UserInfo 和登出；启用离线测试配置时另验收授权与刷新。使用首批两家真实 RP 的实际库和真实浏览器验收，记录版本、配置及测试结果。参照 OpenID Foundation 套件记录通过项和授权 POST 等未覆盖能力。 |
+| 端到端 | 用独立 RP 测试程序驱动 Code Flow，从 Discovery/JWKS 验 JWT，完成 UserInfo 和登出；启用离线测试配置时另验收授权与刷新。使用首批两家真实 RP 的实际库和真实浏览器验收，记录版本、配置及测试结果。用跨站表单验证授权 POST 的会话续接，并参照 OpenID Foundation 套件记录协议通过项和未覆盖项。 |
 
 命名 `Test方法_场景`，每个函数按 §3.2 注明目的和对应条款。表驱动 case 带 `name`，失败信息输出场景及非敏感值，数据库用 `t.TempDir()` 真实文件并由 `t.Cleanup` 关闭。
 
@@ -2100,7 +2100,7 @@ docker compose -f compose.yaml -f compose.email.yaml config --quiet
 - 默认启动时确认自助注册关闭。CLI 创建普通账号和初始管理员，重复初始化应拒绝，未验证邮箱时两类账号均只能进入验证页。验证并重新登录后，普通用户访问管理页得到 403，管理员可以登记 RP。另在开启自助注册的测试配置下确认缺少有效邮件挑战时无法创建账户。验证 5 分钟管理员确认边界和 8 小时会话有效期。
 - 浏览器对第一个 RP 登录并同意，对第二个 RP 使用同一 OP session，确认在线同意按 RP 各自记录；第二个 RP 带 `prompt=login` 重新验证同一账号密码时，确认第一个 RP 已获得的 Access/Refresh Token 保持有效，而在 `/account` 一键撤回第一个 RP 授权后其凭据立即失效。分别核对授权回调和 ID Token 的 state/nonce、issuer、audience、kid 及 UserInfo subject。
 - 默认配置下确认 Discovery 只声明 `authorization_code`，请求离线范围只获得已支持的在线范围。另在离线配置中分别验证缺少 consent 和显式同意，核对只有后者获得 Refresh Token；关闭再开启后复查旧流程、码和刷新凭据均无法复活。
-- 两家真实 RP 分别在 Chrome/Edge、Safari 与 Firefox 中验证顶层 GET、Basic、`state`、`nonce`、`prompt`、`max_age`、回调错误、UserInfo、签名轮换及 `/login`、`/consent` 提交后 303 跳转至外部 RP 回调不被 CSP 拦截。在无既有 Cookie 的真实浏览器并发发起两个首次授权，覆盖响应乱序、其中一个先完成和两个流程的交互；验证交换 Cookie、跨浏览器提交句柄、错误 verifier 或 CSRF 均被拒。检查跨站 POST 收到 405，现有授权不受影响。
+- 两家真实 RP 分别在 Chrome/Edge、Safari 与 Firefox 中验证顶层 GET、表单 POST、Basic、`state`、`nonce`、`prompt`、`max_age`、回调错误、UserInfo、签名轮换及 `/login`、`/consent` 提交后 303 跳转至外部 RP 回调不被 CSP 拦截。在无既有 Cookie 的真实浏览器并发发起两个首次授权，覆盖响应乱序、其中一个先完成和两个流程的交互；验证交换 Cookie、跨浏览器提交句柄、错误 verifier 或 CSRF 均被拒。确认跨站 POST 缺少会话 Cookie 时，303 续接仍能复用原会话；并行 GET/POST 应各自完成授权。
 - 通过测试时钟推进至剩余 29 天、少 1 秒及已过期，核验数据库与 Cookie 续期。在同一浏览器中用两个 RP 分别完成首次登录和重新认证，主动退出后确认两个 RP 从该浏览器取得的旧码、Access Token、Refresh Token 均失效。另测无现用会话 Cookie、首次并行页签、跨账号历史和另一浏览器仍有效的情形。
 - 演练本地密码重置、全部会话撤销和停用，验证旧码和两类令牌失效。恢复一份早于登出、密码重置、用户停用、RP 停用和轮换 secret 的快照；按 §14.3 完成处置后，逐项验证旧状态未恢复。独立演练签名密钥泄漏处置，确认两家 RP 均拒绝旧 `kid`。
 - 在目标部署机记录 CPU、入口配置、bcrypt cost、并发上限和请求组合，测登录及换码 P95、SQLite 写事务耗时、`SQLITE_BUSY` 比例和入口限流效果。记录正常负载及突发流量下的结果，由维护者结合首批 RP 的可接受登录时延确认发布值。
@@ -2115,7 +2115,6 @@ docker compose -f compose.yaml -f compose.email.yaml config --quiet
 | 独立资源服务需要验证 opaque Access Token | 按需求引入受认证的检查端点，返回最小 metadata 并限制调用权限。 [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662) |
 | 单节点可用性不再满足目标，或写等待持续超出 SLA | 先测 SQLite writer 竞争、busy 率和事务时延。需要多个进程写入且必须保留清晰事务语义时，评估迁移 MySQL。只有分布式限流或会话共享有明确收益时再评估 Redis，设计失败时的策略与一致性。 |
 | 第三方开发者需要自助接入 | 设计标准客户端注册、主体授权、注册令牌与生命周期，保留管理端现有运营功能。 [OIDC Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html) |
-| RP 需要 POST 授权，或计划完整的 OIDC Core 授权端点兼容 | 实现 POST /authorize。POST 接收表单并校验后，用专属短期流程 Cookie 和 303 进入 OP 同源 GET，继续页才读取 OP 会话并决策。用真实浏览器覆盖跨站 POST 缺失 Lax Cookie、Cookie 响应乱序与并行 GET/POST；补齐适用的协议测试。 [OIDC Core §3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest) |
 
 ## 17. 附录
 
@@ -2480,4 +2479,3 @@ DELETE FROM users WHERE id = :user_id;
 | 新 RP 或处理目的变化 | 实际接收方及其责任、授权页和字段回读、适用的单独同意、需要时的影响评估与实名功能验收。 |
 | 邮箱验证、用户名修改和浏览器登出 | 试用前完成 SMTP/存储链路确认、人工及自助邮箱验证、换绑及恢复、改名冲突与历史会话登出验收。跨境链路按实际情况复核相应要求。 |
 | 离线授权 | 启用前完成离线选择、续用与撤回验收，以及浏览器登出后旧刷新凭据失效的验证。 |
-
