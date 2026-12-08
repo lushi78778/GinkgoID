@@ -2,11 +2,11 @@
 <header class="row-between mb-6 sm:mb-8">
   <div class="min-w-0 space-y-2">
     <h1 class="page-title">我的接入申请</h1>
-    <p class="muted">验证域名后提交审核，获批后在这里领取客户端凭据。</p>
+    <p class="muted">先完成开发者认证。站点通过 DNS 核验后即可启用并领取凭据。</p>
   </div>
   <div class="button-row">
     <a class="btn btn-secondary" href="/account">返回我的账户</a>
-    <a class="btn btn-primary" href="#application-form">申请接入</a>
+    {{if .CanManage}}<a class="btn btn-primary" href="#application-form">申请接入</a>{{else}}<a class="btn btn-primary" href="/account/developer">开发者认证</a>{{end}}
   </div>
 </header>
 
@@ -20,16 +20,16 @@
           <h3 class="section-title">{{.Name}}</h3>
           <p class="muted mt-1"><code>{{.Domain}}</code></p>
         </div>
-        {{if .ClientDisabled}}<span class="status status-red">已停用</span>
+        {{if .ClientDeleted}}<span class="status status-red">已删除</span>
+        {{else if .ClientDisabled}}<span class="status status-amber">已暂停</span>
+        {{else if .ClientID}}<span class="status status-green">启用中</span>
         {{else if eq .Status "approved"}}<span class="status status-green">已批准</span>
         {{else if eq .Status "rejected"}}<span class="status status-red">未通过</span>
-        {{else if .SubmittedAt}}<span class="status status-amber">待审核</span>
-        {{else if .DNSVerifiedAt}}<span class="status status-green">DNS 已通过，待提交</span>
         {{else}}<span class="status status-amber">待核验域名</span>{{end}}
       </header>
       {{if .ReviewNote}}<p class="notice">审核意见：{{.ReviewNote}}</p>{{end}}
-      {{if and (eq .Status "pending") (not .DNSVerifiedAt)}}
-        <p class="muted">在域名的 DNS 设置中添加下面的 TXT 记录。记录生效后，点击验证。</p>
+      {{if and $.CanManage (eq .Status "pending")}}
+        <p class="muted">在域名的 DNS 设置中添加下面的 TXT 记录。记录生效后点击验证，通过后即可启用站点。</p>
         <dl class="space-y-3">
           <div>
             <dt class="muted mb-1">记录名</dt>
@@ -52,13 +52,8 @@
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <button class="btn btn-primary" type="submit" name="action" value="verify_dns">验证 DNS</button>
         </form>
-      {{else if and (eq .Status "pending") (not .SubmittedAt)}}
-        <form method="post" action="/account/apps/{{.ID}}">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <button class="btn btn-primary" type="submit" name="action" value="submit_for_review">提交审核</button>
-        </form>
       {{end}}
-      {{if eq .Status "approved"}}
+      {{if and $.CanManage (eq .Status "approved") (not .ClientDeleted)}}
         {{if .ClientID}}
         <div class="copy-row code-box" data-copy-group>
           <p><span class="muted block">Client ID</span><code id="app-client-{{.ID}}">{{.ClientID}}</code></p>
@@ -66,20 +61,42 @@
           <span class="sr-only" role="status"></span>
         </div>
         {{end}}
-        {{if not .ClientDisabled}}
+        {{if .ClientID}}
         <form class="space-y-3" method="post" action="/account/apps/{{.ID}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="field">当前密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+          <input type="hidden" name="action" value="update_paths">
+          <div>
+            <p class="muted">当前回调地址</p>
+            <ul class="space-y-1">{{range .RedirectURIs}}<li><code>{{.}}</code></li>{{end}}</ul>
+          </div>
+          <label class="field">回调路径（按顺序每行一条）
+            <textarea name="redirect_paths" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" required>{{.RedirectPathsText}}</textarea>
+            <span class="field-help">只可修改路径。域名、端口和查询参数随原回调保留。</span>
+          </label>
+          <button class="btn btn-secondary" type="submit">保存回调路径</button>
+        </form>
+        {{end}}
+        {{if .ClientAdminPaused}}
+        <p class="notice">此应用由管理员暂停，可联系管理员恢复。</p>
+        {{else if .ClientDisabled}}
+        <p class="muted">恢复后，用户需要重新授权。</p>
+        {{end}}
+        <form method="post" action="/account/apps/{{.ID}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
           <div class="button-row">
             {{if .ClientID}}
-              <button class="btn btn-secondary" type="submit" name="action" value="rotate" data-confirm="轮换密钥后，旧密钥将立即失效。确认继续？">轮换客户端密钥</button>
-              <button class="btn btn-danger" type="submit" name="action" value="disable" data-confirm="停用应用会撤销已有授权。确认停用？">停用应用并撤销授权</button>
+              {{if .ClientDisabled}}
+                {{if not .ClientAdminPaused}}<button class="btn btn-primary" type="submit" name="action" value="resume">恢复应用</button>{{end}}
+              {{else}}
+                <button class="btn btn-secondary" type="submit" name="action" value="rotate">轮换客户端密钥</button>
+                <button class="btn btn-secondary" type="submit" name="action" value="pause">暂停应用</button>
+              {{end}}
+              <button class="btn btn-danger" type="submit" name="action" value="delete" data-confirm="删除将永久结束此 RP 的接入并撤销授权。确定删除？">删除应用</button>
             {{else}}
               <button class="btn btn-primary" type="submit" name="action" value="claim">启用应用并领取凭据</button>
             {{end}}
           </div>
         </form>
-        {{end}}
       {{end}}
     </article>
     {{else}}
@@ -87,6 +104,7 @@
     {{end}}
   </section>
 
+  {{if .CanManage}}
   <section class="panel space-y-5" id="application-form" aria-labelledby="new-application-title">
     <h2 class="section-title" id="new-application-title">申请接入</h2>
     <form class="space-y-5" method="post" action="/account/apps">
@@ -123,5 +141,12 @@
       <button class="btn btn-primary" type="submit">保存并获取 TXT 核验记录</button>
     </form>
   </section>
+  {{else}}
+  <section class="panel space-y-4" aria-labelledby="developer-access-title">
+    <h2 class="section-title" id="developer-access-title">认证后管理站点</h2>
+    <p class="muted">管理员通过开发者认证后，你可以申请接入、修改回调路径和管理自己的应用。</p>
+    <a class="btn btn-primary" href="/account/developer">查看开发者认证</a>
+  </section>
+  {{end}}
 </div>
 {{end}}

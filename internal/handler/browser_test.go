@@ -65,3 +65,31 @@ func TestPrivacyContact(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSameOrigin(t *testing.T) {
+	h := &Handler{origin: "https://id.example.org"}
+	for _, tc := range []struct {
+		name     string
+		origins  []string
+		referers []string
+		want     bool
+	}{
+		{name: "表单同源", origins: []string{"https://id.example.org"}, want: true},
+		{name: "浏览器仅发送 Referer", referers: []string{"https://id.example.org/account"}, want: true},
+		{name: "同站不同源", origins: []string{"https://rp.id.example.org"}},
+		{name: "伪造 Referer 不覆盖不同 Origin", origins: []string{"null"}, referers: []string{"https://id.example.org"}},
+		{name: "重复来源", origins: []string{"https://id.example.org", "https://other.example.org"}},
+		{name: "重复 Referer", referers: []string{"https://id.example.org", "https://other.example.org"}},
+		{name: "地址含用户信息", referers: []string{"https://user@id.example.org"}},
+		{name: "来源缺失"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/register", nil)
+			r.Header["Origin"] = tc.origins
+			r.Header["Referer"] = tc.referers
+			if got := h.checkSameOrigin(r); got != tc.want {
+				t.Fatalf("来源校验得到 %v，预期 %v", got, tc.want)
+			}
+		})
+	}
+}

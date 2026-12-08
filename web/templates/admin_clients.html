@@ -5,8 +5,8 @@
     <p class="muted">登记接入站点，查看回调配置和客户端状态。</p>
   </div>
   <div class="button-row">
-    <a class="btn btn-secondary" href="/admin/reauth">重新确认管理员密码</a>
-    <a class="btn btn-primary" href="/admin/applications">审核接入申请</a>
+    <a class="btn btn-primary" href="/admin/developers">开发者审核</a>
+    <a class="btn btn-secondary" href="/admin/applications">站点核验记录</a>
   </div>
 </header>
 {{if .Error}}<div class="error-box mb-5" role="alert">{{.Error}}</div>{{end}}
@@ -23,7 +23,7 @@
           <tr>
             <td><a class="link" href="/admin/clients/{{.ClientID}}">{{.Name}}</a></td>
             <td><code>{{.ClientID}}</code></td>
-            <td>{{if .DisabledAt}}<span class="status status-red">已停用</span>{{else}}<span class="status status-green">启用中</span>{{end}}</td>
+            <td>{{if .DisabledAt}}<span class="status status-amber">已暂停</span>{{else}}<span class="status status-green">启用中</span>{{end}}</td>
           </tr>
           {{end}}
         </tbody>

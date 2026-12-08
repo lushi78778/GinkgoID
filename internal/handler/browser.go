@@ -133,12 +133,7 @@ func (h *Handler) LoginGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if formOrFlowKey == "" {
-		var err error
-		formOrFlowKey, err = h.ensureFormCookie(w, r)
-		if err != nil {
-			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
-			return
-		}
+		formOrFlowKey = bCred
 	}
 
 	genStr := strconv.FormatInt(browser.Generation, 10)
@@ -190,19 +185,18 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		flowCookie = fc
 		formOrFlowKey = fc
 	} else {
-		fk, ok := singleCookieValue(r, cookieForm)
-		if !ok {
-			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "缺少表单 Cookie")
-			return
-		}
-		formOrFlowKey = fk
+		formOrFlowKey = bCred
 	}
 
 	genStr := strconv.FormatInt(browser.Generation, 10)
 	bHash := model.HashCredential(bCred)
-	if !verifyCSRF(form["csrf"], formOrFlowKey, "POST", "/login", tx, string(bHash[:]), genStr) {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
-		return
+	parts := []string{"POST", "/login", tx, string(bHash[:]), genStr}
+	if !verifyCSRF(form["csrf"], formOrFlowKey, parts...) {
+		legacy, ok := singleCookieValue(r, cookieForm)
+		if tx != "" || !ok || !verifyCSRF(form["csrf"], legacy, parts...) {
+			h.renderFormExpired(w, browserFlowPage("/login", tx), "重新打开登录页")
+			return
+		}
 	}
 	clientIP, err := config.ExtractClientIP(r.RemoteAddr, r.Header.Values("X-Real-IP"), h.cfg.TrustedProxyCIDRs)
 	if err != nil {
@@ -275,40 +269,81 @@ func (h *Handler) RegisterGet(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "查询参数非法")
 		return
 	}
-	tx := q["tx"]
-	var key string
-	if tx != "" {
-		if !model.ValidateBase64URL32(tx) {
-			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程句柄无效")
-			return
-		}
-		fc, ok := singleCookieValue(r, cookieFlowPrefix+tx)
-		if !ok {
-			h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "缺少授权流程 Cookie")
-			return
-		}
-		key = fc
-	} else {
-		var err error
-		key, err = h.ensureFormCookie(w, r)
-		if err != nil {
-			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
-			return
-		}
-	}
-
+	tx, formID, challenge := q["tx"], q["form"], q["ch"]
+	key, ok := h.registrationKey(r, tx, formID)
 	notice := ""
-	if q["ch"] != "" {
+	if tx == "" && (!ok || (formID == "" && challenge == "")) {
+		count := 0
+		for _, c := range r.Cookies() {
+			if strings.HasPrefix(c.Name, cookieRegisterPrefix) {
+				count++
+			}
+		}
+		if count >= 16 {
+			h.renderLocalError(w, http.StatusTooManyRequests, "registration_forms_full", "有过多未完成的注册表单，请使用已打开的页面或稍后重试")
+			return
+		}
+		if formID != "" || challenge != "" {
+			notice = "原注册表单已过期，请重新获取验证码。"
+		}
+		formID, key, err = newRegistrationForm()
+		if err != nil {
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成注册表单失败")
+			return
+		}
+		h.setHostCookie(w, cookieRegisterPrefix+formID, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
+		challenge = ""
+	} else if !ok {
+		h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程不可用，请从接入站点重新发起登录")
+		return
+	}
+	if model.ValidateBase64URL32(challenge) {
 		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成填写。"
+	} else {
+		challenge = ""
 	}
 	h.renderPage(w, http.StatusOK, "register.html", cspSameOrigin, map[string]any{
-		"Title":          "注册",
-		"Tx":             tx,
-		"EmailChallenge": q["ch"],
-		"Notice":         notice,
-		"EmailCSRF":      computeCSRF(key, "POST", "/register/email", tx),
-		"CSRF":           computeCSRF(key, "POST", "/register", tx),
+		"Title": "注册", "Tx": tx, "FormID": formID, "EmailChallenge": challenge, "Notice": notice,
+		"EmailCSRF": computeCSRF(key, registrationCSRFParts("/register/email", tx, formID, "")...),
+		"CSRF":      computeCSRF(key, registrationCSRFParts("/register", tx, formID, challenge)...),
 	})
+}
+
+func newRegistrationForm() (id, key string, err error) {
+	id, err = randomFormKey()
+	if err != nil {
+		return "", "", err
+	}
+	key, err = randomFormKey()
+	return id, key, err
+}
+
+func (h *Handler) registrationKey(r *http.Request, tx, formID string) (string, bool) {
+	if formID == "" {
+		if tx != "" {
+			return h.resolveFlowCookie(r, tx)
+		}
+		return singleCookieValue(r, cookieForm)
+	}
+	if tx != "" || !model.ValidateBase64URL32(formID) {
+		return "", false
+	}
+	return singleCookieValue(r, cookieRegisterPrefix+formID)
+}
+
+func registrationCSRFParts(path, tx, formID, challenge string) []string {
+	parts := []string{"POST", path, tx}
+	if formID != "" {
+		parts = append(parts, formID, challenge)
+	}
+	return parts
+}
+
+func browserFlowPage(path, tx string) string {
+	if model.ValidateBase64URL32(tx) {
+		return path + "?tx=" + url.QueryEscape(tx)
+	}
+	return path
 }
 
 // RegisterEmailPost 处理 POST /register/email 发送注册邮箱验证码并 PRG 303 回跳，见技术文档 §18.4。
@@ -326,10 +361,10 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
 		return
 	}
-	tx := form["tx"]
-	key, ok := h.resolveFormOrFlowKey(r, tx)
-	if !ok || !verifyCSRF(form["csrf"], key, "POST", "/register/email", tx) {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+	tx, formID := form["tx"], form["form_id"]
+	key, ok := h.registrationKey(r, tx, formID)
+	if !ok || !verifyCSRF(form["csrf"], key, registrationCSRFParts("/register/email", tx, formID, "")...) {
+		h.renderFormExpired(w, browserFlowPage("/register", tx), "重新打开注册页")
 		return
 	}
 	rlKey, err := h.extractRateLimitKey(r)
@@ -360,13 +395,20 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tx == "" {
-		h.setHostCookie(w, cookieForm, key, h.clock().UTC().Unix()+model.FlowTTL)
+		name := cookieForm
+		if formID != "" {
+			name = cookieRegisterPrefix + formID
+		}
+		h.setHostCookie(w, name, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
 	}
-	dest := "/register?ch=" + url.QueryEscape(res.Challenge)
+	query := url.Values{"ch": {res.Challenge}}
 	if tx != "" {
-		dest += "&tx=" + url.QueryEscape(tx)
+		query.Set("tx", tx)
 	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	if formID != "" {
+		query.Set("form", formID)
+	}
+	http.Redirect(w, r, "/register?"+query.Encode(), http.StatusSeeOther)
 }
 
 // RegisterPost 处理 POST /register 完成账户创建并 303 到登录页，见技术文档 §6.5 与 §18.4。
@@ -384,10 +426,10 @@ func (h *Handler) RegisterPost(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
 		return
 	}
-	tx := form["tx"]
-	key, ok := h.resolveFormOrFlowKey(r, tx)
-	if !ok || !verifyCSRF(form["csrf"], key, "POST", "/register", tx) {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+	tx, formID := form["tx"], form["form_id"]
+	key, ok := h.registrationKey(r, tx, formID)
+	if !ok || !verifyCSRF(form["csrf"], key, registrationCSRFParts("/register", tx, formID, form["email_challenge"])...) {
+		h.renderFormExpired(w, browserFlowPage("/register", tx), "重新打开注册页")
 		return
 	}
 	rlKey, err := h.extractRateLimitKey(r)
@@ -420,6 +462,9 @@ func (h *Handler) RegisterPost(w http.ResponseWriter, r *http.Request) {
 			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
 		}
 		return
+	}
+	if formID != "" {
+		clearHostCookie(w, cookieRegisterPrefix+formID)
 	}
 	dest := "/login"
 	if tx != "" {
@@ -717,7 +762,7 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx := q["tx"]
-	var key string
+	key := sessCred
 	if tx != "" {
 		fc, ok := h.resolveFlowCookie(r, tx)
 		if !ok {
@@ -725,12 +770,6 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key = fc
-	} else {
-		key, err = h.ensureFormCookie(w, r)
-		if err != nil {
-			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "生成表单凭据失败")
-			return
-		}
 	}
 	emailView, err := h.cfg.Services.Email.CurrentUserEmail(r.Context(), sessCred, bCred)
 	if err != nil {
@@ -772,16 +811,25 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx := form["tx"]
-	key, ok := h.resolveFormOrFlowKey(r, tx)
-	if !ok {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "缺少表单或流程 Cookie")
-		return
+	key := sessCred
+	var legacyKey string
+	if tx != "" {
+		flow, ok := h.resolveFlowCookie(r, tx)
+		if !ok {
+			h.renderFormExpired(w, "/account/email", "重新打开邮箱管理")
+			return
+		}
+		key = flow
+	} else {
+		legacyKey, _ = singleCookieValue(r, cookieForm)
 	}
 
 	switch form["action"] {
 	case "send":
-		if !verifyCSRF(form["csrf"], key, "POST", "/account/email", "send", tx) {
-			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+		parts := []string{"POST", "/account/email", "send", tx}
+		if !verifyCSRF(form["csrf"], key, parts...) &&
+			(legacyKey == "" || !verifyCSRF(form["csrf"], legacyKey, parts...)) {
+			h.renderFormExpired(w, browserFlowPage("/account/email", tx), "重新打开邮箱管理")
 			return
 		}
 		rlKey, err := h.extractRateLimitKey(r)
@@ -813,9 +861,6 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if tx == "" {
-			h.setHostCookie(w, cookieForm, key, h.clock().UTC().Unix()+model.FlowTTL)
-		}
 		dest := "/account/email?ch=" + url.QueryEscape(res.Challenge)
 		if tx != "" {
 			dest += "&tx=" + url.QueryEscape(tx)
@@ -824,13 +869,14 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 
 	case "confirm":
 		if !verifyCSRF(form["csrf"], sessCred, "POST", "/account/email", "confirm", tx) {
-			h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
+			h.renderFormExpired(w, browserFlowPage("/account/email", tx), "重新打开邮箱管理")
 			return
 		}
 		isRebind, err := h.cfg.Services.Email.ConfirmBindEmail(r.Context(), service.ConfirmBindEmailInput{
 			SessionCredential: sessCred,
 			BrowserCredential: bCred,
 			FlowOrFormKey:     key,
+			LegacyFormKey:     legacyKey,
 			Tx:                tx,
 			Challenge:         form["email_challenge"],
 			Code:              form["email_code"],
@@ -914,13 +960,6 @@ func (h *Handler) resolveFlowCookie(r *http.Request, tx string) (string, bool) {
 		return "", false
 	}
 	return singleCookieValue(r, cookieFlowPrefix+tx)
-}
-
-func (h *Handler) resolveFormOrFlowKey(r *http.Request, tx string) (string, bool) {
-	if tx != "" {
-		return h.resolveFlowCookie(r, tx)
-	}
-	return singleCookieValue(r, cookieForm)
 }
 
 func (h *Handler) resolveFormalSessionOrRedirect(w http.ResponseWriter, r *http.Request, tx string) (string, string, service.SessionResult, bool) {

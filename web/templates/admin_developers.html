@@ -1,0 +1,44 @@
+{{define "content"}}
+<header class="row-between mb-6 sm:mb-8">
+  <h1 class="page-title">开发者审核</h1>
+  <a class="btn btn-secondary" href="/admin/clients">返回 RP 管理</a>
+</header>
+<div class="space-y-4">
+  {{range .Profiles}}
+  <details class="panel" {{if eq .Status "pending"}}open{{end}}>
+    <summary class="font-semibold">
+      {{.Name}}
+      {{if eq .Status "pending"}}<span class="status status-amber">待审核</span>
+      {{else if eq .Status "approved"}}<span class="status status-green">已通过</span>
+      {{else}}<span class="status status-red">未通过</span>{{end}}
+    </summary>
+    <div class="mt-5 grid gap-5 lg:grid-cols-2">
+      <dl class="details-grid">
+        <div><dt>主体类型</dt><dd>{{if eq .Kind "organization"}}组织{{else}}个人{{end}}</dd></div>
+        <div><dt>申请账号</dt><dd>{{.Username}}</dd></div>
+        <div><dt>联系人姓名</dt><dd>{{.ContactName}}</dd></div>
+        <div><dt>已验证邮箱</dt><dd>{{.Email}}</dd></div>
+        {{if .Homepage}}<div class="sm:col-span-2"><dt>相关主页</dt><dd>{{.Homepage}}</dd></div>{{end}}
+        <div class="sm:col-span-2"><dt>接入用途</dt><dd>{{.Purpose}}</dd></div>
+      </dl>
+      {{if eq .Status "pending"}}
+      <form class="panel-muted space-y-4" action="/admin/developers/{{.UserID}}" method="post">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field">审核意见（拒绝时必填）
+          <textarea name="note" rows="3" maxlength="512" data-required-on="rejected" data-required-message="拒绝认证时请写明原因。"></textarea>
+        </label>
+        <div class="button-row">
+          <button class="btn btn-primary" type="submit" name="decision" value="approved">通过认证</button>
+          <button class="btn btn-secondary" type="submit" name="decision" value="rejected">拒绝认证</button>
+        </div>
+      </form>
+      {{else if .ReviewNote}}
+      <p class="notice">{{.ReviewNote}}</p>
+      {{end}}
+    </div>
+  </details>
+  {{else}}
+  <p class="empty">暂无开发者申请。</p>
+  {{end}}
+</div>
+{{end}}

@@ -357,17 +357,14 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.
 	return sess, user, browser, nil
 }
 
-// verifyAdminReauthInTx 复核管理员会话、角色以及 5 分钟内密码确认窗口，见技术文档 §12。
-func (rt *sharedRuntime) verifyAdminReauthInTx(ctx context.Context, tx *store.Store, actor AdminActor, now int64) (model.Session, model.User, error) {
+// verifyAdminInTx 在写事务中复核正式会话与管理员角色，见技术文档 §12。
+func (rt *sharedRuntime) verifyAdminInTx(ctx context.Context, tx *store.Store, actor AdminActor, now int64) (model.Session, model.User, error) {
 	sess, user, _, err := rt.verifyActiveSessionInTx(ctx, tx, actor.SessionCredential, actor.BrowserCredential, now, false)
 	if err != nil {
 		return model.Session{}, model.User{}, err
 	}
 	if !user.IsAdmin {
 		return model.Session{}, model.User{}, ErrForbidden
-	}
-	if sess.AdminVerifiedAt == nil || now-*sess.AdminVerifiedAt < 0 || now-*sess.AdminVerifiedAt >= model.AdminReauthWindow {
-		return model.Session{}, model.User{}, ErrReauthRequired
 	}
 	return sess, user, nil
 }
@@ -409,6 +406,7 @@ func clientToView(c model.Client) ClientView {
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
 		DisabledAt:          c.DisabledAt,
+		PausedByAdmin:       c.PausedByAdmin,
 	}
 }
 

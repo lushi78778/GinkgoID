@@ -6,10 +6,10 @@
     {{if .ErrorCode}}<p>错误码 <code>{{.ErrorCode}}</code></p>{{end}}
   </div>
   <div class="button-row">
-    {{if or (eq .ErrorCode "domain_unverified") (eq .ErrorCode "dns_unavailable")}}
+    {{if .RecoveryURL}}
+    <a class="btn btn-primary" href="{{.RecoveryURL}}">{{.RecoveryLabel}}</a>
+    {{else if or (eq .ErrorCode "domain_unverified") (eq .ErrorCode "dns_unavailable") (eq .ErrorCode "developer_approval_required")}}
     <a class="btn btn-primary" href="/account/apps">返回我的接入申请</a>
-    {{else if eq .ErrorCode "reauth_required"}}
-    <a class="btn btn-primary" href="/admin/reauth">重新确认管理员密码</a>
     {{else if or (eq .ErrorCode "csrf_failed") (eq .ErrorCode "login_required") (eq .ErrorCode "unauthenticated")}}
     <a class="btn btn-primary" href="/login">重新登录</a>
     {{end}}

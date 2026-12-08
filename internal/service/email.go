@@ -288,6 +288,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 
 	chHash := model.HashCredential(in.Challenge)
 	browserHash := model.HashCredential(in.FlowOrFormKey)
+	legacyHash := model.HashCredential(in.LegacyFormKey)
 	var wrongCode bool
 	var isRebind bool
 
@@ -304,8 +305,10 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		if err != nil {
 			return err
 		}
+		matchesBrowser := ch.BrowserHash == browserHash ||
+			(in.Tx == "" && in.LegacyFormKey != "" && ch.BrowserHash == legacyHash)
 		if ch.Purpose != model.EmailPurposeBind || ch.UsedAt != nil || ch.ExpiresAt <= txNow ||
-			ch.FailedAttempts >= model.EmailChallengeMaxFailures || ch.BrowserHash != browserHash ||
+			ch.FailedAttempts >= model.EmailChallengeMaxFailures || !matchesBrowser ||
 			ch.UserID == nil || *ch.UserID != txUser.ID || ch.SessionID == nil || *ch.SessionID != txSess.ID {
 			return ErrInvalidInput
 		}

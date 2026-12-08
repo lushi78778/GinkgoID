@@ -31,10 +31,11 @@ import (
 )
 
 const (
-	cookieSession    = "__Host-ginkgo_session"
-	cookieBrowser    = "__Host-ginkgo_browser"
-	cookieForm       = "__Host-ginkgo_form"
-	cookieFlowPrefix = "__Host-ginkgo_flow_"
+	cookieSession        = "__Host-ginkgo_session"
+	cookieBrowser        = "__Host-ginkgo_browser"
+	cookieForm           = "__Host-ginkgo_form"
+	cookieFlowPrefix     = "__Host-ginkgo_flow_"
+	cookieRegisterPrefix = "__Host-ginkgo_register_"
 
 	maxBodyBytes   = 16 << 10 // 16 KiB，见技术文档 §6。
 	maxOnceEntries = 64
@@ -107,9 +108,9 @@ func New(cfg Config) (*Handler, error) {
 		"home.html", "terms.html", "privacy.html",
 		"login.html", "register.html", "consent.html",
 		"account.html", "account_email.html",
-		"admin_reauth.html", "admin_clients.html",
+		"admin_clients.html",
 		"admin_client_detail.html", "admin_client_secret.html",
-		"applications.html", "admin_applications.html",
+		"applications.html", "admin_applications.html", "developer.html", "admin_developers.html",
 		"error.html",
 	}
 	tmpls := make(map[string]*template.Template, len(pageFiles))
@@ -272,20 +273,15 @@ func extractFlowPairs(r *http.Request) []service.FlowPair {
 
 // checkSameOrigin 按技术文档 §12.2 精确核验同源 Origin 或后备 Referer。
 func (h *Handler) checkSameOrigin(r *http.Request) bool {
-	if origin := r.Header.Get("Origin"); origin != "" {
-		if origin == "null" {
-			return false
-		}
-		return origin == h.origin
+	if origins := r.Header.Values("Origin"); len(origins) != 0 {
+		return len(origins) == 1 && origins[0] == h.origin
 	}
-	if ref := r.Header.Get("Referer"); ref != "" {
-		u, err := url.Parse(ref)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return false
-		}
-		return (u.Scheme + "://" + u.Host) == h.origin
+	refs := r.Header.Values("Referer")
+	if len(refs) != 1 {
+		return false
 	}
-	return false
+	u, err := url.Parse(refs[0])
+	return err == nil && u.User == nil && u.Scheme+"://"+u.Host == h.origin
 }
 
 // computeCSRF 使用指定密钥与长度编码的上下文绑定计算 HMAC-SHA256 CSRF 值，见技术文档 §12.2。
@@ -441,17 +437,20 @@ func (h *Handler) extractRateLimitKey(r *http.Request) (string, error) {
 	return config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), h.cfg.TrustedProxyCIDRs)
 }
 
-func (h *Handler) ensureFormCookie(w http.ResponseWriter, r *http.Request) (string, error) {
-	if val, ok := singleCookieValue(r, cookieForm); ok && model.ValidateBase64URL32(val) {
-		return val, nil
-	}
+func randomFormKey() (string, error) {
 	var b [32]byte
 	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
 		return "", err
 	}
-	val := base64.RawURLEncoding.EncodeToString(b[:])
-	h.setHostCookie(w, cookieForm, val, h.clock().UTC().Unix()+model.FlowTTL)
-	return val, nil
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+func (h *Handler) renderFormExpired(w http.ResponseWriter, recoveryURL, label string) {
+	h.renderPage(w, http.StatusForbidden, "error.html", cspSameOrigin, map[string]any{
+		"Title": "表单已失效", "ErrorCode": "csrf_failed",
+		"ErrorMessage": "表单已过期或浏览器状态已变化，请重新打开页面后提交。",
+		"RecoveryURL":  recoveryURL, "RecoveryLabel": label,
+	})
 }
 
 func (h *Handler) storeOnceSecret(sessionID int64, clientID, secret string) (string, error) {

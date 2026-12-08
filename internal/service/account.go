@@ -290,7 +290,6 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 					SetupOnly:         false,
 					AuthTime:          existingSess.AuthTime,
 					ExpiresAt:         existingSess.ExpiresAt,
-					AdminVerifiedAt:   existingSess.AdminVerifiedAt,
 					BrowserID:         browser.ID,
 					BrowserGeneration: browser.Generation,
 					BrowserExpiresAt:  browser.ExpiresAt,
@@ -320,27 +319,23 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 		}
 
 		var expiresAt int64
-		var adminVerified *int64
 		setupOnly := !hasEmail
 		switch {
 		case setupOnly:
 			expiresAt = now + model.SetupSessionTTL
 		case fresh.IsAdmin:
 			expiresAt = now + model.AdminSessionTTL
-			v := now
-			adminVerified = &v
 		default:
 			expiresAt = now + model.NormalSessionTTL
 		}
 
 		sessID, err := tx.InsertSession(ctx, model.Session{
-			SessionHash:     model.HashCredential(newSessCred),
-			UserID:          fresh.ID,
-			BrowserID:       browser.ID,
-			SetupOnly:       setupOnly,
-			AuthTime:        now,
-			ExpiresAt:       expiresAt,
-			AdminVerifiedAt: adminVerified,
+			SessionHash: model.HashCredential(newSessCred),
+			UserID:      fresh.ID,
+			BrowserID:   browser.ID,
+			SetupOnly:   setupOnly,
+			AuthTime:    now,
+			ExpiresAt:   expiresAt,
 		})
 		if err != nil {
 			return err
@@ -370,7 +365,6 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			SetupOnly:         setupOnly,
 			AuthTime:          now,
 			ExpiresAt:         expiresAt,
-			AdminVerifiedAt:   adminVerified,
 			BrowserID:         browser.ID,
 			BrowserGeneration: browser.Generation,
 			BrowserExpiresAt:  newBrowserExp,
@@ -448,82 +442,6 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		}
 		return nil
 	})
-}
-
-// ReauthenticateAdmin 验证管理员当前密码并轮换会话凭据、刷新 admin_verified_at，不延长截止时间，见技术文档 §12。
-func (s *AccountService) ReauthenticateAdmin(ctx context.Context, in AdminReauthInput) (SessionResult, error) {
-	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
-		return SessionResult{}, err
-	}
-	now := s.rt.nowUnix()
-	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
-	if err != nil {
-		return SessionResult{}, err
-	}
-	if !user.IsAdmin {
-		return SessionResult{}, ErrForbidden
-	}
-	authUser, err := s.rt.root.UserAuthByID(ctx, user.ID)
-	if err != nil {
-		return SessionResult{}, ErrUnauthenticated
-	}
-	if err := s.rt.comparePassword(ctx, authUser.PasswordHash, in.CurrentPassword); err != nil {
-		if errors.Is(err, ErrBcryptBusy) {
-			return SessionResult{}, ErrBcryptBusy
-		}
-		return SessionResult{}, ErrInvalidCredentials
-	}
-
-	newCred, err := s.rt.randBase64URL(32)
-	if err != nil {
-		return SessionResult{}, err
-	}
-	oldHash := model.HashCredential(in.SessionCredential)
-	newHash := model.HashCredential(newCred)
-
-	var res SessionResult
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-		txNow := s.rt.nowUnix()
-		txSess, txUser, txBrowser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
-		if err != nil {
-			return err
-		}
-		if !txUser.IsAdmin {
-			return ErrForbidden
-		}
-		fresh, err := tx.UserAuthByID(ctx, txUser.ID)
-		if err != nil || !bytes.Equal(fresh.PasswordHash, authUser.PasswordHash) {
-			return ErrInvalidCredentials
-		}
-		n, err := tx.ReauthenticateAdminSession(ctx, txSess.ID, oldHash, newHash, txNow)
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return ErrUnauthenticated
-		}
-		verifiedAt := txNow
-		res = SessionResult{
-			SessionID:         txSess.ID,
-			UserID:            txUser.ID,
-			Subject:           txUser.Subject,
-			Username:          txUser.Username,
-			IsAdmin:           true,
-			AuthTime:          txSess.AuthTime,
-			ExpiresAt:         txSess.ExpiresAt,
-			AdminVerifiedAt:   &verifiedAt,
-			BrowserID:         txBrowser.ID,
-			BrowserGeneration: txBrowser.Generation,
-			BrowserExpiresAt:  txBrowser.ExpiresAt,
-			NewCredential:     newCred,
-			HasVerifiedEmail:  true,
-		}
-		return nil
-	})
-	if err != nil {
-		return SessionResult{}, err
-	}
-	return res, nil
 }
 
 // BootstrapAdmin 在首位管理员尚未存在时通过本地 CLI 创建待验证邮箱的管理员账户，见技术文档 §14.3。
@@ -807,7 +725,7 @@ func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *store.Store, ta
 			return err
 		}
 	}
-	if err := disableOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
+	if err := rt.deleteOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
 		return err
 	}
 	return tx.DeleteUser(ctx, target.ID)

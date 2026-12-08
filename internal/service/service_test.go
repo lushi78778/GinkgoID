@@ -331,33 +331,18 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 	}
 }
 
-// TestAccountService_RateLimitAndAdminReauth 验证登录限流计数与管理员 5 分钟重新认证窗口，见技术文档 §12、§13.2。
-func TestAccountService_RateLimitAndAdminReauth(t *testing.T) {
+// TestAccountService_RateLimitAndAdminSession 验证有效管理员会话可直接管理 RP 及登录限流。
+func TestAccountService_RateLimitAndAdminSession(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, false, false)
 	adminSess, browserCred, rp := env.setupVerifiedAdminAndRP(t)
 
-	// 推进 6 分钟，超出管理员 5 分钟敏感操作窗口。
 	env.clock.Advance(6 * time.Minute)
 	newName := "Notes Renamed"
 	if _, err := env.svcs.Client.UpdateClient(ctx, AdminActor{
 		SessionCredential: adminSess, BrowserCredential: browserCred,
-	}, rp.Client.ClientID, ClientPatch{Name: &newName}); !errors.Is(err, ErrReauthRequired) {
-		t.Fatalf("超过 5 分钟应返回 ErrReauthRequired，实际 err=%v", err)
-	}
-
-	// 完成管理员重新认证后，旧会话 Cookie 失效，新会话 Cookie 可执行更新。
-	reauthRes, err := env.svcs.Account.ReauthenticateAdmin(ctx, AdminReauthInput{
-		SessionCredential: adminSess, BrowserCredential: browserCred,
-		CurrentPassword: "owner-password-123", RateLimitKey: "198.51.100.2/32",
-	})
-	if err != nil || reauthRes.NewCredential == "" {
-		t.Fatalf("管理员重新认证失败: %v", err)
-	}
-	if _, err := env.svcs.Client.UpdateClient(ctx, AdminActor{
-		SessionCredential: reauthRes.NewCredential, BrowserCredential: browserCred,
 	}, rp.Client.ClientID, ClientPatch{Name: &newName}); err != nil {
-		t.Fatalf("重新认证后更新 RP 失败: %v", err)
+		t.Fatalf("有效管理员会话应可直接更新 RP，实际 %v", err)
 	}
 
 	// 验证登录限流在 20 次之后触发 ErrRateLimited。
@@ -371,7 +356,7 @@ func TestAccountService_RateLimitAndAdminReauth(t *testing.T) {
 			t.Fatalf("第 %d 次登录应返回 ErrInvalidCredentials，实际 err=%v", i+1, err)
 		}
 	}
-	_, err = env.svcs.Account.Login(ctx, LoginInput{
+	_, err := env.svcs.Account.Login(ctx, LoginInput{
 		Username: "unknown", Password: "wrong-password-1234",
 		BrowserCredential: b.NewCredential, ExpectedGen: 0, RateLimitKey: "203.0.113.55/32",
 	})

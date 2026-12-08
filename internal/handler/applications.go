@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/lushi78778/GinkgoID/internal/model"
 	"github.com/lushi78778/GinkgoID/internal/service"
@@ -15,6 +16,11 @@ func (h *Handler) ApplicationsGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	_, canManage, err := h.cfg.Services.Application.DeveloperAccess(r.Context(), session, browser)
+	if err != nil {
+		h.writeApplicationError(w, err)
+		return
+	}
 	apps, err := h.cfg.Services.Application.ListMine(r.Context(), session, browser)
 	if err != nil {
 		h.writeApplicationError(w, err)
@@ -23,7 +29,7 @@ func (h *Handler) ApplicationsGet(w http.ResponseWriter, r *http.Request) {
 	h.renderPage(w, http.StatusOK, "applications.html", cspSameOrigin, map[string]any{
 		"Title": "我的接入申请",
 		"CSRF":  computeCSRF(session, "POST", "/account/apps"),
-		"Apps":  applicationRows(apps, session, "/account/apps"),
+		"Apps":  applicationRows(apps, session, "/account/apps"), "CanManage": canManage,
 	})
 }
 
@@ -51,7 +57,7 @@ func (h *Handler) ApplicationsPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/account/apps", http.StatusSeeOther)
 }
 
-// ApplicationCredentialsPost 允许申请人领取、轮换或停用获批应用的凭据。
+// ApplicationCredentialsPost 允许申请人核验域名、提交审核及管理自己的 RP。
 func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Request) {
 	session, browser, sess, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
@@ -64,12 +70,7 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 	}
 	switch form["action"] {
 	case "verify_dns", "submit_for_review":
-		var appErr error
-		if form["action"] == "verify_dns" {
-			appErr = h.cfg.Services.Application.VerifyDomain(r.Context(), session, browser, id)
-		} else {
-			appErr = h.cfg.Services.Application.SubmitForReview(r.Context(), session, browser, id)
-		}
+		appErr := h.cfg.Services.Application.VerifyDomain(r.Context(), session, browser, id)
 		if appErr != nil {
 			h.writeApplicationError(w, appErr)
 			return
@@ -77,20 +78,15 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/account/apps", http.StatusSeeOther)
 		return
 	}
-	rateKey, err := h.extractRateLimitKey(r)
-	if err != nil {
-		h.writeApplicationError(w, service.ErrInvalidInput)
-		return
-	}
 	created, err := h.cfg.Services.Application.ManageCredentials(r.Context(), service.ApplicationAction{
 		SessionCredential: session, BrowserCredential: browser, ApplicationID: id,
-		Action: form["action"], CurrentPassword: form["current_password"], RateLimitKey: rateKey,
+		Action: form["action"], RedirectPaths: splitLines(form["redirect_paths"]),
 	})
 	if err != nil {
 		h.writeApplicationError(w, err)
 		return
 	}
-	if form["action"] == "disable" {
+	if created.ClientSecret == "" {
 		http.Redirect(w, r, "/account/apps", http.StatusSeeOther)
 		return
 	}
@@ -138,39 +134,35 @@ func (h *Handler) AdminApplicationsGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.renderPage(w, http.StatusOK, "admin_applications.html", cspSameOrigin, map[string]any{
-		"Title": "应用接入审核",
+		"Title": "站点核验记录",
 		"Apps":  applicationRows(apps, actor.SessionCredential, "/admin/applications"),
 	})
 }
 
-// AdminApplicationReviewPost 记录管理员对一项待审核申请的决定。
-func (h *Handler) AdminApplicationReviewPost(w http.ResponseWriter, r *http.Request) {
-	actor, _, ok := h.requireAdmin(w, r, false)
-	if !ok {
-		return
-	}
-	id := r.PathValue("application_id")
-	form, ok := h.applicationForm(w, r, actor.SessionCredential, "/admin/applications", id)
-	if !ok {
-		return
-	}
-	err := h.cfg.Services.Application.Review(r.Context(), actor, id, form["decision"], form["note"], form["information_checked"] == "on")
-	if err != nil {
-		h.writeApplicationError(w, err)
-		return
-	}
-	http.Redirect(w, r, "/admin/applications", http.StatusSeeOther)
-}
-
 type applicationRow struct {
 	model.ClientApplication
-	CSRF string
+	CSRF              string
+	RedirectPathsText string
 }
 
 func applicationRows(apps []model.ClientApplication, session, path string) []applicationRow {
 	rows := make([]applicationRow, 0, len(apps))
 	for _, app := range apps {
-		rows = append(rows, applicationRow{ClientApplication: app, CSRF: computeCSRF(session, "POST", path, app.ID)})
+		paths := make([]string, 0, len(app.RedirectURIs))
+		for _, raw := range app.RedirectURIs {
+			u, err := url.Parse(raw)
+			if err == nil {
+				uriPath := u.EscapedPath()
+				if uriPath == "" {
+					uriPath = "/"
+				}
+				paths = append(paths, uriPath)
+			}
+		}
+		rows = append(rows, applicationRow{
+			ClientApplication: app, CSRF: computeCSRF(session, "POST", path, app.ID),
+			RedirectPathsText: strings.Join(paths, "\n"),
+		})
 	}
 	return rows
 }
@@ -198,16 +190,14 @@ func (h *Handler) writeApplicationError(w http.ResponseWriter, err error) {
 		h.renderLocalError(w, http.StatusNotFound, "not_found", "应用申请不存在")
 	case errors.Is(err, service.ErrApplicationState), errors.Is(err, service.ErrClientDisabled):
 		h.renderLocalError(w, http.StatusConflict, "conflict", "应用状态已变更，请返回列表刷新")
+	case errors.Is(err, service.ErrDeveloperApprovalRequired):
+		h.renderLocalError(w, http.StatusForbidden, "developer_approval_required", "请在「我的接入申请」完成开发者认证")
 	case errors.Is(err, service.ErrDomainUnverified):
 		h.renderLocalError(w, http.StatusConflict, "domain_unverified", "未查到匹配的 DNS TXT 记录。请检查记录名和值，等待 DNS 生效后重试")
 	case errors.Is(err, service.ErrDomainLookup):
 		h.renderLocalError(w, http.StatusBadGateway, "dns_unavailable", "暂时无法查询域名记录，请稍后重试")
 	case errors.Is(err, service.ErrInvalidInput):
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "请检查表单字段和审核要求")
-	case errors.Is(err, service.ErrInvalidCredentials):
-		h.renderLocalError(w, http.StatusForbidden, "access_denied", "当前密码不正确")
-	case errors.Is(err, service.ErrReauthRequired):
-		h.renderLocalError(w, http.StatusForbidden, "reauth_required", "请先重新确认管理员密码")
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEmailRequired), errors.Is(err, service.ErrEmailNotAllowed):
 		h.renderLocalError(w, http.StatusForbidden, "access_denied", "当前账户无权进行此操作")
 	case errors.Is(err, service.ErrUnauthenticated):

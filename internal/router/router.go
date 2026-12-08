@@ -40,6 +40,8 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("GET /consent", h.ConsentGet)
 	mux.HandleFunc("POST /consent", h.ConsentPost)
 	mux.HandleFunc("GET /account", h.AccountGet)
+	mux.HandleFunc("GET /account/developer", h.DeveloperGet)
+	mux.HandleFunc("POST /account/developer", h.DeveloperPost)
 	mux.HandleFunc("GET /account/apps", h.ApplicationsGet)
 	mux.HandleFunc("POST /account/apps", h.ApplicationsPost)
 	mux.HandleFunc("POST /account/apps/{application_id}", h.ApplicationCredentialsPost)
@@ -51,11 +53,10 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("POST /logout", h.LogoutPost)
 
 	// 管理页面与同源管理 API。
-	mux.HandleFunc("GET /admin/reauth", h.AdminReauthGet)
-	mux.HandleFunc("POST /admin/reauth", h.AdminReauthPost)
 	mux.HandleFunc("GET /admin/clients", h.AdminClientsGet)
+	mux.HandleFunc("GET /admin/developers", h.AdminDevelopersGet)
+	mux.HandleFunc("POST /admin/developers/{user_id}", h.AdminDeveloperReviewPost)
 	mux.HandleFunc("GET /admin/applications", h.AdminApplicationsGet)
-	mux.HandleFunc("POST /admin/applications/{application_id}", h.AdminApplicationReviewPost)
 	mux.HandleFunc("POST /admin/clients", h.AdminClientsPost)
 	mux.HandleFunc("GET /admin/clients/{client_id}", h.AdminClientDetailGet)
 	mux.HandleFunc("GET /admin/clients/{client_id}/secret", h.AdminClientSecretGet)
@@ -64,6 +65,7 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("POST /admin/api/clients", h.AdminAPIClientsPost)
 	mux.HandleFunc("GET /admin/api/clients/{client_id}", h.AdminAPIClientGet)
 	mux.HandleFunc("PATCH /admin/api/clients/{client_id}", h.AdminAPIClientPatch)
+	mux.HandleFunc("DELETE /admin/api/clients/{client_id}", h.AdminAPIClientDelete)
 	mux.HandleFunc("POST /admin/api/clients/{client_id}/rotate-secret", h.AdminAPIClientRotatePost)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

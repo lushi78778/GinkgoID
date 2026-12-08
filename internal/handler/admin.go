@@ -54,59 +54,6 @@ func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request, jsonMode 
 	return service.AdminActor{SessionCredential: sessCred, BrowserCredential: bCred}, sess, true
 }
 
-// AdminReauthGet 渲染管理员密码确认页，见技术文档 §6.6。
-func (h *Handler) AdminReauthGet(w http.ResponseWriter, r *http.Request) {
-	actor, _, ok := h.requireAdmin(w, r, false)
-	if !ok {
-		return
-	}
-	h.renderPage(w, http.StatusOK, "admin_reauth.html", cspSameOrigin, map[string]any{
-		"Title": "管理员密码确认",
-		"CSRF":  computeCSRF(actor.SessionCredential, "POST", "/admin/reauth"),
-	})
-}
-
-// AdminReauthPost 处理管理员密码确认，轮换会话 Cookie 并 303 到 RP 列表，见技术文档 §12。
-func (h *Handler) AdminReauthPost(w http.ResponseWriter, r *http.Request) {
-	if !h.checkSameOrigin(r) {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "来源校验失败")
-		return
-	}
-	actor, _, ok := h.requireAdmin(w, r, false)
-	if !ok {
-		return
-	}
-	form, err := parseURLEncodedForm(w, r)
-	if err != nil {
-		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
-		return
-	}
-	if !verifyCSRF(form["csrf"], actor.SessionCredential, "POST", "/admin/reauth") {
-		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
-		return
-	}
-	rlKey, err := h.extractRateLimitKey(r)
-	if err != nil {
-		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
-		return
-	}
-	res, err := h.cfg.Services.Account.ReauthenticateAdmin(r.Context(), service.AdminReauthInput{
-		SessionCredential: actor.SessionCredential,
-		BrowserCredential: actor.BrowserCredential,
-		CurrentPassword:   form["current_password"],
-		RateLimitKey:      rlKey,
-	})
-	if err != nil {
-		if writeRateLimitOrBusy(w, err, false) {
-			return
-		}
-		h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "管理员密码错误")
-		return
-	}
-	h.setHostCookie(w, cookieSession, res.NewCredential, res.ExpiresAt)
-	http.Redirect(w, r, "/admin/clients", http.StatusSeeOther)
-}
-
 // AdminClientsGet 渲染 RP 列表与新增表单页，同时输出同源管理 API 的 CSRF 令牌，见技术文档 §6.6。
 func (h *Handler) AdminClientsGet(w http.ResponseWriter, r *http.Request) {
 	actor, _, ok := h.requireAdmin(w, r, false)
@@ -270,9 +217,17 @@ func (h *Handler) AdminClientDetailPost(w http.ResponseWriter, r *http.Request) 
 		}
 		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id)+"/secret?once="+url.QueryEscape(once), http.StatusSeeOther)
 
-	case "disable":
-		if _, err := h.cfg.Services.Client.DisableClient(r.Context(), actor, id); err != nil {
+	case "pause", "resume", "delete", "disable":
+		action := form["action"]
+		if action == "disable" {
+			action = "pause"
+		}
+		if _, err := h.cfg.Services.Client.SetClientLifecycle(r.Context(), actor, id, action); err != nil {
 			h.writeAdminError(w, err, false)
+			return
+		}
+		if action == "delete" {
+			http.Redirect(w, r, "/admin/clients", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id), http.StatusSeeOther)
@@ -367,7 +322,7 @@ func (h *Handler) AdminAPIClientGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, true, c)
 }
 
-// AdminAPIClientPatch 通过严格 JSON 对象局部更新或停用指定 RP，见技术文档 §6.6 与 §12.1。
+// AdminAPIClientPatch 通过严格 JSON 对象更新、暂停或恢复指定 RP。
 func (h *Handler) AdminAPIClientPatch(w http.ResponseWriter, r *http.Request) {
 	actor, ok := h.requireAdminAPIWrite(w, r)
 	if !ok {
@@ -408,6 +363,20 @@ func (h *Handler) AdminAPIClientPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, true, updated)
+}
+
+// AdminAPIClientDelete 删除指定 RP 并撤销已有授权。
+func (h *Handler) AdminAPIClientDelete(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdminAPIWrite(w, r)
+	if !ok {
+		return
+	}
+	if _, err := h.cfg.Services.Client.SetClientLifecycle(r.Context(), actor, r.PathValue("client_id"), "delete"); err != nil {
+		h.writeAdminError(w, err, true)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // AdminAPIClientRotatePost 通过 JSON API 轮换指定 RP 的 secret。
@@ -451,12 +420,10 @@ func (h *Handler) writeAdminError(w http.ResponseWriter, err error, jsonMode boo
 		status, code, msg = http.StatusUnauthorized, "unauthenticated", "会话已失效"
 	case errors.Is(err, service.ErrForbidden):
 		status, code, msg = http.StatusForbidden, "forbidden", "权限不足"
-	case errors.Is(err, service.ErrReauthRequired):
-		status, code, msg = http.StatusForbidden, "reauth_required", "敏感操作需要重新确认管理员密码，请前往 /admin/reauth"
 	case errors.Is(err, service.ErrClientNotFound):
 		status, code, msg = http.StatusNotFound, "client_not_found", "客户端不存在"
 	case errors.Is(err, service.ErrClientDisabled):
-		status, code, msg = http.StatusConflict, "client_disabled", "客户端已停用"
+		status, code, msg = http.StatusConflict, "client_disabled", "客户端已暂停"
 	case errors.Is(err, service.ErrInvalidInput):
 		status, code, msg = http.StatusBadRequest, "invalid_request", "请求参数不合法"
 	default:

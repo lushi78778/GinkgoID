@@ -17,7 +17,7 @@ func verifyApplicationLifecycle(t *testing.T,
 	const password = "registrant-password-123"
 	const secretHeading = "一次性客户端凭据"
 	const domain = "app.example.org"
-	const callback = "https://" + domain + "/callback"
+	const callback = "https://" + domain + ":8443/callback?from=demo"
 	get := func(path string, jar cookieJar) *httptest.ResponseRecorder {
 		return do(httptest.NewRequest(http.MethodGet, issuer+path, nil), jar)
 	}
@@ -41,15 +41,21 @@ func verifyApplicationLifecycle(t *testing.T,
 		}
 		return extractInputValue(t, strings.SplitN(form, "</form>", 2)[0], "csrf")
 	}
-	registrationForm := func(jar cookieJar, username, address string) url.Values {
+	registrationForm := func(jar cookieJar, username, address string, firstPage ...*httptest.ResponseRecorder) url.Values {
 		t.Helper()
-		page := get("/register", jar)
+		var page *httptest.ResponseRecorder
+		if len(firstPage) == 0 {
+			page = get("/register", jar)
+		} else {
+			page = firstPage[0]
+		}
 		expect(page, http.StatusOK)
 		if strings.Contains(page.Body.String(), `action="/register"`) {
 			t.Fatal("未请求验证码就显示了注册完成表单")
 		}
 		send := post("/register/email", url.Values{
 			"email": {address}, "csrf": {formCSRF(page, "/register/email")},
+			"form_id": {extractInputValue(t, page.Body.String(), "form_id")},
 		}, jar)
 		expect(send, http.StatusSeeOther)
 		location, err := url.Parse(send.Header().Get("Location"))
@@ -61,12 +67,16 @@ func verifyApplicationLifecycle(t *testing.T,
 		return url.Values{
 			"username": {username}, "password": {password}, "csrf": {formCSRF(confirm, "/register")},
 			"email_challenge": {location.Query().Get("ch")}, "email_code": {latestCode()},
+			"form_id":      {location.Query().Get("form")},
 			"accept_terms": {"on"}, "age_confirm": {"on"},
 		}
 	}
 	owner := cookieJar{}
 	duplicate := cookieJar{}
-	first := registrationForm(owner, "siteowner", "siteowner@example.org")
+	initialRegistration := get("/register", owner)
+	// 两个首次打开的注册页均未携带既有 Cookie，模拟第二份响应稍后抵达。
+	owner.absorb(get("/register", nil).Result())
+	first := registrationForm(owner, "siteowner", "siteowner@example.org", initialRegistration)
 	alternate := registrationForm(duplicate, "otherowner", "SiteOwner@EXAMPLE.ORG")
 	validCode := first.Get("email_code")
 	first.Del("email_code")
@@ -84,7 +94,33 @@ func verifyApplicationLifecycle(t *testing.T,
 	expect(post("/login", url.Values{
 		"username": {"siteowner"}, "password": {password}, "csrf": {formCSRF(get("/login", owner), "/login")},
 	}, owner), http.StatusSeeOther)
-	expect(get("/admin/applications", owner), http.StatusForbidden)
+	expect(get("/admin/developers", owner), http.StatusForbidden)
+	if strings.Contains(get("/account/apps", owner).Body.String(), `action="/account/apps"`) {
+		t.Fatal("未认证账号出现 RP 申请表单")
+	}
+	developer := url.Values{
+		"kind": {"individual"}, "name": {"Calendar Developer"}, "contact_name": {"Test Contact"},
+		"homepage": {"https://app.example.org/"}, "purpose": {"测试日历站点统一登录"},
+	}
+	submitDeveloper := func() {
+		developer.Set("csrf", formCSRF(get("/account/developer", owner), "/account/developer"))
+		expect(post("/account/developer", developer, owner), http.StatusSeeOther)
+	}
+	submitDeveloper()
+	queue := get("/admin/developers", admin)
+	reviewMatch := regexp.MustCompile(`action="/admin/developers/([0-9]+)"`).FindStringSubmatch(queue.Body.String())
+	if len(reviewMatch) != 2 {
+		t.Fatal("开发者申请未进入管理员队列")
+	}
+	developerPath := "/admin/developers/" + reviewMatch[1]
+	reviewForm := url.Values{"csrf": {formCSRF(queue, developerPath)}, "decision": {"rejected"}}
+	expect(post(developerPath, reviewForm, admin), http.StatusBadRequest)
+	reviewForm.Set("note", "请补充用途")
+	expect(post(developerPath, reviewForm, admin), http.StatusSeeOther)
+	submitDeveloper()
+	reviewForm.Set("decision", "approved")
+	expect(post(developerPath, reviewForm, admin), http.StatusSeeOther)
+	expect(post(developerPath, reviewForm, admin), http.StatusConflict)
 
 	form := url.Values{
 		"name": {"Calendar"}, "domain": {domain}, "responsible_name": {"Test Owner"},
@@ -108,29 +144,18 @@ func verifyApplicationLifecycle(t *testing.T,
 	id := match[1]
 	actionPath := "/account/apps/" + id
 	ownerCSRF := formCSRF(myApps, actionPath)
-	credentials := url.Values{"current_password": {password}, "csrf": {ownerCSRF}, "action": {"claim"}}
+	credentials := url.Values{"csrf": {ownerCSRF}, "action": {"claim"}}
 	expect(post(actionPath, credentials, owner), http.StatusConflict)
 	if strings.Contains(get("/admin/applications", admin).Body.String(), "Calendar") {
 		t.Fatal("未通过域名验证的申请进入了审核队列")
 	}
 	dnsAction := url.Values{"csrf": {ownerCSRF}, "action": {"verify_dns"}}
-	submitAction := url.Values{"csrf": {ownerCSRF}, "action": {"submit_for_review"}}
-	expect(post(actionPath, submitAction, owner), http.StatusConflict)
 	expect(post(actionPath, dnsAction, owner), http.StatusConflict)
 	dnsRecords["_ginkgoid-verify."+domain+"."] = []string{"ginkgoid-verification=" + id}
 	expect(post(actionPath, dnsAction, owner), http.StatusSeeOther)
-	if strings.Contains(get("/admin/applications", admin).Body.String(), "Calendar") {
-		t.Fatal("已核验但未提交的申请进入了审核队列")
+	if !strings.Contains(get("/admin/applications", admin).Body.String(), "Calendar") {
+		t.Fatal("自动核验结果未记录")
 	}
-	expect(post(actionPath, submitAction, owner), http.StatusSeeOther)
-
-	reviewPath := "/admin/applications/" + id
-	adminCSRF := formCSRF(get("/admin/applications", admin), reviewPath)
-	review := url.Values{"csrf": {adminCSRF}, "decision": {"approved"}}
-	expect(post(reviewPath, review, admin), http.StatusBadRequest)
-	review.Set("information_checked", "on")
-	expect(post(reviewPath, review, admin), http.StatusSeeOther)
-	expect(post(reviewPath, review, admin), http.StatusConflict)
 
 	claim := post(actionPath, credentials, owner)
 	expect(claim, http.StatusSeeOther)
@@ -158,8 +183,38 @@ func verifyApplicationLifecycle(t *testing.T,
 	rotated := post(actionPath, credentials, owner)
 	expect(rotated, http.StatusSeeOther)
 	expect(get(rotated.Header().Get("Location"), owner), http.StatusOK)
-	credentials.Set("action", "disable")
+	credentials.Set("action", "update_paths")
+	credentials.Set("redirect_paths", "https://other.example.org/callback")
+	expect(post(actionPath, credentials, owner), http.StatusBadRequest)
+	credentials.Set("redirect_paths", "//other.example.org/callback")
+	expect(post(actionPath, credentials, owner), http.StatusBadRequest)
+	credentials.Set("redirect_paths", "/new-callback")
 	expect(post(actionPath, credentials, owner), http.StatusSeeOther)
 	auth.Set("scope", "openid")
 	expect(get("/authorize?"+auth.Encode(), owner), http.StatusBadRequest)
+	auth.Set("redirect_uri", "https://"+domain+":8443/new-callback?from=demo")
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusSeeOther)
+	credentials.Set("action", "pause")
+	expect(post(actionPath, credentials, owner), http.StatusSeeOther)
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusBadRequest)
+	credentials.Set("action", "resume")
+	expect(post(actionPath, credentials, owner), http.StatusSeeOther)
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusSeeOther)
+
+	adminPath := "/admin/clients/" + clientID
+	adminAction := url.Values{"csrf": {formCSRF(get(adminPath, admin), adminPath)}, "action": {"pause"}}
+	expect(post(adminPath, adminAction, admin), http.StatusSeeOther)
+	expect(post(actionPath, credentials, owner), http.StatusForbidden)
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusBadRequest)
+	adminAction.Set("action", "resume")
+	expect(post(adminPath, adminAction, admin), http.StatusSeeOther)
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusSeeOther)
+
+	credentials.Set("action", "delete")
+	expect(post(actionPath, credentials, owner), http.StatusSeeOther)
+	expect(get(adminPath, admin), http.StatusNotFound)
+	expect(get("/authorize?"+auth.Encode(), owner), http.StatusBadRequest)
+	if !strings.Contains(get("/account/apps", owner).Body.String(), "已删除") {
+		t.Fatal("申请人页面没有显示已删除状态")
+	}
 }

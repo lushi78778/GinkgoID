@@ -14,6 +14,7 @@
   {{if .EmailChallenge}}<details class="panel-muted"><summary class="text-sm font-medium text-brand">重发验证码或更换邮箱</summary>{{end}}
   <form class="space-y-3{{if .EmailChallenge}} mt-3{{end}}" method="post" action="/register/email">
     <input type="hidden" name="csrf" value="{{.EmailCSRF}}">
+    {{if .FormID}}<input type="hidden" name="form_id" value="{{.FormID}}">{{end}}
     {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
     <label class="field">邮箱地址
       <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="register-email-help" required>
@@ -26,6 +27,7 @@
   {{if .EmailChallenge}}
   <form class="space-y-4" method="post" action="/register">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .FormID}}<input type="hidden" name="form_id" value="{{.FormID}}">{{end}}
     {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
     <input type="hidden" name="email_challenge" value="{{.EmailChallenge}}">
     <label class="field">8 位邮箱验证码

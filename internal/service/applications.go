@@ -91,7 +91,7 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 		if err != nil {
 			return err
 		}
-		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
+		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
 		}
 		app.ID = id
@@ -116,10 +116,13 @@ func (s *ApplicationService) validateApplicationURIs(app model.ClientApplication
 	return nil
 }
 
-// VerifyDomain 查验申请人的精确 DNS TXT。通过后申请人可提交审核。
+// VerifyDomain 核验精确域名的 TXT，随后在写事务内自动批准申请。
 func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser, id string) error {
 	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, session, browser, s.rt.nowUnix(), false)
 	if err != nil {
+		return err
+	}
+	if err := s.requireDeveloper(ctx, s.rt.root, user); err != nil {
 		return err
 	}
 	app, err := s.rt.root.ClientApplicationByID(ctx, id)
@@ -129,8 +132,11 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	if err != nil {
 		return err
 	}
-	if app.DNSVerifiedAt != nil {
+	if app.Status == "approved" {
 		return nil
+	}
+	if app.Status != "pending" {
+		return ErrApplicationState
 	}
 	if err := s.rt.checkRateLimit(ctx, "application-dns", id, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
 		return err
@@ -154,106 +160,48 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 		if err != nil {
 			return err
 		}
-		return tx.MarkApplicationDomainVerified(ctx, id, user.ID, now)
-	})
-}
-
-// SubmitForReview 只允许申请人将已通过核验的草稿提交审核。
-func (s *ApplicationService) SubmitForReview(ctx context.Context, session, browser, id string) error {
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-		now := s.rt.nowUnix()
-		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
-		if err != nil {
+		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
 		}
-		app, err := tx.ClientApplicationByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {
+		current, err := tx.ClientApplicationByID(ctx, id)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && current.ApplicantID != user.ID) {
 			return ErrApplicationNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if app.DNSVerifiedAt == nil {
-			return ErrDomainUnverified
-		}
-		if app.SubmittedAt != nil {
+		if current.Status == "approved" {
 			return nil
 		}
-		return tx.SubmitVerifiedClientApplication(ctx, id, user.ID, now)
-	})
-}
-
-// Review 在近期确认管理员密码后记录审核决定，仅可处理已提交的申请。
-func (s *ApplicationService) Review(ctx context.Context, actor AdminActor, id, decision, note string, informationChecked bool) error {
-	note = strings.TrimSpace(note)
-	if len(note) > 512 || (decision != "approved" && decision != "rejected") ||
-		(decision == "approved" && !informationChecked) || (decision == "rejected" && note == "") {
-		return ErrInvalidInput
-	}
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-		now := s.rt.nowUnix()
-		_, reviewer, err := s.rt.verifyAdminReauthInTx(ctx, tx, actor, now)
-		if err != nil {
-			return err
-		}
-		app, err := tx.ClientApplicationByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrApplicationNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if app.Status != "pending" || app.SubmittedAt == nil {
+		if current.Status != "pending" || current.Domain != app.Domain {
 			return ErrApplicationState
 		}
-		if decision == "approved" {
-			if err := s.validateApplicationURIs(app); err != nil {
-				return err
-			}
+		if err := s.validateApplicationURIs(current); err != nil {
+			return err
 		}
-		return tx.ReviewClientApplication(ctx, id, decision, note, reviewer.ID, now)
+		return tx.ApproveVerifiedApplication(ctx, id, user.ID, now)
 	})
 }
 
-// ApplicationAction 绑定申请人会话和当前密码，供领取、轮换和停用使用。
+// ApplicationAction 绑定申请人会话及其要操作的应用。
 type ApplicationAction struct {
 	SessionCredential string
 	BrowserCredential string
-	CurrentPassword   string
-	RateLimitKey      string
 	ApplicationID     string
 	Action            string
+	RedirectPaths     []string
 }
 
-// ManageCredentials 只允许申请人管理获批应用。领取与客户端登记在同一事务，明文只随当次结果交付。
+// ManageCredentials 只允许申请人管理获批应用，明文密钥只随当次结果交付。
 func (s *ApplicationService) ManageCredentials(ctx context.Context, in ApplicationAction) (ClientCreated, error) {
-	if in.Action != "claim" && in.Action != "rotate" && in.Action != "disable" {
-		return ClientCreated{}, ErrInvalidInput
-	}
-	now := s.rt.nowUnix()
-	_, owner, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
-	if err != nil {
-		return ClientCreated{}, err
-	}
-	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
-		return ClientCreated{}, err
-	}
-	authUser, err := s.rt.root.UserAuthByID(ctx, owner.ID)
-	if err != nil {
-		return ClientCreated{}, err
-	}
-	if err := s.rt.comparePassword(ctx, authUser.PasswordHash, in.CurrentPassword); err != nil {
-		if errors.Is(err, ErrBcryptBusy) {
-			return ClientCreated{}, err
-		}
-		return ClientCreated{}, ErrInvalidCredentials
-	}
-
 	var result ClientCreated
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 		if err != nil {
+			return err
+		}
+		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
 		}
 		app, err := tx.ClientApplicationByID(ctx, in.ApplicationID)
@@ -263,7 +211,7 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 		if err != nil {
 			return err
 		}
-		if app.Status != "approved" || app.ClientDisabled || (app.ClientID == "") != (in.Action == "claim") {
+		if app.Status != "approved" || app.ClientDeleted || (app.ClientID == "") != (in.Action == "claim") {
 			return ErrApplicationState
 		}
 		if in.Action == "claim" {
@@ -274,8 +222,18 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 		if err != nil {
 			return err
 		}
-		if in.Action == "disable" {
-			return disableClientInTx(ctx, tx, &c, now)
+		action := in.Action
+		if action == "disable" {
+			action = "pause"
+		}
+		if action == "update_paths" {
+			return s.updateRedirectPaths(ctx, tx, &c, in.RedirectPaths, now)
+		}
+		if action != "rotate" {
+			return s.rt.transitionClient(ctx, tx, &c, action, false, now)
+		}
+		if c.DisabledAt != nil {
+			return ErrClientDisabled
 		}
 		secret, err := s.rt.randBase64URL(32)
 		if err != nil {
@@ -291,6 +249,37 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 		return ClientCreated{}, err
 	}
 	return result, nil
+}
+
+func (s *ApplicationService) updateRedirectPaths(ctx context.Context, tx *store.Store, c *model.Client, paths []string, now int64) error {
+	if c.VerifiedDomain == "" || len(paths) != len(c.RedirectURIs) {
+		return ErrInvalidInput
+	}
+	uris := make([]string, 0, len(paths))
+	for i, rawPath := range paths {
+		path, err := url.ParseRequestURI(rawPath)
+		if err != nil || !strings.HasPrefix(rawPath, "/") || strings.HasPrefix(path.Path, "//") ||
+			strings.ContainsAny(rawPath, "?#") || strings.Contains(path.Path, "\\") {
+			return ErrInvalidInput
+		}
+		u, err := url.Parse(c.RedirectURIs[i])
+		if err != nil {
+			return err
+		}
+		u.Path, u.RawPath = path.Path, path.RawPath
+		uris = append(uris, u.String())
+	}
+	if model.ValidateRedirectURIs(uris, s.rt.opts.RPRedirectHosts) != nil || !redirectsMatchDomain(uris, c.VerifiedDomain) {
+		return ErrInvalidInput
+	}
+	if slices.Equal(uris, c.RedirectURIs) {
+		return nil
+	}
+	c.RedirectURIs, c.UpdatedAt = uris, now
+	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+		return errors.New("更新回调路径失败")
+	}
+	return invalidateClientPendingInTx(ctx, tx, c.ID, now)
 }
 
 func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app model.ClientApplication, now int64) (ClientCreated, error) {
@@ -320,20 +309,20 @@ func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app mod
 	return ClientCreated{Client: clientToView(c), ClientSecret: secret}, nil
 }
 
-func disableOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
+func (rt *sharedRuntime) deleteOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
 	apps, err := tx.ListClientApplications(ctx, &ownerID)
 	if err != nil {
 		return err
 	}
 	for _, app := range apps {
-		if app.ClientID == "" || app.ClientDisabled {
+		if app.ClientID == "" || app.ClientDeleted {
 			continue
 		}
 		client, err := tx.ClientByID(ctx, app.ClientID)
 		if err != nil {
 			return err
 		}
-		if err := disableClientInTx(ctx, tx, &client, now); err != nil {
+		if err := rt.transitionClient(ctx, tx, &client, "delete", true, now); err != nil {
 			return err
 		}
 	}

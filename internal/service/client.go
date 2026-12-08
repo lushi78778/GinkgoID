@@ -57,7 +57,7 @@ func (s *ClientService) GetClient(ctx context.Context, actor AdminActor, id stri
 	return clientToView(c), nil
 }
 
-// CreateClient 校验管理员 5 分钟确认窗口、回调清单与告知字段后登记 RP，明文 secret 仅随当次返回值交付。
+// CreateClient 校验管理员会话、回调清单与告知字段后登记 RP，明文 secret 仅随当次返回值交付。
 func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in ClientInput) (ClientCreated, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len(name) > 128 {
@@ -86,7 +86,7 @@ func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in C
 	var created model.Client
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
-		_, adminUser, err := s.rt.verifyAdminReauthInTx(ctx, tx, actor, now)
+		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
@@ -116,17 +116,20 @@ func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in C
 	return ClientCreated{Client: clientToView(created), ClientSecret: clientSecret}, nil
 }
 
-// UpdateClient 在事务内复核管理员密码确认窗口并更新 RP；告知或邮箱策略变化时递增版本并撤销旧同意与凭据，见技术文档 §9.4 与 §18.3。
+// UpdateClient 在事务内复核管理员权限并更新 RP；告知或邮箱策略变化时递增版本并撤销旧同意与凭据，见技术文档 §9.4 与 §18.3。
 func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id string, in ClientPatch) (ClientView, error) {
 	hasOtherFields := in.Name != nil || in.RedirectURIs != nil || in.Purpose != nil ||
 		in.Contact != nil || in.PrivacyPolicyURL != nil || in.SeparateHandler != nil ||
 		in.RefreshNotice || in.AllowedEmailDomains != nil
 
 	if in.Disabled != nil {
-		if !*in.Disabled || hasOtherFields {
+		if hasOtherFields {
 			return ClientView{}, ErrInvalidInput
 		}
-		return s.DisableClient(ctx, actor, id)
+		if *in.Disabled {
+			return s.SetClientLifecycle(ctx, actor, id, "pause")
+		}
+		return s.SetClientLifecycle(ctx, actor, id, "resume")
 	}
 	if !hasOtherFields {
 		return ClientView{}, ErrInvalidInput
@@ -153,7 +156,7 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 	var updated model.Client
 	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
-		_, adminUser, err := s.rt.verifyAdminReauthInTx(ctx, tx, actor, now)
+		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
@@ -170,6 +173,7 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 
 		noticeChanged := in.RefreshNotice
 		emailPolicyChanged := false
+		redirectsChanged := in.RedirectURIs != nil && !slices.Equal(c.RedirectURIs, *in.RedirectURIs)
 
 		if in.Name != nil {
 			trimmed := strings.TrimSpace(*in.Name)
@@ -234,6 +238,10 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 			if err := revokeClientAuthorizationsInTx(ctx, tx, c.ID, now); err != nil {
 				return err
 			}
+		} else if redirectsChanged {
+			if err := invalidateClientPendingInTx(ctx, tx, c.ID, now); err != nil {
+				return err
+			}
 		}
 		updated = c
 		s.rt.opts.Logger.Info("审计: 管理员更新 RP", "admin_id", adminUser.ID, "client_id", c.ID, "notice_changed", noticeChanged)
@@ -264,7 +272,7 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 	var updated model.Client
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
-		_, adminUser, err := s.rt.verifyAdminReauthInTx(ctx, tx, actor, now)
+		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
@@ -291,12 +299,12 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 	return ClientCreated{Client: clientToView(updated), ClientSecret: newSecret}, nil
 }
 
-// DisableClient 在单个事务内停用 RP 并撤销其全部未消费码、待办流程、Access Token 与 Refresh Token。
-func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id string) (ClientView, error) {
+// SetClientLifecycle 允许管理员暂停、恢复或删除 RP。
+func (s *ClientService) SetClientLifecycle(ctx context.Context, actor AdminActor, id, action string) (ClientView, error) {
 	var updated model.Client
 	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
-		_, adminUser, err := s.rt.verifyAdminReauthInTx(ctx, tx, actor, now)
+		_, user, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
@@ -307,14 +315,11 @@ func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id 
 		if err != nil {
 			return err
 		}
-		if c.DisabledAt != nil {
-			return ErrClientDisabled
-		}
-		if err := disableClientInTx(ctx, tx, &c, now); err != nil {
+		if err := s.rt.transitionClient(ctx, tx, &c, action, true, now); err != nil {
 			return err
 		}
 		updated = c
-		s.rt.opts.Logger.Info("审计: 管理员停用 RP", "admin_id", adminUser.ID, "client_id", c.ID)
+		s.rt.opts.Logger.Info("审计: 管理员变更 RP 状态", "admin_id", user.ID, "client_id", c.ID, "action", action)
 		return nil
 	})
 	if err != nil {
@@ -332,11 +337,38 @@ func setClientSecretInTx(ctx context.Context, tx *store.Store, c *model.Client, 
 	return nil
 }
 
-func disableClientInTx(ctx context.Context, tx *store.Store, c *model.Client, now int64) error {
-	c.DisabledAt = &now
+func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *store.Store, c *model.Client, action string, admin bool, now int64) error {
+	switch action {
+	case "pause":
+		if c.DisabledAt == nil {
+			c.DisabledAt = &now
+		}
+		c.PausedByAdmin = c.PausedByAdmin || admin
+	case "resume":
+		if c.DisabledAt == nil {
+			return nil
+		}
+		if c.PausedByAdmin && !admin {
+			return ErrForbidden
+		}
+		if err := model.ValidateRedirectURIs(c.RedirectURIs, rt.opts.RPRedirectHosts); err != nil {
+			return ErrInvalidInput
+		}
+		c.DisabledAt = nil
+		c.PausedByAdmin = false
+	case "delete":
+		c.DisabledAt = &now
+		c.DeletedAt = &now
+		c.SecretHash = [32]byte{}
+	default:
+		return ErrInvalidInput
+	}
 	c.UpdatedAt = now
 	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
-		return errors.New("停用 RP 失败")
+		return errors.New("更新 RP 状态失败")
+	}
+	if action == "resume" {
+		return nil
 	}
 	return revokeClientAuthorizationsInTx(ctx, tx, c.ID, now)
 }
@@ -345,10 +377,7 @@ func revokeClientAuthorizationsInTx(ctx context.Context, tx *store.Store, client
 	if _, err := tx.ClearClientConsents(ctx, clientID); err != nil {
 		return err
 	}
-	if _, err := tx.AbortClientFlows(ctx, clientID, now); err != nil {
-		return err
-	}
-	if _, err := tx.InvalidateClientCodes(ctx, clientID, now); err != nil {
+	if err := invalidateClientPendingInTx(ctx, tx, clientID, now); err != nil {
 		return err
 	}
 	sel := model.TokenSelector{ClientID: &clientID}
@@ -359,6 +388,14 @@ func revokeClientAuthorizationsInTx(ctx context.Context, tx *store.Store, client
 		return err
 	}
 	return nil
+}
+
+func invalidateClientPendingInTx(ctx context.Context, tx *store.Store, clientID string, now int64) error {
+	if _, err := tx.AbortClientFlows(ctx, clientID, now); err != nil {
+		return err
+	}
+	_, err := tx.InvalidateClientCodes(ctx, clientID, now)
+	return err
 }
 
 func validateOptionalPrivacyURL(raw string) error {

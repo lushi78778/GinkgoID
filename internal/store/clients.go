@@ -14,17 +14,17 @@ import (
 func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error) {
 	const q = `SELECT c.id, c.name, c.secret_hash, c.redirect_uris_json, c.purpose, c.contact,
 		c.privacy_policy_url, c.separate_handler, c.notice_version, c.created_at, c.updated_at, c.disabled_at,
-		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain
+		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain, c.paused_by_admin
 		FROM clients c LEFT JOIN client_email_policies p ON p.client_id = c.id
-		WHERE c.id = :id`
+		WHERE c.id = :id AND c.deleted_at IS NULL`
 	var c model.Client
 	var secretBytes []byte
 	var urisJSON, domainsJSON string
-	var sep int
+	var sep, pausedByAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
 		&c.ID, &c.Name, &secretBytes, &urisJSON, &c.Purpose, &c.Contact,
-		&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain,
+		&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain, &pausedByAdmin,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Client{}, ErrNotFound
@@ -34,6 +34,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error)
 	}
 	copy(c.SecretHash[:], secretBytes)
 	c.SeparateHandler = sep == 1
+	c.PausedByAdmin = pausedByAdmin == 1
 	c.DisabledAt = scanOptionalInt64(disabled)
 	if err := json.Unmarshal([]byte(urisJSON), &c.RedirectURIs); err != nil {
 		return model.Client{}, fmt.Errorf("解码 RP 回调清单: %w", err)
@@ -48,8 +49,9 @@ func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error)
 func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 	const q = `SELECT c.id, c.name, c.redirect_uris_json, c.purpose, c.contact,
 		c.privacy_policy_url, c.separate_handler, c.notice_version, c.created_at, c.updated_at, c.disabled_at,
-		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain
+		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain, c.paused_by_admin
 		FROM clients c LEFT JOIN client_email_policies p ON p.client_id = c.id
+		WHERE c.deleted_at IS NULL
 		ORDER BY c.created_at DESC, c.id`
 	rows, err := s.exec.QueryContext(ctx, q)
 	if err != nil {
@@ -62,15 +64,16 @@ func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 	for rows.Next() {
 		var c model.Client
 		var urisJSON, domainsJSON string
-		var sep int
+		var sep, pausedByAdmin int
 		var disabled sql.NullInt64
 		if err := rows.Scan(
 			&c.ID, &c.Name, &urisJSON, &c.Purpose, &c.Contact,
-			&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain,
+			&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain, &pausedByAdmin,
 		); err != nil {
 			return nil, fmt.Errorf("扫描 RP 列表: %w", err)
 		}
 		c.SeparateHandler = sep == 1
+		c.PausedByAdmin = pausedByAdmin == 1
 		c.DisabledAt = scanOptionalInt64(disabled)
 		if err := json.Unmarshal([]byte(urisJSON), &c.RedirectURIs); err != nil {
 			return nil, fmt.Errorf("解码 RP 回调清单: %w", err)
@@ -137,8 +140,9 @@ func (s *Store) UpdateClient(ctx context.Context, client model.Client) (int64, e
 		SET name = :name, secret_hash = :secret_hash, redirect_uris_json = :redirect_uris_json,
 		    purpose = :purpose, contact = :contact, privacy_policy_url = :privacy_policy_url,
 		    separate_handler = :separate_handler, notice_version = :notice_version,
-		    updated_at = :now, disabled_at = :disabled_at
-		WHERE id = :id`
+		    updated_at = :now, disabled_at = :disabled_at, deleted_at = :deleted_at,
+		    paused_by_admin = :paused_by_admin
+		WHERE id = :id AND deleted_at IS NULL`
 	res, err := s.exec.ExecContext(ctx, q,
 		sql.Named("name", client.Name),
 		sql.Named("secret_hash", client.SecretHash[:]),
@@ -150,6 +154,8 @@ func (s *Store) UpdateClient(ctx context.Context, client model.Client) (int64, e
 		sql.Named("notice_version", client.NoticeVersion),
 		sql.Named("now", client.UpdatedAt),
 		sql.Named("disabled_at", nullableInt64(client.DisabledAt)),
+		sql.Named("deleted_at", nullableInt64(client.DeletedAt)),
+		sql.Named("paused_by_admin", boolToInt(client.PausedByAdmin)),
 		sql.Named("id", client.ID),
 	)
 	if err != nil {

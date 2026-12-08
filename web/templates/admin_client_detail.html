@@ -11,7 +11,7 @@
   <section class="panel space-y-5" aria-labelledby="client-config-title">
     <h2 class="section-title" id="client-config-title">站点配置</h2>
     {{if .Client.DisabledAt}}
-    <p class="empty">该 RP 已停用。</p>
+    <p class="empty">恢复此 RP 后可以维护站点配置。</p>
     {{else}}
     <form class="form-grid" method="post" action="/admin/clients/{{.Client.ClientID}}">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -37,7 +37,7 @@
     <section class="panel space-y-4" aria-labelledby="client-status-title">
       <h2 class="section-title" id="client-status-title">客户端信息</h2>
       <dl class="details-grid">
-        <div><dt>状态</dt><dd>{{if .Client.DisabledAt}}<span class="status status-red">已停用</span>{{else}}<span class="status status-green">启用中</span>{{end}}</dd></div>
+        <div><dt>状态</dt><dd>{{if .Client.DisabledAt}}<span class="status status-amber">已暂停</span>{{else}}<span class="status status-green">启用中</span>{{end}}</dd></div>
         <div><dt>告知版本</dt><dd><code>{{.Client.NoticeVersion}}</code></dd></div>
         <div class="sm:col-span-2"><dt>Client ID</dt>
           <dd class="copy-row code-box" data-copy-group>
@@ -53,21 +53,20 @@
       </dl>
     </section>
 
-    {{if not .Client.DisabledAt}}
-    <section class="panel danger-panel space-y-4" aria-labelledby="client-sensitive-title">
-      <h2 class="section-title" id="client-sensitive-title">密钥与停用</h2>
-      <form method="post" action="/admin/clients/{{.Client.ClientID}}" data-confirm="轮换后旧 Client Secret 将立即失效。确认继续？">
+    <section class="panel space-y-4" aria-labelledby="client-sensitive-title">
+      <h2 class="section-title" id="client-sensitive-title">客户端管理</h2>
+      <p class="muted">暂停会撤销现有授权。恢复后，用户需重新授权。</p>
+      <form class="button-row" method="post" action="/admin/clients/{{.Client.ClientID}}">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <input type="hidden" name="action" value="rotate_secret">
-        <button type="submit" class="btn btn-secondary">轮换 Client Secret</button>
-      </form>
-      <form method="post" action="/admin/clients/{{.Client.ClientID}}" data-confirm="停用应用会撤销已签发的凭据。确认停用？">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <input type="hidden" name="action" value="disable">
-        <button type="submit" class="btn btn-danger">停用此 RP</button>
+        {{if .Client.DisabledAt}}
+        <button type="submit" name="action" value="resume" class="btn btn-primary">恢复 RP</button>
+        {{else}}
+        <button type="submit" name="action" value="pause" class="btn btn-secondary">暂停 RP</button>
+        <button type="submit" name="action" value="rotate_secret" class="btn btn-secondary">轮换 Client Secret</button>
+        {{end}}
+        <button type="submit" name="action" value="delete" data-confirm="删除将永久结束此 RP 的接入并撤销授权。确定删除？" class="btn btn-danger">删除 RP</button>
       </form>
     </section>
-    {{end}}
   </div>
 </div>
 {{end}}

@@ -96,7 +96,7 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	onlineScope := model.RemoveScope(effectiveScope, "offline_access")
 	wantOffline := model.HasScope(effectiveScope, "offline_access")
 
-	sess, user, browser, sessErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
+	sess, user, _, sessErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
 	needLogin := false
 	needEmail := false
 	switch {
@@ -147,7 +147,16 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 
 	// 已满足全部认证、邮箱与在线同意且无需离线确认时，直接单事务签发授权码。
 	if !needLogin && !needEmail && !needConsent {
-		code, browserExp, err := s.issueDirectCode(ctx, client, sess, user, browser, in.RedirectURI, onlineScope, in.Nonce, in.CodeChallenge)
+		code, browserExp, err := s.issueDirectCode(ctx, in, client.ID, onlineScope)
+		if errors.Is(err, ErrConsentChanged) {
+			if prompts["none"] {
+				return redirectErrorStep(in.RedirectURI, in.State, "consent_required", "需要用户授权同意"), nil
+			}
+			return s.createAuthorizationFlow(ctx, in, client, effectiveScope, maxAge, StepNeedConsent, now)
+		}
+		if errors.Is(err, ErrClientDisabled) {
+			return localErrorStep("invalid_request", "客户端或回调已失效"), nil
+		}
 		if err != nil {
 			return AuthorizationStep{}, err
 		}
@@ -756,7 +765,7 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 	})
 }
 
-func (s *AuthorizationService) issueDirectCode(ctx context.Context, client model.Client, sess model.Session, user model.User, browser model.Browser, redirectURI, scope, nonce, challenge string) (string, int64, error) {
+func (s *AuthorizationService) issueDirectCode(ctx context.Context, in AuthorizationInput, clientID, scope string) (string, int64, error) {
 	rawCode, err := s.rt.randBase64URL(32)
 	if err != nil {
 		return "", 0, err
@@ -768,15 +777,37 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, client model
 	var browserExp int64
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
+		client, err := tx.ClientByID(ctx, clientID)
+		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil ||
+			!hasRedirectURI(client.RedirectURIs, in.RedirectURI) {
+			return ErrClientDisabled
+		}
+		if err != nil {
+			return err
+		}
+		sess, user, browser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
+		if err != nil {
+			return err
+		}
+		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
+			return err
+		}
+		needed, err := s.consentRequired(ctx, tx, user.ID, client, scope)
+		if err != nil {
+			return err
+		}
+		if needed {
+			return ErrConsentChanged
+		}
 		if err := tx.InsertCode(ctx, model.AuthorizationCode{
 			CodeHash:      model.HashCredential(rawCode),
 			ClientID:      client.ID,
 			UserID:        user.ID,
 			SessionID:     sess.ID,
-			RedirectURI:   redirectURI,
+			RedirectURI:   in.RedirectURI,
 			Scope:         scope,
-			Nonce:         nonce,
-			CodeChallenge: challenge,
+			Nonce:         in.Nonce,
+			CodeChallenge: in.CodeChallenge,
 			AuthTime:      sess.AuthTime,
 			CreatedAt:     now,
 			ExpiresAt:     now + model.AuthorizationCodeTTL,
@@ -790,7 +821,7 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, client model
 			}
 		}
 		browserExp = now + model.BrowserCookieTTL
-		_, err := tx.TouchBrowser(ctx, browser.ID, browserExp)
+		_, err = tx.TouchBrowser(ctx, browser.ID, browserExp)
 		return err
 	})
 	if err != nil {

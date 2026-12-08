@@ -8,8 +8,6 @@ const (
 	NormalSessionRenewThreshold int64 = 29 * 24 * 3600
 	// AdminSessionTTL 表示管理员会话的固定有效期（8 小时）。
 	AdminSessionTTL int64 = 8 * 3600
-	// AdminReauthWindow 表示管理员密码确认后的敏感操作有效窗口（5 分钟）。
-	AdminReauthWindow int64 = 5 * 60
 	// SetupSessionTTL 表示未验证邮箱账户的验证用会话固定有效期（10 分钟）。
 	SetupSessionTTL int64 = 10 * 60
 	// BrowserCookieTTL 表示浏览器关联 Cookie 的默认有效期（120 天）。
@@ -105,15 +103,14 @@ type Browser struct {
 
 // Session 表示浏览器在 OP 侧的会话记录。
 type Session struct {
-	ID              int64
-	SessionHash     [32]byte
-	UserID          int64
-	BrowserID       int64
-	SetupOnly       bool
-	AuthTime        int64
-	ExpiresAt       int64
-	AdminVerifiedAt *int64
-	RevokedAt       *int64
+	ID          int64
+	SessionHash [32]byte
+	UserID      int64
+	BrowserID   int64
+	SetupOnly   bool
+	AuthTime    int64
+	ExpiresAt   int64
+	RevokedAt   *int64
 }
 
 // Client 表示管理员登记的 Relying Party 配置与告知元数据。
@@ -133,9 +130,25 @@ type Client struct {
 	CreatedAt           int64
 	UpdatedAt           int64
 	DisabledAt          *int64
+	DeletedAt           *int64
+	PausedByAdmin       bool
 }
 
-// ClientApplication 是待管理员审核的接入申请及获批后关联的客户端。
+// DeveloperProfile 保存开发者提交的主体资料和审核状态。
+type DeveloperProfile struct {
+	UserID      int64
+	Username    string
+	Email       string
+	Kind        string
+	Name        string
+	ContactName string
+	Homepage    string
+	Purpose     string
+	Status      string
+	ReviewNote  string
+}
+
+// ClientApplication 是域名核验申请及获批后关联的客户端。
 type ClientApplication struct {
 	ID                string
 	ApplicantID       int64
@@ -157,6 +170,8 @@ type ClientApplication struct {
 	ReviewNote        string
 	ClientID          string
 	ClientDisabled    bool
+	ClientDeleted     bool
+	ClientAdminPaused bool
 	CreatedAt         int64
 }
 

@@ -113,21 +113,13 @@ type ChangeUsernameInput struct {
 	RateLimitKey      string
 }
 
-// AdminReauthInput 表示管理员 5 分钟窗口密码确认参数，见技术文档 §12。
-type AdminReauthInput struct {
-	SessionCredential string
-	BrowserCredential string
-	CurrentPassword   string
-	RateLimitKey      string
-}
-
-// AdminActor 表示发起管理端读写操作的管理员会话凭据。
+// AdminActor 表示管理端操作者的会话凭据。
 type AdminActor struct {
 	SessionCredential string
 	BrowserCredential string
 }
 
-// SessionResult 描述会话校验、登录或管理员重新认证后的公开状态与 Cookie 决策。
+// SessionResult 描述会话校验与登录后的公开状态与 Cookie 决策。
 type SessionResult struct {
 	SessionID         int64
 	UserID            int64
@@ -137,7 +129,6 @@ type SessionResult struct {
 	SetupOnly         bool
 	AuthTime          int64
 	ExpiresAt         int64
-	AdminVerifiedAt   *int64
 	BrowserID         int64
 	BrowserGeneration int64
 	BrowserExpiresAt  int64
@@ -359,6 +350,7 @@ type ClientView struct {
 	CreatedAt           int64    `json:"created_at"`
 	UpdatedAt           int64    `json:"updated_at"`
 	DisabledAt          *int64   `json:"disabled_at"`
+	PausedByAdmin       bool     `json:"paused_by_admin"`
 }
 
 // ClientCreated 表示新建 RP 或轮换 secret 后的一次性明文凭据结果。
@@ -390,6 +382,7 @@ type ConfirmBindEmailInput struct {
 	SessionCredential string
 	BrowserCredential string
 	FlowOrFormKey     string
+	LegacyFormKey     string
 	Tx                string
 	Challenge         string
 	Code              string

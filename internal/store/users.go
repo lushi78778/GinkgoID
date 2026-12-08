@@ -311,8 +311,8 @@ func (s *Store) IncrementBrowserGeneration(ctx context.Context, id, expectedGen 
 
 // InsertSession 写入新会话并返回内部会话 ID。
 func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64, error) {
-	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at, admin_verified_at)
-		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at, :admin_verified_at) RETURNING id`
+	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at)
+		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at) RETURNING id`
 	var id int64
 	err := s.exec.QueryRowContext(ctx, q,
 		sql.Named("hash", session.SessionHash[:]),
@@ -321,7 +321,6 @@ func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64
 		sql.Named("setup_only", boolToInt(session.SetupOnly)),
 		sql.Named("auth_time", session.AuthTime),
 		sql.Named("expires_at", session.ExpiresAt),
-		sql.Named("admin_verified_at", nullableInt64(session.AdminVerifiedAt)),
 	).Scan(&id)
 	if isUniqueConstraintErr(err) {
 		return 0, ErrConflict
@@ -334,14 +333,14 @@ func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64
 
 // SessionByHash 读取会话状态（包含已撤销或已过期记录），未找到返回 ErrNotFound。
 func (s *Store) SessionByHash(ctx context.Context, hash [32]byte) (model.Session, error) {
-	const q = `SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at, admin_verified_at
+	const q = `SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at
 		FROM sessions WHERE session_hash = :hash`
 	var sess model.Session
 	var setupOnly int
-	var revoked, adminVerified sql.NullInt64
+	var revoked sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&sess.ID, &sess.UserID, &sess.BrowserID, &setupOnly,
-		&sess.AuthTime, &sess.ExpiresAt, &revoked, &adminVerified,
+		&sess.AuthTime, &sess.ExpiresAt, &revoked,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Session{}, ErrNotFound
@@ -352,7 +351,6 @@ func (s *Store) SessionByHash(ctx context.Context, hash [32]byte) (model.Session
 	sess.SessionHash = hash
 	sess.SetupOnly = setupOnly == 1
 	sess.RevokedAt = scanOptionalInt64(revoked)
-	sess.AdminVerifiedAt = scanOptionalInt64(adminVerified)
 	return sess, nil
 }
 
@@ -414,26 +412,6 @@ func (s *Store) RevokeSetupSessions(ctx context.Context, userID, now int64) (int
 		return 0, fmt.Errorf("撤销验证用会话: %w", err)
 	}
 	return res.RowsAffected()
-}
-
-// ReauthenticateAdminSession 轮换管理员会话凭据并刷新密码确认时间（不延长截止时间），返回受影响行数。
-func (s *Store) ReauthenticateAdminSession(ctx context.Context, id int64, oldHash, newHash [32]byte, now int64) (int64, error) {
-	const q = `UPDATE sessions SET session_hash = :new_hash, admin_verified_at = :now
-		WHERE id = :id AND session_hash = :old_hash AND expires_at > :now AND revoked_at IS NULL
-		  AND setup_only = 0
-		  AND EXISTS (
-		      SELECT 1 FROM users WHERE id = sessions.user_id AND is_admin = 1 AND disabled_at IS NULL
-		  )`
-	res, err := s.exec.ExecContext(ctx, q,
-		sql.Named("new_hash", newHash[:]),
-		sql.Named("now", now),
-		sql.Named("id", id),
-		sql.Named("old_hash", oldHash[:]),
-	)
-	if err != nil {
-		return 0, fmt.Errorf("刷新管理员密码确认时间: %w", err)
-	}
-	return singleRowConditional(res)
 }
 
 // IncrementRateLimit 原子累加指定固定窗口的限流计数并返回写入后的计数，见技术文档 §8.1。

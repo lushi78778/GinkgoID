@@ -26,9 +26,6 @@ var ErrUnauthenticated = errors.New("会话未认证")
 // ErrForbidden 表示有效会话的角色或邮箱准入状态不允许当前操作。
 var ErrForbidden = errors.New("权限不足")
 
-// ErrReauthRequired 表示管理员会话有效，但最近密码确认超出 5 分钟允许窗口。
-var ErrReauthRequired = errors.New("需要重新确认密码")
-
 // ErrInvalidClient 表示客户端认证失败或 RP 无法用于当前协议请求。
 var ErrInvalidClient = errors.New("客户端无效")
 

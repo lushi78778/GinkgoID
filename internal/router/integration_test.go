@@ -411,6 +411,65 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		verifyAuthorizationPost(t, doReq, jar, authQuery)
 	})
 
+	t.Run("撤回后清空授权，旧令牌与静默登录失效", func(t *testing.T) {
+		params, _ := url.ParseQuery(authQuery.Encode())
+		params.Set("scope", "openid profile")
+		params.Set("prompt", "none")
+		getAuthorization := func() *url.URL {
+			t.Helper()
+			rec := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/authorize?"+params.Encode(), nil), jar)
+			location, err := rec.Result().Location()
+			if rec.Code != http.StatusSeeOther || err != nil {
+				t.Fatalf("授权响应异常: %d", rec.Code)
+			}
+			return location
+		}
+		code := getAuthorization().Query().Get("code")
+		if code == "" {
+			t.Fatal("已有同意时未发放授权码")
+		}
+		tokForm.Set("code", code)
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(tokForm.Encode()))
+		req.Header.Set("Authorization", basicAuth)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := doReq(req, nil)
+		var response service.TokenResult
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.AccessToken == "" {
+			t.Fatalf("换码失败: %d", rec.Code)
+		}
+		checkUserInfo := func() int {
+			req := httptest.NewRequest(http.MethodGet, "https://id.example.org/userinfo", nil)
+			req.Header.Set("Authorization", "Bearer "+response.AccessToken)
+			return doReq(req, nil).Code
+		}
+		if got := checkUserInfo(); got != http.StatusOK {
+			t.Fatalf("撤回前 UserInfo = %d", got)
+		}
+		revokePath := "/account/consents/" + rpResp.ClientID + "/revoke"
+		html := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar).Body.String()
+		_, form, ok := strings.Cut(html, `action="`+revokePath+`"`)
+		if !ok {
+			t.Fatal("账户页未显示撤回入口")
+		}
+		csrf := extractInputValue(t, strings.SplitN(form, "</form>", 2)[0], "csrf")
+		req = httptest.NewRequest(http.MethodPost, "https://id.example.org"+revokePath, strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if rec := doReq(req, jar); rec.Code != http.StatusSeeOther {
+			t.Fatalf("撤回请求失败: %d", rec.Code)
+		}
+		if got := checkUserInfo(); got != http.StatusUnauthorized {
+			t.Fatalf("撤回后 UserInfo = %d", got)
+		}
+		if got := getAuthorization().Query().Get("error"); got != "consent_required" {
+			t.Fatalf("静默授权结果 = %q", got)
+		}
+		params.Del("prompt")
+		if got := getAuthorization().Path; got != "/consent" {
+			t.Fatalf("重新登录应要求用户授权，实际跳转 %q", got)
+		}
+	})
+
 	t.Run("verified registration and application review", func(t *testing.T) {
 		verifyApplicationLifecycle(t, doReq, jar, dnsRecords, func() string {
 			mailMu.Lock()
@@ -421,6 +480,19 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			}
 			return code[1]
 		})
+	})
+
+	t.Run("管理员删除 RP", func(t *testing.T) {
+		clientURL := "https://id.example.org/admin/api/clients/" + rpResp.ClientID
+		req := httptest.NewRequest(http.MethodDelete, clientURL, nil)
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("X-CSRF-Token", apiCSRF)
+		if rec := doReq(req, jar); rec.Code != http.StatusNoContent {
+			t.Fatalf("管理员删除 RP = %d", rec.Code)
+		}
+		if rec := doReq(httptest.NewRequest(http.MethodGet, clientURL, nil), jar); rec.Code != http.StatusNotFound {
+			t.Fatalf("已删除 RP 仍可查询，状态 %d", rec.Code)
+		}
 	})
 }
 

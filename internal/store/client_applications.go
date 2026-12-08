@@ -10,10 +10,11 @@ import (
 )
 
 const clientApplicationQuery = `SELECT a.id, a.applicant_id, a.domain, a.name, a.responsible_name,
-	a.icp_record_number, a.psb_record_number, a.processing_address, a.redirect_uris_json,
+	a.icp_record_number, a.psb_record_number, a.processing_address, COALESCE(c.redirect_uris_json, a.redirect_uris_json),
 	a.purpose, a.contact, a.privacy_policy_url, a.separate_handler, a.scope,
 	a.status, a.dns_verified_at, a.submitted_at, a.review_note,
-	COALESCE(a.client_id, ''), c.disabled_at IS NOT NULL, a.created_at
+	COALESCE(a.client_id, ''), c.disabled_at IS NOT NULL, c.deleted_at IS NOT NULL,
+	COALESCE(c.paused_by_admin, 0), a.created_at
 	FROM client_applications a LEFT JOIN clients c ON c.id = a.client_id`
 
 // ClientApplicationByID 读取申请内容及已领取客户端的状态。
@@ -54,7 +55,7 @@ func scanClientApplication(row interface{ Scan(...any) error }) (model.ClientApp
 	err := row.Scan(&a.ID, &a.ApplicantID, &a.Domain, &a.Name, &a.ResponsibleName, &a.ICPRecordNumber,
 		&a.PSBRecordNumber, &a.ProcessingAddress, &uris, &a.Purpose, &a.Contact,
 		&a.PrivacyPolicyURL, &a.SeparateHandler, &a.Scope, &a.Status, &verified, &submitted, &a.ReviewNote,
-		&a.ClientID, &a.ClientDisabled, &a.CreatedAt)
+		&a.ClientID, &a.ClientDisabled, &a.ClientDeleted, &a.ClientAdminPaused, &a.CreatedAt)
 	if err != nil {
 		return model.ClientApplication{}, err
 	}
@@ -83,34 +84,11 @@ func (s *Store) InsertClientApplication(ctx context.Context, a model.ClientAppli
 	return err
 }
 
-// MarkApplicationDomainVerified 记录申请人的 DNS 核验结果。
-func (s *Store) MarkApplicationDomainVerified(ctx context.Context, id string, applicantID, now int64) error {
-	res, err := s.exec.ExecContext(ctx, `UPDATE client_applications SET dns_verified_at = COALESCE(dns_verified_at, ?)
-		WHERE id = ? AND applicant_id = ? AND status = 'pending'`, now, id, applicantID)
-	if err != nil {
-		return err
-	}
-	_, err = expectSingleRow(res)
-	return err
-}
-
-// SubmitVerifiedClientApplication 将已核验的申请纳入管理员队列。
-func (s *Store) SubmitVerifiedClientApplication(ctx context.Context, id string, applicantID, now int64) error {
-	res, err := s.exec.ExecContext(ctx, `UPDATE client_applications SET submitted_at = COALESCE(submitted_at, ?)
-		WHERE id = ? AND applicant_id = ? AND status = 'pending' AND dns_verified_at IS NOT NULL`,
-		now, id, applicantID)
-	if err != nil {
-		return err
-	}
-	_, err = expectSingleRow(res)
-	return err
-}
-
-// ReviewClientApplication 仅对仍在待审核状态的申请记录管理员决定。
-func (s *Store) ReviewClientApplication(ctx context.Context, id, status, note string, reviewerID, now int64) error {
+// ApproveVerifiedApplication 同时记录精确域名核验和自动批准。
+func (s *Store) ApproveVerifiedApplication(ctx context.Context, id string, applicantID, now int64) error {
 	res, err := s.exec.ExecContext(ctx, `UPDATE client_applications
-		SET status = ?, review_note = ?, reviewer_id = ?, reviewed_at = ?
-		WHERE id = ? AND status = 'pending' AND submitted_at IS NOT NULL`, status, note, reviewerID, now, id)
+		SET dns_verified_at = ?, submitted_at = COALESCE(submitted_at, ?), reviewed_at = ?, status = 'approved'
+		WHERE id = ? AND applicant_id = ? AND status = 'pending'`, now, now, now, id, applicantID)
 	if err != nil {
 		return err
 	}
