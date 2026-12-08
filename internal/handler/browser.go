@@ -217,7 +217,7 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		ClientIP:          clientIP,
 	})
 	if err != nil {
-		if writeRateLimitOrBusy(w, err, false) {
+		if h.writeRateLimitOrBusy(w, err, false, browserFlowPage("/login", tx)) {
 			return
 		}
 		switch {
@@ -274,13 +274,23 @@ func (h *Handler) RegisterGet(w http.ResponseWriter, r *http.Request) {
 	notice := ""
 	if tx == "" && (!ok || (formID == "" && challenge == "")) {
 		count := 0
+		var existingForm string
 		for _, c := range r.Cookies() {
-			if strings.HasPrefix(c.Name, cookieRegisterPrefix) {
+			if id, ok := strings.CutPrefix(c.Name, cookieRegisterPrefix); ok {
 				count++
+				if existingForm == "" && model.ValidateBase64URL32(id) && model.ValidateBase64URL32(c.Value) {
+					existingForm = id
+				}
 			}
 		}
 		if count >= 16 {
-			h.renderLocalError(w, http.StatusTooManyRequests, "registration_forms_full", "有过多未完成的注册表单，请使用已打开的页面或稍后重试")
+			var recoveryURL string
+			if existingForm != "" {
+				recoveryURL = registrationPage("", existingForm, "")
+			}
+			h.renderRateLimit(w, "registration_forms_full", "此浏览器的 16 份注册表单额度已用完。",
+				"可使用已打开的表单。新开表单最多需要等 10 分钟。", model.EmailChallengeTTL,
+				recoveryURL, "打开已有注册表单")
 			return
 		}
 		if formID != "" || challenge != "" {
@@ -346,6 +356,23 @@ func browserFlowPage(path, tx string) string {
 	return path
 }
 
+func registrationPage(tx, formID, challenge string) string {
+	query := url.Values{}
+	if model.ValidateBase64URL32(tx) {
+		query.Set("tx", tx)
+	}
+	if model.ValidateBase64URL32(formID) {
+		query.Set("form", formID)
+	}
+	if model.ValidateBase64URL32(challenge) {
+		query.Set("ch", challenge)
+	}
+	if len(query) == 0 {
+		return "/register"
+	}
+	return "/register?" + query.Encode()
+}
+
 // RegisterEmailPost 处理 POST /register/email 发送注册邮箱验证码并 PRG 303 回跳，见技术文档 §18.4。
 func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 	if !h.cfg.AllowRegistration {
@@ -380,7 +407,7 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		RateLimitKey:  rlKey,
 	})
 	if err != nil {
-		if writeRateLimitOrBusy(w, err, false) {
+		if h.writeRateLimitOrBusy(w, err, false, registrationPage(tx, formID, "")) {
 			return
 		}
 		switch {
@@ -401,14 +428,7 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		}
 		h.setHostCookie(w, name, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
 	}
-	query := url.Values{"ch": {res.Challenge}}
-	if tx != "" {
-		query.Set("tx", tx)
-	}
-	if formID != "" {
-		query.Set("form", formID)
-	}
-	http.Redirect(w, r, "/register?"+query.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, registrationPage(tx, formID, res.Challenge), http.StatusSeeOther)
 }
 
 // RegisterPost 处理 POST /register 完成账户创建并 303 到登录页，见技术文档 §6.5 与 §18.4。
@@ -449,7 +469,7 @@ func (h *Handler) RegisterPost(w http.ResponseWriter, r *http.Request) {
 		RateLimitKey:   rlKey,
 	})
 	if err != nil {
-		if writeRateLimitOrBusy(w, err, false) {
+		if h.writeRateLimitOrBusy(w, err, false, registrationPage(tx, formID, form["email_challenge"])) {
 			return
 		}
 		switch {
@@ -680,7 +700,7 @@ func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
 		RateLimitKey:      rlKey,
 	})
 	if err != nil {
-		if writeRateLimitOrBusy(w, err, false) {
+		if h.writeRateLimitOrBusy(w, err, false, "/account") {
 			return
 		}
 		switch {
@@ -848,7 +868,7 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			RateLimitKey:      rlKey,
 		})
 		if err != nil {
-			if writeRateLimitOrBusy(w, err, false) {
+			if h.writeRateLimitOrBusy(w, err, false, browserFlowPage("/account/email", tx)) {
 				return
 			}
 			switch {

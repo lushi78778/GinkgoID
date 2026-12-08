@@ -217,7 +217,7 @@ func (rt *sharedRuntime) checkRateLimit(ctx context.Context, bucket, key string,
 		if retry < 1 {
 			retry = 1
 		}
-		return &RateLimitError{RetryAfterSeconds: retry}
+		return &RateLimitError{Bucket: bucket, RetryAfterSeconds: retry}
 	}
 	return nil
 }

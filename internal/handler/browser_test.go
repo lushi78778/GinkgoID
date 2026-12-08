@@ -66,6 +66,37 @@ func TestPrivacyContact(t *testing.T) {
 	}
 }
 
+func TestRateLimitResponses(t *testing.T) {
+	h, err := New(Config{
+		Issuer: "https://id.example.org", Services: &service.Services{}, WebFS: web.FS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := &service.RateLimitError{Bucket: "email-addr", RetryAfterSeconds: 124}
+	for _, tc := range []struct {
+		name  string
+		json  bool
+		wants []string
+	}{
+		{"页面", false, []string{"此邮箱请求发送验证码的次数已达上限", "2 分 4 秒", `href="/register"`}},
+		{"接口", true, []string{"此邮箱请求发送验证码的次数已达上限", `"retry_after":124`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			if !h.writeRateLimitOrBusy(w, limit, tc.json, "/register") || w.Code != http.StatusTooManyRequests ||
+				w.Header().Get("Retry-After") != "124" || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+				t.Fatalf("限流响应状态为 %d，响应头为 %v", w.Code, w.Header())
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(w.Body.String(), want) {
+					t.Errorf("限流响应缺少 %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckSameOrigin(t *testing.T) {
 	h := &Handler{origin: "https://id.example.org"}
 	for _, tc := range []struct {

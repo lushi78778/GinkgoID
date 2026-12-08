@@ -203,7 +203,7 @@ func (h *Handler) writeApplicationError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrUnauthenticated):
 		h.renderLocalError(w, http.StatusUnauthorized, "login_required", "请重新登录")
 	default:
-		if !writeRateLimitOrBusy(w, err, false) {
+		if !h.writeRateLimitOrBusy(w, err, false, "/account/apps") {
 			h.logger.Error("应用接入操作失败", "err", err)
 			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "应用接入操作失败")
 		}

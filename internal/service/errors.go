@@ -79,6 +79,7 @@ var ErrMailerUnavailable = errors.New("邮件发送服务暂不可用")
 
 // RateLimitError 包装 ErrRateLimited 并携带需要等待的重试秒数。
 type RateLimitError struct {
+	Bucket            string
 	RetryAfterSeconds int64
 }
 

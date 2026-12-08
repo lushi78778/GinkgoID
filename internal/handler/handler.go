@@ -504,14 +504,18 @@ func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID str
 	return entry.clientSecret, true
 }
 
-func writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMode bool) bool {
+func (h *Handler) writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMode bool, recoveryURL string) bool {
 	var rlErr *service.RateLimitError
 	if errors.As(err, &rlErr) {
-		w.Header().Set("Retry-After", strconv.FormatInt(rlErr.RetryAfterSeconds, 10))
+		reason := rateLimitReason(rlErr.Bucket)
 		if jsonMode {
-			writeJSON(w, http.StatusTooManyRequests, true, map[string]string{"error": "rate_limited"})
+			w.Header().Set("Retry-After", strconv.FormatInt(rlErr.RetryAfterSeconds, 10))
+			writeJSON(w, http.StatusTooManyRequests, true, map[string]any{
+				"error": "rate_limited", "error_description": reason,
+				"retry_after": rlErr.RetryAfterSeconds,
+			})
 		} else {
-			http.Error(w, "请求过于频繁，请稍后重试", http.StatusTooManyRequests)
+			h.renderRateLimit(w, "rate_limited", reason, "请在 "+rateLimitDuration(rlErr.RetryAfterSeconds)+"后重试。", rlErr.RetryAfterSeconds, recoveryURL, "返回操作页面")
 		}
 		return true
 	}
@@ -525,4 +529,43 @@ func writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMode bool) bool 
 		return true
 	}
 	return false
+}
+
+func (h *Handler) renderRateLimit(w http.ResponseWriter, code, reason, retryMessage string, seconds int64, recoveryURL, recoveryLabel string) {
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	h.renderPage(w, http.StatusTooManyRequests, "error.html", cspSameOrigin, map[string]any{
+		"Title": "请求已限流", "ErrorCode": code, "ErrorMessage": reason, "RetryMessage": retryMessage,
+		"RecoveryURL": recoveryURL, "RecoveryLabel": recoveryLabel,
+	})
+}
+
+func rateLimitReason(bucket string) string {
+	switch bucket {
+	case "login":
+		return "当前网络的密码校验次数已达上限。登录、改名和绑定邮箱共用此额度。"
+	case "register":
+		return "当前网络的注册提交次数已达上限。"
+	case "email-ip":
+		return "当前网络请求发送验证码的次数已达上限。"
+	case "email-addr":
+		return "此邮箱请求发送验证码的次数已达上限。"
+	case "application-dns":
+		return "此站点申请的 DNS 核验次数已达上限。"
+	default:
+		return "此操作的请求次数已达上限。"
+	}
+}
+
+func rateLimitDuration(seconds int64) string {
+	var parts []string
+	if hours := seconds / 3600; hours > 0 {
+		parts = append(parts, fmt.Sprintf("%d 小时", hours))
+	}
+	if minutes := seconds % 3600 / 60; minutes > 0 {
+		parts = append(parts, fmt.Sprintf("%d 分", minutes))
+	}
+	if remaining := seconds % 60; remaining > 0 || len(parts) == 0 {
+		parts = append(parts, fmt.Sprintf("%d 秒", remaining))
+	}
+	return strings.Join(parts, " ")
 }

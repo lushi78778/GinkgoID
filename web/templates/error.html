@@ -1,8 +1,9 @@
 {{define "content"}}
 <section class="narrow panel space-y-5" aria-labelledby="error-title">
-  <h1 class="page-title" id="error-title">请求无法完成</h1>
+  <h1 class="page-title" id="error-title">{{if .RetryMessage}}请求已限流{{else}}请求无法完成{{end}}</h1>
   <div class="error-box space-y-2" role="alert">
     <p>{{.ErrorMessage}}</p>
+    {{if .RetryMessage}}<p class="font-semibold">{{.RetryMessage}}</p>{{end}}
     {{if .ErrorCode}}<p>错误码 <code>{{.ErrorCode}}</code></p>{{end}}
   </div>
   <div class="button-row">
