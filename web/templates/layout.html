@@ -3,26 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f4ef">
   <title>{{.Title}} - GinkgoID</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+  <script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
 </head>
-<body>
-  <main>
+<body class="flex min-h-screen flex-col">
+  <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>
+  <header class="border-b border-line bg-white">
+    <div class="shell flex min-h-16 items-center justify-between gap-3">
+      <a class="inline-flex min-w-0 items-center gap-2.5 rounded-lg text-xl font-bold tracking-tight text-ink" href="/" aria-label="GinkgoID 首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>GinkgoID</span>
+      </a>
+      <nav aria-label="主导航">
+        <a class="btn btn-quiet" href="/account"{{if eq .Page "account"}} aria-current="page"{{end}}>我的账户</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" tabindex="-1" class="shell flex-1 py-7 sm:py-12">
     {{template "content" .}}
   </main>
-  <footer>
-    {{if .ICPRecordNumber}}
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{.ICPRecordNumber}}</a>
-    {{end}}
-    {{if .PSBRecordNumber}}
-      <a href="https://beian.mps.gov.cn/" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
-    {{end}}
-    <a href="/terms">账号服务协议</a>
-    <a href="/privacy">个人信息处理规则</a>
+  <footer class="border-t border-line">
+    <div class="shell flex flex-wrap items-center justify-between gap-x-5 gap-y-3 py-5 text-sm text-muted">
+      <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="服务条款">
+        <a class="hover:text-brand hover:underline" href="/terms"{{if eq .Page "terms"}} aria-current="page"{{end}}>账号服务协议</a>
+        <a class="hover:text-brand hover:underline" href="/privacy"{{if eq .Page "privacy"}} aria-current="page"{{end}}>个人信息处理规则</a>
+      </nav>
+      {{if or .ICPRecordNumber .PSBRecordNumber}}
+      <div class="flex flex-wrap gap-x-4 gap-y-2">
+        {{if .ICPRecordNumber}}
+        <a class="hover:text-brand hover:underline" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{.ICPRecordNumber}}</a>
+        {{end}}
+        {{if .PSBRecordNumber}}
+        <a class="hover:text-brand hover:underline" href="{{.PSBRecordURL}}" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
   </footer>
   {{if .NeedBrowserInit}}
-  {{/* 首次进入同源交互页且缺少浏览器关联 Cookie 时，由同源脚本请求 /browser/init 并刷新。 */}}
-  <script src="/static/browser-init.js"></script>
+  <script src="/static/browser-init.js?v={{.AssetVersion}}" defer></script>
   {{end}}
 </body>
 </html>{{end}}

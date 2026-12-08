@@ -40,6 +40,8 @@ type Config struct {
 	PSBRecordNumber      string
 	TermsVersion         string
 	PrivacyPolicyVersion string
+	PrivacyController    string
+	PrivacyContactEmail  string
 	PrivacyKeysFile      string
 	PrivacyJournalPath   string
 	ListenAddr           string
@@ -81,6 +83,8 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		PSBRecordNumber:      get("GINKGOID_PSB_RECORD_NUMBER", ""),
 		TermsVersion:         get("GINKGOID_TERMS_VERSION", "local-draft"),
 		PrivacyPolicyVersion: get("GINKGOID_PRIVACY_POLICY_VERSION", "local-draft"),
+		PrivacyController:    strings.TrimSpace(get("GINKGOID_PRIVACY_CONTROLLER_NAME", "")),
+		PrivacyContactEmail:  strings.TrimSpace(get("GINKGOID_PRIVACY_CONTACT_EMAIL", "")),
 		PrivacyKeysFile:      get("GINKGOID_PRIVACY_KEYS_FILE", ""),
 		PrivacyJournalPath:   get("GINKGOID_PRIVACY_JOURNAL_PATH", "/privacy-state/actions.log"),
 		ListenAddr:           get("GINKGOID_LISTEN_ADDR", ":8080"),
@@ -115,6 +119,13 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		return Config{}, errors.New("GINKGOID_PRIVACY_KEYS_FILE 必须为非空绝对路径")
 	}
 	if requireServe {
+		if cfg.PrivacyContactEmail != "" {
+			email, _, err := model.NormalizeEmail(cfg.PrivacyContactEmail)
+			if err != nil {
+				return Config{}, fmt.Errorf("GINKGOID_PRIVACY_CONTACT_EMAIL: %w", err)
+			}
+			cfg.PrivacyContactEmail = email
+		}
 		if cfg.SigningKeyFile == "" || !filepath.IsAbs(cfg.SigningKeyFile) {
 			return Config{}, errors.New("GINKGOID_SIGNING_KEY_FILE 必须为非空绝对路径")
 		}
@@ -179,7 +190,11 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	}
 
 	if requireServe {
-		if _, _, err := net.SplitHostPort(cfg.SMTPAddr); err != nil {
+		if err := cfg.applySMTPProvider(get("GINKGOID_SMTP_PROVIDER", "")); err != nil {
+			return Config{}, err
+		}
+		host, port, err := net.SplitHostPort(cfg.SMTPAddr)
+		if err != nil || host == "" || port == "" {
 			return Config{}, errors.New("GINKGOID_SMTP_ADDR 必须为 host:port 格式")
 		}
 		if cfg.SMTPUser == "" || cfg.SMTPFrom == "" {
@@ -197,6 +212,36 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	}
 
 	return cfg, nil
+}
+
+func (cfg *Config) applySMTPProvider(provider string) error {
+	switch provider {
+	case "", "custom":
+		return nil
+	case "resend":
+		if cfg.SMTPAddr == "" {
+			cfg.SMTPAddr = "smtp.resend.com:465"
+		}
+		if cfg.SMTPUser == "" {
+			cfg.SMTPUser = "resend"
+		}
+		if cfg.SMTPUser != "resend" {
+			return errors.New("使用 Resend 时 GINKGOID_SMTP_USER 必须为 resend 或留空")
+		}
+	case "aliyun":
+		if cfg.SMTPAddr == "" {
+			cfg.SMTPAddr = "smtpdm.aliyun.com:465"
+		}
+		if cfg.SMTPUser == "" {
+			cfg.SMTPUser = cfg.SMTPFrom
+		}
+		if cfg.SMTPUser != cfg.SMTPFrom {
+			return errors.New("使用阿里云邮件推送时 GINKGOID_SMTP_USER 必须与 GINKGOID_SMTP_FROM 一致")
+		}
+	default:
+		return fmt.Errorf("GINKGOID_SMTP_PROVIDER 不支持取值 %q", provider)
+	}
+	return nil
 }
 
 // ValidateIssuer 校验 issuer 为规范化 HTTPS origin（不含末尾斜杠、path、query、fragment 或 userinfo），见技术文档 §14.1。
@@ -275,33 +320,45 @@ func LoadSecretKeyFile(path string, minBytes int) ([]byte, error) {
 // ExtractRateLimitKey 按技术文档 §13.2 提取并归并限流来源标识：
 // 先对 TCP peer 调用 Unmap()，命中可信代理 CIDR 时要求单值合法 X-Real-IP；IPv4 按 /32，IPv6 按 /64 归并。
 func ExtractRateLimitKey(remoteAddr string, realIPHeaders []string, trustedProxies []netip.Prefix) (string, error) {
+	clientAddr, err := ExtractClientIP(remoteAddr, realIPHeaders, trustedProxies)
+	if err != nil {
+		return "", err
+	}
+	return RateLimitKey(clientAddr), nil
+}
+
+// ExtractClientIP reads X-Real-IP only from a configured, trusted proxy.
+func ExtractClientIP(remoteAddr string, realIPHeaders []string, trustedProxies []netip.Prefix) (netip.Addr, error) {
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h
 	}
 	peer, err := netip.ParseAddr(host)
 	if err != nil {
-		return "", errors.New("无法解析对端 IP 地址")
+		return netip.Addr{}, errors.New("无法解析对端 IP 地址")
 	}
 	peer = peer.Unmap()
 
 	clientAddr := peer
 	if isTrustedProxy(peer, trustedProxies) {
 		if len(realIPHeaders) != 1 {
-			return "", errors.New("可信代理请求缺少单值 X-Real-IP")
+			return netip.Addr{}, errors.New("可信代理请求缺少单值 X-Real-IP")
 		}
 		parsed, err := netip.ParseAddr(strings.TrimSpace(realIPHeaders[0]))
 		if err != nil {
-			return "", errors.New("X-Real-IP 地址不合法")
+			return netip.Addr{}, errors.New("X-Real-IP 地址不合法")
 		}
 		clientAddr = parsed.Unmap()
 	}
 
+	return clientAddr.WithZone(""), nil
+}
+
+func RateLimitKey(clientAddr netip.Addr) string {
 	if clientAddr.Is4() {
-		return clientAddr.String() + "/32", nil
+		return clientAddr.String() + "/32"
 	}
-	prefix := netip.PrefixFrom(clientAddr, 64).Masked()
-	return prefix.String(), nil
+	return netip.PrefixFrom(clientAddr, 64).Masked().String()
 }
 
 func isTrustedProxy(addr netip.Addr, prefixes []netip.Prefix) bool {

@@ -66,6 +66,7 @@ const (
 type User struct {
 	ID              int64
 	Subject         string
+	PrivacySubject  string
 	Username        string
 	PasswordHash    []byte
 	IsAdmin         bool
@@ -77,9 +78,21 @@ type User struct {
 
 // UserIdentity 表示用于备份恢复重放匹配 subject_mac 的最小账户标识。
 type UserIdentity struct {
-	ID       int64
-	Subject  string
-	Username string
+	ID             int64
+	PrivacySubject string
+	Username       string
+}
+
+// LoginRecord is a successful account login. At is a Unix timestamp.
+type LoginRecord struct {
+	At int64
+	IP string
+}
+
+// LoginActivity contains the two most recent successful account logins.
+type LoginActivity struct {
+	Latest   LoginRecord
+	Previous LoginRecord
 }
 
 // Browser 表示同一浏览器配置的关联记录及登出代数。
@@ -115,9 +128,46 @@ type Client struct {
 	SeparateHandler     bool
 	NoticeVersion       int64
 	AllowedEmailDomains []string
+	AuthorizedScope     string
+	VerifiedDomain      string
 	CreatedAt           int64
 	UpdatedAt           int64
 	DisabledAt          *int64
+}
+
+// ClientApplication 是待管理员审核的接入申请及获批后关联的客户端。
+type ClientApplication struct {
+	ID                string
+	ApplicantID       int64
+	Domain            string
+	Name              string
+	ResponsibleName   string
+	ICPRecordNumber   string
+	PSBRecordNumber   string
+	ProcessingAddress string
+	RedirectURIs      []string
+	Purpose           string
+	Contact           string
+	PrivacyPolicyURL  string
+	SeparateHandler   bool
+	Scope             string
+	Status            string
+	DNSVerifiedAt     *int64
+	SubmittedAt       *int64
+	ReviewNote        string
+	ClientID          string
+	ClientDisabled    bool
+	CreatedAt         int64
+}
+
+// DNSRecordName 返回本申请的精确域名核验记录名。
+func (a ClientApplication) DNSRecordName() string {
+	return "_ginkgoid-verify." + a.Domain
+}
+
+// DNSRecordValue 返回申请专属的公开 TXT 核验值。
+func (a ClientApplication) DNSRecordValue() string {
+	return "ginkgoid-verification=" + a.ID
 }
 
 // AuthorizationRequest 表示保存在服务端的短期授权交互快照。
@@ -200,6 +250,7 @@ type AuthorizationCode struct {
 type CodeGrant struct {
 	AuthorizationCode
 	Subject        string
+	PrivacySubject string
 	UserDisabledAt *int64
 }
 

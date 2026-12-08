@@ -299,7 +299,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 
 	var journalEntry *model.PrivacyJournalEntry
 	if oldBinding != nil && s.rt.opts.Journal != nil {
-		subVer, subMAC := s.rt.journalSubjectMAC(user.Subject)
+		subVer, subMAC := s.rt.journalSubjectMAC(user.PrivacySubject)
 		e := model.PrivacyJournalEntry{
 			ActionID:   "email_rebind:" + actionID,
 			Action:     "email_rebind",
@@ -411,7 +411,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			}
 		}
 
-		keyVer, subMAC := s.rt.subjectMACActive(txUser.Subject)
+		keyVer, subMAC := s.rt.subjectMACActive(txUser.PrivacySubject)
 		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
 			ID:                    eventID,
 			KeyVersion:            keyVer,

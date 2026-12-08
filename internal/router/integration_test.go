@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -86,7 +87,11 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	var mailMu sync.Mutex
 	var lastMail mailer.Message
+	dnsRecords := map[string][]string{}
 	svcs, err := service.NewServices(ctx, st, service.Options{
+		LookupTXT: func(_ context.Context, name string) ([]string, error) {
+			return dnsRecords[name], nil
+		},
 		Issuer:               "https://id.example.org",
 		TermsVersion:         "2026-v1",
 		PrivacyPolicyVersion: "2026-p1",
@@ -118,6 +123,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		PrivacyPolicyVersion: "2026-p1",
 		AllowRegistration:    true,
 		EnableOfflineAccess:  true,
+		TrustedProxyCIDRs:    []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
 		JWKS:                 jwks,
 		Services:             svcs,
 		WebFS:                web.FS,
@@ -128,8 +134,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 	app := New(h)
 
+	remoteAddr := "198.51.100.10:12345"
 	doReq := func(req *http.Request, jar cookieJar) *httptest.ResponseRecorder {
-		req.RemoteAddr = "198.51.100.10:12345"
+		req.RemoteAddr = remoteAddr
 		if jar != nil {
 			jar.attach(req)
 		}
@@ -177,6 +184,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	// 登录获取 setup_only 会话 -> 发送并确认邮箱验证码 -> 重新完整登录。
 	recLoginGet := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+	if got := recLoginGet.Header().Get("Referrer-Policy"); got != "strict-origin" {
+		t.Fatalf("登录表单必须保留浏览器的同源信息，Referrer-Policy=%q", got)
+	}
 	loginCSRF := extractInputValue(t, recLoginGet.Body.String(), "csrf")
 	loginForm := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {loginCSRF}}
 	reqLoginPost := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm.Encode()))
@@ -188,13 +198,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 
 	recEmailGet := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/email", nil), jar)
-	emailBody := recEmailGet.Body.String()
-	csrfRe := regexp.MustCompile(`name="csrf"\s+value="([^"]+)"`)
-	emailCSRFs := csrfRe.FindAllStringSubmatch(emailBody, -1)
-	if len(emailCSRFs) < 2 {
-		t.Fatalf("邮箱页缺少 send/confirm CSRF")
-	}
-	sendForm := url.Values{"action": {"send"}, "email": {"owner@example.org"}, "current_password": {"owner-password-123"}, "csrf": {emailCSRFs[0][1]}}
+	sendForm := url.Values{"action": {"send"}, "email": {"owner@example.org"}, "current_password": {"owner-password-123"}, "csrf": {extractInputValue(t, recEmailGet.Body.String(), "csrf")}}
 	reqSend := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/email", strings.NewReader(sendForm.Encode()))
 	reqSend.Header.Set("Origin", "https://id.example.org")
 	reqSend.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -204,6 +208,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 	uSend, _ := url.Parse(recSend.Header().Get("Location"))
 	chHandle := uSend.Query().Get("ch")
+	recEmailConfirm := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org"+uSend.String(), nil), jar)
 	mailMu.Lock()
 	codeMatch := regexp.MustCompile(`验证码：(\d{8})`).FindStringSubmatch(lastMail.Body)
 	mailMu.Unlock()
@@ -211,7 +216,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("未收到 8 位验证码邮件")
 	}
 
-	confirmForm := url.Values{"action": {"confirm"}, "email_challenge": {chHandle}, "email_code": {codeMatch[1]}, "csrf": {emailCSRFs[1][1]}}
+	confirmForm := url.Values{"action": {"confirm"}, "email_challenge": {chHandle}, "email_code": {codeMatch[1]}, "csrf": {extractInputValue(t, recEmailConfirm.Body.String(), "csrf")}}
 	reqConfirm := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/email", strings.NewReader(confirmForm.Encode()))
 	reqConfirm.Header.Set("Origin", "https://id.example.org")
 	reqConfirm.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -225,13 +230,48 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	reqLoginPost2 := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm2.Encode()))
 	reqLoginPost2.Header.Set("Origin", "https://id.example.org")
 	reqLoginPost2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLoginPost2.Header.Set("X-Real-IP", "203.0.113.55")
 	if rec := doReq(reqLoginPost2, jar); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
 		t.Fatalf("验证后登录失败: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
 	}
 
+	accountURL := "https://id.example.org/account"
+	recAccount := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||
+		!strings.Contains(body, `id="account-subject">066001</code>`) || !strings.Contains(body, "198.51.100.10") ||
+		strings.Contains(body, "203.0.113.55") || !strings.Contains(body, "暂无记录") {
+		t.Fatalf("首次正式登录应显示用户 ID、直连 IP 和上次登录空状态: code=%d", recAccount.Code)
+	}
+
+	now = now.Add(time.Minute)
+	remoteAddr = "192.0.2.8:12345"
+	for _, password := range []string{"wrong-password", "owner-password-123"} {
+		recLogin := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+		form := url.Values{"username": {"owner"}, "password": {password}, "csrf": {extractInputValue(t, recLogin.Body.String(), "csrf")}}
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Real-IP", "2001:db8::1")
+		wantStatus := http.StatusSeeOther
+		if password == "wrong-password" {
+			req.Header.Set("X-Real-IP", "2001:db8::2")
+			wantStatus = http.StatusUnauthorized
+		}
+		if rec := doReq(req, jar); rec.Code != wantStatus {
+			t.Fatalf("再次登录状态码 = %d, 期望 %d", rec.Code, wantStatus)
+		}
+	}
+	remoteAddr = "198.51.100.10:12345"
+	recAccount = doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||
+		!strings.Contains(body, "198.51.100.10") || !strings.Contains(body, "2001:db8::1") ||
+		strings.Contains(body, "2001:db8::2") || strings.Contains(body, "暂无记录") {
+		t.Fatalf("两次成功登录应保留完整 IP，排除认证失败的请求: code=%d", recAccount.Code)
+	}
+
 	// 通过管理页面读取 API CSRF，验证重复键 JSON 被拒绝，并创建 RP。
 	recAdminPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/admin/clients", nil), jar)
-	apiCSRFMatch := regexp.MustCompile(`管理 API CSRF：<code>([^<]+)</code>`).FindStringSubmatch(recAdminPage.Body.String())
+	apiCSRFMatch := regexp.MustCompile(`id="admin-api-csrf">([^<]+)</code>`).FindStringSubmatch(recAdminPage.Body.String())
 	if len(apiCSRFMatch) != 2 {
 		t.Fatalf("管理页未输出 API CSRF")
 	}
@@ -334,7 +374,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	reqUI := httptest.NewRequest(http.MethodPost, "https://id.example.org/userinfo", nil)
 	reqUI.Header.Set("Authorization", "Bearer "+tok1.AccessToken)
 	recUI := doReq(reqUI, nil)
-	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), `"preferred_username":"owner"`) {
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), `"preferred_username":"owner"`) ||
+		!strings.Contains(recUI.Body.String(), `"sub":"066001"`) ||
+		strings.Contains(recUI.Body.String(), "2001:db8::1") || strings.Contains(recUI.Body.String(), "198.51.100.10") {
 		t.Fatalf("POST /userinfo 失败: code=%d body=%s", recUI.Code, recUI.Body.String())
 	}
 
@@ -364,6 +406,18 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if rec := doReq(reqUIAfter, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("重用触发撤销后新 Access Token 必须返回 401，实际 %d", rec.Code)
 	}
+
+	t.Run("verified registration and application review", func(t *testing.T) {
+		verifyApplicationLifecycle(t, doReq, jar, dnsRecords, func() string {
+			mailMu.Lock()
+			defer mailMu.Unlock()
+			code := regexp.MustCompile(`验证码：(\d{8})`).FindStringSubmatch(lastMail.Body)
+			if len(code) != 2 {
+				t.Fatal("未收到注册验证码")
+			}
+			return code[1]
+		})
+	})
 }
 
 func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, wantNonce string) {
@@ -409,7 +463,8 @@ func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, want
 	payloadBytes, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims oidc.IDClaims
 	_ = json.Unmarshal(payloadBytes, &claims)
-	if claims.Issuer != "https://id.example.org" || len(claims.Audience) != 1 || claims.Audience[0] != wantAud || claims.Nonce != wantNonce {
+	if claims.Issuer != "https://id.example.org" || claims.Subject != "066001" || len(claims.Audience) != 1 ||
+		claims.Audience[0] != wantAud || claims.Nonce != wantNonce {
 		t.Fatalf("ID Token claims 不符: %+v", claims)
 	}
 }

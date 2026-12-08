@@ -1,36 +1,73 @@
 {{define "content"}}
-<h1>RP 详情：{{.Client.Name}}</h1>
-<p><a href="/admin/clients">返回 RP 列表</a></p>
-<p>Client ID：<code>{{.Client.ClientID}}</code> · 告知版本：<code>{{.Client.NoticeVersion}}</code> · 状态：{{if .Client.DisabledAt}}已停用{{else}}启用中{{end}}</p>
+<header class="row-between mb-6 sm:mb-8">
+  <div class="min-w-0 space-y-2">
+    <h1 class="page-title">RP 详情：{{.Client.Name}}</h1>
+    <p class="muted">维护回调地址、告知信息和应用凭据。</p>
+  </div>
+  <a class="btn btn-secondary" href="/admin/clients">返回 RP 列表</a>
+</header>
 
-{{if not .Client.DisabledAt}}
-<h2>编辑配置</h2>
-<form method="post" action="/admin/clients/{{.Client.ClientID}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="action" value="update">
-  <label>名称 <input type="text" name="name" value="{{.Client.Name}}" required></label>
-  <label>回调 URI（每行一条） <textarea name="redirect_uris" rows="4" required>{{.RedirectURIsText}}</textarea></label>
-  <label>用途说明 <input type="text" name="purpose" value="{{.Client.Purpose}}"></label>
-  <label>联系渠道 <input type="text" name="contact" value="{{.Client.Contact}}"></label>
-  <label>隐私规则链接 <input type="text" name="privacy_policy_url" value="{{.Client.PrivacyPolicyURL}}"></label>
-  <label>附加允许邮箱域（逗号分隔） <input type="text" name="allowed_email_domains" value="{{.AllowedDomainsText}}"></label>
-  <label><input type="checkbox" name="separate_handler" value="on" {{if .Client.SeparateHandler}}checked{{end}}> 独立个人信息处理者</label>
-  <label><input type="checkbox" name="refresh_notice" value="on"> 强制递增告知版本并撤销旧授权</label>
-  <button type="submit">保存更改</button>
-</form>
+<div class="grid gap-5 lg:grid-cols-[1.4fr_1fr] lg:items-start">
+  <section class="panel space-y-5" aria-labelledby="client-config-title">
+    <h2 class="section-title" id="client-config-title">站点配置</h2>
+    {{if .Client.DisabledAt}}
+    <p class="empty">该 RP 已停用。</p>
+    {{else}}
+    <form class="form-grid" method="post" action="/admin/clients/{{.Client.ClientID}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="action" value="update">
+      <label class="field sm:col-span-2">名称 <input type="text" name="name" value="{{.Client.Name}}" maxlength="128" required></label>
+      <label class="field sm:col-span-2">回调 URI（每行一条）
+        <textarea name="redirect_uris" rows="4" autocapitalize="none" spellcheck="false" required>{{.RedirectURIsText}}</textarea>
+      </label>
+      <label class="field">用途说明 <input type="text" name="purpose" value="{{.Client.Purpose}}"></label>
+      <label class="field">联系渠道 <input type="text" name="contact" value="{{.Client.Contact}}"></label>
+      <label class="field sm:col-span-2">隐私规则链接 <input type="url" name="privacy_policy_url" value="{{.Client.PrivacyPolicyURL}}" autocapitalize="none" spellcheck="false"></label>
+      <label class="field sm:col-span-2">附加允许邮箱域（逗号分隔）
+        <input type="text" name="allowed_email_domains" value="{{.AllowedDomainsText}}" autocapitalize="none" spellcheck="false">
+      </label>
+      <label class="check sm:col-span-2"><input type="checkbox" name="separate_handler" value="on" {{if .Client.SeparateHandler}}checked{{end}}><span>独立个人信息处理者</span></label>
+      <label class="check sm:col-span-2"><input type="checkbox" name="refresh_notice" value="on"><span>递增告知版本并撤销旧授权</span></label>
+      <div class="sm:col-span-2"><button type="submit" class="btn btn-primary">保存更改</button></div>
+    </form>
+    {{end}}
+  </section>
 
-<hr>
-<form method="post" action="/admin/clients/{{.Client.ClientID}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="action" value="rotate_secret">
-  <button type="submit" class="secondary">轮换 Client Secret</button>
-</form>
+  <div class="min-w-0 space-y-5">
+    <section class="panel space-y-4" aria-labelledby="client-status-title">
+      <h2 class="section-title" id="client-status-title">客户端信息</h2>
+      <dl class="details-grid">
+        <div><dt>状态</dt><dd>{{if .Client.DisabledAt}}<span class="status status-red">已停用</span>{{else}}<span class="status status-green">启用中</span>{{end}}</dd></div>
+        <div><dt>告知版本</dt><dd><code>{{.Client.NoticeVersion}}</code></dd></div>
+        <div class="sm:col-span-2"><dt>Client ID</dt>
+          <dd class="copy-row code-box" data-copy-group>
+            <code id="client-detail-id">{{.Client.ClientID}}</code>
+            <button class="btn btn-secondary btn-small" type="button" data-copy="client-detail-id" aria-label="复制 Client ID" hidden>复制</button>
+            <span class="sr-only" role="status"></span>
+          </dd>
+        </div>
+        {{if .Client.VerifiedDomain}}
+        <div><dt>已核验域名</dt><dd><code>{{.Client.VerifiedDomain}}</code></dd></div>
+        <div><dt>核准权限</dt><dd><code>{{.Client.AuthorizedScope}}</code></dd></div>
+        {{end}}
+      </dl>
+    </section>
 
-<hr>
-<form method="post" action="/admin/clients/{{.Client.ClientID}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="action" value="disable">
-  <button type="submit" class="danger">停用此 RP</button>
-</form>
-{{end}}
+    {{if not .Client.DisabledAt}}
+    <section class="panel danger-panel space-y-4" aria-labelledby="client-sensitive-title">
+      <h2 class="section-title" id="client-sensitive-title">密钥与停用</h2>
+      <form method="post" action="/admin/clients/{{.Client.ClientID}}" data-confirm="轮换后旧 Client Secret 将立即失效。确认继续？">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="action" value="rotate_secret">
+        <button type="submit" class="btn btn-secondary">轮换 Client Secret</button>
+      </form>
+      <form method="post" action="/admin/clients/{{.Client.ClientID}}" data-confirm="停用应用会撤销已签发的凭据。确认停用？">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="action" value="disable">
+        <button type="submit" class="btn btn-danger">停用此 RP</button>
+      </form>
+    </section>
+    {{end}}
+  </div>
+</div>
 {{end}}

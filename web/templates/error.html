@@ -1,8 +1,19 @@
 {{define "content"}}
-<h1>请求无法完成</h1>
-<div class="error-box">
-  <p><strong>错误码：</strong><code>{{.ErrorCode}}</code></p>
-  <p>{{.ErrorMessage}}</p>
-</div>
-<p><a href="/">返回首页</a></p>
+<section class="narrow panel space-y-5" aria-labelledby="error-title">
+  <h1 class="page-title" id="error-title">请求无法完成</h1>
+  <div class="error-box space-y-2" role="alert">
+    <p>{{.ErrorMessage}}</p>
+    {{if .ErrorCode}}<p>错误码 <code>{{.ErrorCode}}</code></p>{{end}}
+  </div>
+  <div class="button-row">
+    {{if or (eq .ErrorCode "domain_unverified") (eq .ErrorCode "dns_unavailable")}}
+    <a class="btn btn-primary" href="/account/apps">返回我的接入申请</a>
+    {{else if eq .ErrorCode "reauth_required"}}
+    <a class="btn btn-primary" href="/admin/reauth">重新确认管理员密码</a>
+    {{else if or (eq .ErrorCode "csrf_failed") (eq .ErrorCode "login_required") (eq .ErrorCode "unauthenticated")}}
+    <a class="btn btn-primary" href="/login">重新登录</a>
+    {{end}}
+    <a class="btn btn-secondary" href="/">返回首页</a>
+  </div>
+</section>
 {{end}}

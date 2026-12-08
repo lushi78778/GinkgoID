@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"io"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/internal/config"
@@ -17,6 +18,7 @@ type JournalPort interface {
 	Append(ctx context.Context, entry model.PrivacyJournalEntry) error
 	Pending(ctx context.Context) ([]model.PrivacyJournalEntry, error)
 	ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, error)
+	ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int64, error)
 }
 
 // MailSender 定义邮件发送函数端口，由入口注入并在数据库事务外调用，见技术文档 §18.4。
@@ -24,6 +26,8 @@ type MailSender func(ctx context.Context, msg mailer.Message) error
 
 // Options 保存装配全部 Service 所需的运行配置、密钥与依赖端口。
 type Options struct {
+	// LookupTXT 可替换系统 DNS 解析器，用于确定性测试接入申请。
+	LookupTXT            func(context.Context, string) ([]string, error)
 	Issuer               string
 	TermsVersion         string
 	PrivacyPolicyVersion string
@@ -55,6 +59,7 @@ type Services struct {
 	Session       *SessionService
 	Email         *EmailVerificationService
 	Client        *ClientService
+	Application   *ApplicationService
 	Authorization *AuthorizationService
 	Token         *TokenService
 	Maintenance   *MaintenanceService
@@ -83,6 +88,7 @@ type LoginInput struct {
 	Tx                string
 	FlowCookie        string
 	RateLimitKey      string
+	ClientIP          netip.Addr
 }
 
 // BootstrapInput 表示本地 CLI 初始化首位管理员参数，见技术文档 §14.3。
@@ -345,6 +351,8 @@ type ClientView struct {
 	SeparateHandler     bool     `json:"separate_handler"`
 	NoticeVersion       int64    `json:"notice_version"`
 	AllowedEmailDomains []string `json:"allowed_email_domains"`
+	VerifiedDomain      string   `json:"verified_domain,omitempty"`
+	AuthorizedScope     string   `json:"authorized_scope,omitempty"`
 	CreatedAt           int64    `json:"created_at"`
 	UpdatedAt           int64    `json:"updated_at"`
 	DisabledAt          *int64   `json:"disabled_at"`

@@ -55,6 +55,10 @@ func TestLoad_Validation(t *testing.T) {
 		{"相对路径DB", "GINKGOID_DB_PATH", "data/ginkgoid.db"},
 		{"allowed_domains无列表", "GINKGOID_EMAIL_MODE", "allowed_domains"},
 		{"未知日志级别", "GINKGOID_LOG_LEVEL", "trace"},
+		{"隐私联系邮箱格式错误", "GINKGOID_PRIVACY_CONTACT_EMAIL", "not-an-email"},
+		{"未知SMTP服务商", "GINKGOID_SMTP_PROVIDER", "unknown"},
+		{"自定义SMTP无地址", "GINKGOID_SMTP_ADDR", ""},
+		{"自定义SMTP无用户名", "GINKGOID_SMTP_USER", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,6 +66,47 @@ func TestLoad_Validation(t *testing.T) {
 			env[tc.key] = tc.val
 			if _, err := Load(mapLookup(env), true); err == nil {
 				t.Errorf("case=%s 期望加载失败，实际成功", tc.name)
+			}
+		})
+	}
+}
+
+func TestLoad_SMTPProvider(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		addr     string
+		user     string
+		wantAddr string
+		wantUser string
+		wantErr  string
+	}{
+		{name: "Resend默认", provider: "resend", wantAddr: "smtp.resend.com:465", wantUser: "resend"},
+		{name: "Resend替代端口", provider: "resend", addr: "smtp.resend.com:2465", user: "resend", wantAddr: "smtp.resend.com:2465", wantUser: "resend"},
+		{name: "Resend用户名错误", provider: "resend", user: "noreply@example.org", wantErr: "GINKGOID_SMTP_USER"},
+		{name: "阿里云默认", provider: "aliyun", wantAddr: "smtpdm.aliyun.com:465", wantUser: "noreply@example.org"},
+		{name: "阿里云区域地址", provider: "aliyun", addr: "smtpdm-ap-southeast-1.aliyuncs.com:465", user: "noreply@example.org", wantAddr: "smtpdm-ap-southeast-1.aliyuncs.com:465", wantUser: "noreply@example.org"},
+		{name: "阿里云用户名不匹配", provider: "aliyun", user: "other@example.org", wantErr: "GINKGOID_SMTP_USER"},
+		{name: "自定义SMTP", provider: "custom", addr: "smtp.example.org:465", user: "smtp-user", wantAddr: "smtp.example.org:465", wantUser: "smtp-user"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := baseServeEnv()
+			env["GINKGOID_SMTP_PROVIDER"] = tc.provider
+			env["GINKGOID_SMTP_ADDR"] = tc.addr
+			env["GINKGOID_SMTP_USER"] = tc.user
+			cfg, err := Load(mapLookup(env), true)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("期望 %s 配置错误，实际为 %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SMTPAddr != tc.wantAddr || cfg.SMTPUser != tc.wantUser {
+				t.Errorf("SMTP 地址和用户名为 (%q, %q)，期望 (%q, %q)", cfg.SMTPAddr, cfg.SMTPUser, tc.wantAddr, tc.wantUser)
 			}
 		})
 	}

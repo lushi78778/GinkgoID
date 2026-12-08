@@ -1,28 +1,53 @@
 {{define "content"}}
-<h1>注册 GinkgoID 账号</h1>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
-{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+<section class="narrow panel space-y-5" aria-labelledby="register-title">
+  <header class="space-y-2">
+    <h1 id="register-title" class="page-title">注册 GinkgoID 账号</h1>
+    <p class="muted">验证邮箱后即可设置用户名和密码。</p>
+  </header>
+  <ol class="grid grid-cols-2 gap-4" aria-label="注册进度">
+    <li class="step"{{if not .EmailChallenge}} aria-current="step"{{end}}>获取验证码</li>
+    <li class="step"{{if .EmailChallenge}} aria-current="step"{{end}}>验证并建号</li>
+  </ol>
+  {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
 
-<h2>第一步：获取邮箱验证码</h2>
-<p class="muted">注册前须验证邮箱。验证邮件由受托邮件服务投递，邮箱地址仅用于本服务准入，不会自动提供给接入站点。</p>
-<form method="post" action="/register/email">
-  <input type="hidden" name="csrf" value="{{.EmailCSRF}}">
-  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-  <label>邮箱地址 <input type="email" name="email" autocomplete="email" required></label>
-  <button type="submit" class="secondary">发送验证码</button>
-</form>
+  {{if .EmailChallenge}}<details class="panel-muted"><summary class="text-sm font-medium text-brand">重发验证码或更换邮箱</summary>{{end}}
+  <form class="space-y-3{{if .EmailChallenge}} mt-3{{end}}" method="post" action="/register/email">
+    <input type="hidden" name="csrf" value="{{.EmailCSRF}}">
+    {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+    <label class="field">邮箱地址
+      <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="register-email-help" required>
+    </label>
+    <p id="register-email-help" class="muted">验证邮件由受托邮件服务投递。邮箱用于 GinkgoID 账号验证。</p>
+    <button type="submit" class="btn {{if .EmailChallenge}}btn-secondary{{else}}btn-primary{{end}}">发送验证码</button>
+  </form>
+  {{if .EmailChallenge}}</details>{{end}}
 
-<hr>
-<h2>第二步：填写账号信息</h2>
-<form method="post" action="/register">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-  <label>邮箱挑战句柄 <input type="text" name="email_challenge" value="{{.EmailChallenge}}" required></label>
-  <label>8 位邮箱验证码 <input type="text" name="email_code" autocomplete="one-time-code" required></label>
-  <label>用户名（3–32 位 ASCII 字母数字） <input type="text" name="username" autocomplete="username" required></label>
-  <label>密码（至少 12 个字符，不超过 72 字节） <input type="password" name="password" autocomplete="new-password" required></label>
-  <label><input type="checkbox" name="accept_terms" value="on" required> 我已阅读并同意<a href="/terms" target="_blank" rel="noopener noreferrer">账号服务协议</a>与<a href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a></label>
-  <label><input type="checkbox" name="age_confirm" value="on" required> 我确认已年满 14 周岁</label>
-  <button type="submit">完成注册</button>
-</form>
+  {{if .EmailChallenge}}
+  <form class="space-y-4" method="post" action="/register">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+    <input type="hidden" name="email_challenge" value="{{.EmailChallenge}}">
+    <label class="field">8 位邮箱验证码
+      <input type="text" name="email_code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required>
+    </label>
+    <label class="field">用户名
+      <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" aria-describedby="register-name-help" required>
+      <span class="field-help" id="register-name-help">3–32 位 ASCII 字母或数字。</span>
+    </label>
+    <div class="field" data-password-control>
+      <label for="register-password">密码</label>
+      <div class="field-password">
+        <input id="register-password" type="password" name="password" autocomplete="new-password" aria-describedby="register-password-help" required>
+        <button class="btn btn-secondary" type="button" aria-controls="register-password" aria-pressed="false" hidden>显示</button>
+      </div>
+      <p id="register-password-help" class="field-help">至少 12 个字符，不超过 72 字节。</p>
+    </div>
+    <label class="check"><input type="checkbox" name="accept_terms" value="on" required><span>我已阅读并同意<a class="link" href="/terms" target="_blank" rel="noopener noreferrer">账号服务协议</a>和<a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a>。</span></label>
+    <label class="check"><input type="checkbox" name="age_confirm" value="on" required><span>我确认已年满 14 周岁。</span></label>
+    <button type="submit" class="btn btn-primary w-full">完成注册</button>
+  </form>
+  {{end}}
+  <p class="muted text-center">已有账号？<a class="link" href="/login{{if .Tx}}?tx={{.Tx}}{{end}}">返回登录</a></p>
+</section>
 {{end}}

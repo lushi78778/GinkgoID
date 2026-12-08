@@ -1,27 +1,38 @@
 {{define "content"}}
-<h1>授权确认</h1>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
-<p>应用 <strong>{{.Flow.ClientName}}</strong> 请求使用您的 GinkgoID 账号登录。</p>
-{{if .Flow.ClientPurpose}}<p>使用目的：{{.Flow.ClientPurpose}}</p>{{end}}
-{{if .Flow.ClientContact}}<p>联系渠道：{{.Flow.ClientContact}}</p>{{end}}
-{{if .Flow.ClientPrivacyURL}}<p>接收方隐私规则：<a href="{{.Flow.ClientPrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.Flow.ClientPrivacyURL}}</a></p>{{end}}
-{{if .Flow.SeparateHandler}}
-  <p class="notice">该站点为独立个人信息处理者。点击“允许”即表示您单独同意向该接收方提供下列字段。</p>
-{{end}}
-<p>本次将提供的在线范围：<code>{{.Flow.OnlineScope}}</code>（包含账号不可变标识 <code>sub</code>、认证时间；若含 <code>profile</code> 则提供当前用户名）。邮箱地址不会提供给该站点。</p>
-
-<form method="post" action="/consent">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="tx" value="{{.Flow.Tx}}">
-  <input type="hidden" name="snapshot_notice_version" value="{{.Flow.NoticeVersion}}">
-  <input type="hidden" name="snapshot_policy_version" value="{{.Flow.PolicyVersion}}">
-  <input type="hidden" name="snapshot_revision" value="{{.Flow.ConsentRevision}}">
-  <input type="hidden" name="snapshot_scope" value="{{.Flow.RequestedScope}}">
-  {{if .Flow.OfferOffline}}
-    {{/* 离线访问选项默认不勾选，由用户主动选择。 */}}
-    <label><input type="checkbox" name="offline_decision" value="allow"> 允许该站点在您离线时持续刷新访问凭据（<code>offline_access</code>）</label>
+<section class="narrow panel space-y-5" aria-labelledby="consent-title">
+  <header class="space-y-2">
+    <h1 id="consent-title" class="page-title">授权确认</h1>
+    <p class="break-words text-muted"><strong class="text-ink">{{.Flow.ClientName}}</strong> 请求使用你的 GinkgoID 账号登录。</p>
+  </header>
+  {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  <div class="panel-muted space-y-2">
+    <h2 class="section-title">将提供的信息</h2>
+    <p class="text-sm leading-relaxed">在线范围 <code>{{.Flow.OnlineScope}}</code>。包含账号标识 <code>sub</code> 和认证时间，若含 <code>profile</code> 还会提供当前用户名。邮箱地址不会提供给该站点。</p>
+  </div>
+  {{if or .Flow.ClientPurpose .Flow.ClientContact .Flow.ClientPrivacyURL}}
+  <dl class="details-grid">
+    {{if .Flow.ClientPurpose}}<div><dt>使用目的</dt><dd>{{.Flow.ClientPurpose}}</dd></div>{{end}}
+    {{if .Flow.ClientContact}}<div><dt>联系渠道</dt><dd>{{.Flow.ClientContact}}</dd></div>{{end}}
+    {{if .Flow.ClientPrivacyURL}}<div class="sm:col-span-2"><dt>接收方隐私规则</dt><dd><a class="link" href="{{.Flow.ClientPrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.Flow.ClientPrivacyURL}}</a></dd></div>{{end}}
+  </dl>
   {{end}}
-  <button type="submit" name="decision" value="allow">允许授权</button>
-  <button type="submit" name="decision" value="deny" class="secondary">拒绝</button>
-</form>
+  {{if .Flow.SeparateHandler}}
+    <p class="notice">该站点为独立个人信息处理者。点击「允许授权」即表示同意向该接收方提供以上信息。</p>
+  {{end}}
+  <form class="space-y-4" method="post" action="/consent">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="tx" value="{{.Flow.Tx}}">
+    <input type="hidden" name="snapshot_notice_version" value="{{.Flow.NoticeVersion}}">
+    <input type="hidden" name="snapshot_policy_version" value="{{.Flow.PolicyVersion}}">
+    <input type="hidden" name="snapshot_revision" value="{{.Flow.ConsentRevision}}">
+    <input type="hidden" name="snapshot_scope" value="{{.Flow.RequestedScope}}">
+    {{if .Flow.OfferOffline}}
+      <label class="check panel-muted"><input type="checkbox" name="offline_decision" value="allow"><span>允许该站点在你离线时刷新访问凭据（<code>offline_access</code>）。</span></label>
+    {{end}}
+    <div class="button-row">
+      <button type="submit" name="decision" value="allow" class="btn btn-primary grow">允许授权</button>
+      <button type="submit" name="decision" value="deny" class="btn btn-secondary grow">拒绝</button>
+    </div>
+  </form>
+</section>
 {{end}}

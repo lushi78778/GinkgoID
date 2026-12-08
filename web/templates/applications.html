@@ -1,0 +1,127 @@
+{{define "content"}}
+<header class="row-between mb-6 sm:mb-8">
+  <div class="min-w-0 space-y-2">
+    <h1 class="page-title">我的接入申请</h1>
+    <p class="muted">验证域名后提交审核，获批后在这里领取客户端凭据。</p>
+  </div>
+  <div class="button-row">
+    <a class="btn btn-secondary" href="/account">返回我的账户</a>
+    <a class="btn btn-primary" href="#application-form">申请接入</a>
+  </div>
+</header>
+
+<div class="grid items-start gap-5 lg:grid-cols-[0.95fr_1.25fr]">
+  <section class="min-w-0 space-y-4" aria-labelledby="requests-title">
+    <h2 id="requests-title" class="section-title">我的申请</h2>
+    {{range .Apps}}
+    <article class="panel space-y-4">
+      <header class="row-between">
+        <div class="min-w-0">
+          <h3 class="section-title">{{.Name}}</h3>
+          <p class="muted mt-1"><code>{{.Domain}}</code></p>
+        </div>
+        {{if .ClientDisabled}}<span class="status status-red">已停用</span>
+        {{else if eq .Status "approved"}}<span class="status status-green">已批准</span>
+        {{else if eq .Status "rejected"}}<span class="status status-red">未通过</span>
+        {{else if .SubmittedAt}}<span class="status status-amber">待审核</span>
+        {{else if .DNSVerifiedAt}}<span class="status status-green">DNS 已通过，待提交</span>
+        {{else}}<span class="status status-amber">待核验域名</span>{{end}}
+      </header>
+      {{if .ReviewNote}}<p class="notice">审核意见：{{.ReviewNote}}</p>{{end}}
+      {{if and (eq .Status "pending") (not .DNSVerifiedAt)}}
+        <p class="muted">在域名的 DNS 设置中添加下面的 TXT 记录。记录生效后，点击验证。</p>
+        <dl class="space-y-3">
+          <div>
+            <dt class="muted mb-1">记录名</dt>
+            <dd class="copy-row code-box" data-copy-group>
+              <code id="dns-name-{{.ID}}">{{.DNSRecordName}}</code>
+              <button class="btn btn-secondary btn-small" type="button" data-copy="dns-name-{{.ID}}" aria-label="复制 DNS 记录名" hidden>复制</button>
+              <span class="sr-only" role="status"></span>
+            </dd>
+          </div>
+          <div>
+            <dt class="muted mb-1">记录值</dt>
+            <dd class="copy-row code-box" data-copy-group>
+              <code id="dns-value-{{.ID}}">{{.DNSRecordValue}}</code>
+              <button class="btn btn-secondary btn-small" type="button" data-copy="dns-value-{{.ID}}" aria-label="复制 DNS 记录值" hidden>复制</button>
+              <span class="sr-only" role="status"></span>
+            </dd>
+          </div>
+        </dl>
+        <form method="post" action="/account/apps/{{.ID}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="btn btn-primary" type="submit" name="action" value="verify_dns">验证 DNS</button>
+        </form>
+      {{else if and (eq .Status "pending") (not .SubmittedAt)}}
+        <form method="post" action="/account/apps/{{.ID}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="btn btn-primary" type="submit" name="action" value="submit_for_review">提交审核</button>
+        </form>
+      {{end}}
+      {{if eq .Status "approved"}}
+        {{if .ClientID}}
+        <div class="copy-row code-box" data-copy-group>
+          <p><span class="muted block">Client ID</span><code id="app-client-{{.ID}}">{{.ClientID}}</code></p>
+          <button class="btn btn-secondary btn-small" type="button" data-copy="app-client-{{.ID}}" aria-label="复制 Client ID" hidden>复制</button>
+          <span class="sr-only" role="status"></span>
+        </div>
+        {{end}}
+        {{if not .ClientDisabled}}
+        <form class="space-y-3" method="post" action="/account/apps/{{.ID}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field">当前密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+          <div class="button-row">
+            {{if .ClientID}}
+              <button class="btn btn-secondary" type="submit" name="action" value="rotate" data-confirm="轮换密钥后，旧密钥将立即失效。确认继续？">轮换客户端密钥</button>
+              <button class="btn btn-danger" type="submit" name="action" value="disable" data-confirm="停用应用会撤销已有授权。确认停用？">停用应用并撤销授权</button>
+            {{else}}
+              <button class="btn btn-primary" type="submit" name="action" value="claim">启用应用并领取凭据</button>
+            {{end}}
+          </div>
+        </form>
+        {{end}}
+      {{end}}
+    </article>
+    {{else}}
+    <p class="empty">暂无接入申请。可以先填写站点资料，保存后会获得 DNS TXT 核验记录。</p>
+    {{end}}
+  </section>
+
+  <section class="panel space-y-5" id="application-form" aria-labelledby="new-application-title">
+    <h2 class="section-title" id="new-application-title">申请接入</h2>
+    <form class="space-y-5" method="post" action="/account/apps">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <fieldset class="space-y-3">
+        <legend class="font-semibold">网站与负责人</legend>
+        <div class="form-grid">
+          <label class="field">网站名称 <input name="name" maxlength="128" required></label>
+          <label class="field">完整域名 <input name="domain" placeholder="app.example.com" autocapitalize="none" spellcheck="false" maxlength="236" aria-describedby="domain-help" required></label>
+          <p id="domain-help" class="muted sm:col-span-2">每份申请只对应一个域名。子域名单独申请，回调地址必须使用同一域名。</p>
+          <label class="field">负责人姓名 <input name="responsible_name" maxlength="128" required></label>
+          <label class="field">公开联系渠道 <input name="contact" maxlength="256" required></label>
+          <label class="field">ICP备案号 <input name="icp_record_number" maxlength="128" required></label>
+          <label class="field">公安联网备案号 <input name="psb_record_number" maxlength="128" required></label>
+        </div>
+      </fieldset>
+      <fieldset class="space-y-3">
+        <legend class="font-semibold">信息处理与授权</legend>
+        <div class="form-grid">
+          <label class="field sm:col-span-2">信息处理地址 <textarea name="processing_address" rows="2" maxlength="512" required></textarea></label>
+          <label class="field sm:col-span-2">个人信息处理规则链接 <input type="url" name="privacy_policy_url" autocapitalize="none" spellcheck="false" maxlength="2048" required></label>
+          <label class="field sm:col-span-2">HTTPS 回调地址（每行一条） <textarea name="redirect_uris" rows="3" autocapitalize="none" spellcheck="false" required></textarea></label>
+          <label class="field sm:col-span-2">接入用途 <textarea name="purpose" rows="2" maxlength="512" required></textarea></label>
+          <div class="field sm:col-span-2">
+            <label for="application-scope">权限范围</label>
+            <select id="application-scope" name="scope" required>
+              <option value="openid">账号标识和认证时间（openid）</option>
+              <option value="openid profile">账号标识、认证时间和用户名（openid profile）</option>
+            </select>
+          </div>
+        </div>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="separate_handler"><span>网站是独立个人信息处理者</span></label>
+      <button class="btn btn-primary" type="submit">保存并获取 TXT 核验记录</button>
+    </form>
+  </section>
+</div>
+{{end}}

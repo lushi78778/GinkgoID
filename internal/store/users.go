@@ -69,12 +69,12 @@ func (s *Store) ReserveUsername(ctx context.Context, keyVersion string, username
 
 // UserByUsername 按规范化用户名读取认证字段，未找到返回 ErrNotFound。
 func (s *Store) UserByUsername(ctx context.Context, username string) (model.User, error) {
-	const q = `SELECT id, subject, username, password_hash, is_admin, disabled_at FROM users WHERE username = :username`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, disabled_at FROM users WHERE username = :username`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("username", username)).Scan(
-		&u.ID, &u.Subject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -89,12 +89,12 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (model.User
 
 // UserByID 按内部 ID 读取账户公开字段与当前角色（不含密码摘要），未找到返回 ErrNotFound。
 func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, username, is_admin, disabled_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, disabled_at, created_at FROM users WHERE id = :id`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.Username, &isAdmin, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &disabled, &u.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -109,12 +109,12 @@ func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
 
 // UserAuthByID 按内部 ID 读取含密码摘要的账户记录，仅用于当前密码校验路径。
 func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, username, password_hash, is_admin, disabled_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, disabled_at FROM users WHERE id = :id`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -129,12 +129,12 @@ func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) 
 
 // UserBySubject 按不可变公开 subject 读取账户状态，未找到返回 ErrNotFound。
 func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, error) {
-	const q = `SELECT id, subject, username, is_admin, disabled_at FROM users WHERE subject = :subject`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, disabled_at FROM users WHERE subject = :subject`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("subject", subject)).Scan(
-		&u.ID, &u.Subject, &u.Username, &isAdmin, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -147,9 +147,9 @@ func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, 
 	return u, nil
 }
 
-// ListUserIdentities 列出全部账户的内部 ID、公开 subject 和用户名，供备份恢复重放匹配 subject_mac。
+// ListUserIdentities 列出全部账户的内部 ID、隐私证据标识和用户名，供备份恢复重放匹配 subject_mac。
 func (s *Store) ListUserIdentities(ctx context.Context) ([]model.UserIdentity, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id, subject, username FROM users ORDER BY id`)
+	rows, err := s.exec.QueryContext(ctx, `SELECT id, COALESCE(legacy_subject, subject), username FROM users ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("列出用户标识: %w", err)
 	}
@@ -159,7 +159,7 @@ func (s *Store) ListUserIdentities(ctx context.Context) ([]model.UserIdentity, e
 	var out []model.UserIdentity
 	for rows.Next() {
 		var item model.UserIdentity
-		if err := rows.Scan(&item.ID, &item.Subject, &item.Username); err != nil {
+		if err := rows.Scan(&item.ID, &item.PrivacySubject, &item.Username); err != nil {
 			return nil, fmt.Errorf("扫描用户标识: %w", err)
 		}
 		out = append(out, item)

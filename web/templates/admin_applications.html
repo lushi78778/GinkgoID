@@ -1,0 +1,60 @@
+{{define "content"}}
+<header class="row-between mb-6 sm:mb-8">
+  <div class="min-w-0 space-y-2">
+    <h1 class="page-title">应用接入审核</h1>
+    <p class="muted">查看已完成 DNS 核验且已提交的申请。</p>
+  </div>
+  <div class="button-row">
+    <a class="btn btn-secondary" href="/admin/clients">返回 RP 管理</a>
+    <a class="btn btn-secondary" href="/admin/reauth">重新确认管理员密码</a>
+  </div>
+</header>
+<div class="space-y-4">
+{{range .Apps}}
+<details class="panel"{{if eq .Status "pending"}} open{{end}}>
+  <summary class="rounded-lg font-semibold">
+    <span class="break-words">{{.Name}}</span>
+    <code class="mx-2 font-normal text-muted">{{.Domain}}</code>
+    {{if eq .Status "approved"}}<span class="status status-green">已批准</span>
+    {{else if eq .Status "rejected"}}<span class="status status-red">未通过</span>
+    {{else}}<span class="status status-amber">待审核</span>{{end}}
+  </summary>
+  <div class="mt-5 grid gap-5 xl:grid-cols-[1.3fr_1fr]">
+    <dl class="details-grid min-w-0">
+      <div><dt>负责人姓名</dt><dd>{{.ResponsibleName}}</dd></div>
+      <div><dt>ICP备案号</dt><dd>{{.ICPRecordNumber}}</dd></div>
+      <div><dt>公安联网备案号</dt><dd>{{.PSBRecordNumber}}</dd></div>
+      <div><dt>信息处理地址</dt><dd>{{.ProcessingAddress}}</dd></div>
+      <div><dt>联系渠道</dt><dd>{{.Contact}}</dd></div>
+      <div><dt>权限范围</dt><dd><code>{{.Scope}}</code></dd></div>
+      <div class="sm:col-span-2"><dt>个人信息处理规则</dt><dd>{{.PrivacyPolicyURL}}</dd></div>
+      <div class="sm:col-span-2"><dt>HTTPS 回调地址</dt><dd>{{range .RedirectURIs}}<div><code>{{.}}</code></div>{{end}}</dd></div>
+      <div class="sm:col-span-2"><dt>接入用途</dt><dd>{{.Purpose}}</dd></div>
+      <div><dt>独立个人信息处理者</dt><dd>{{if .SeparateHandler}}是{{else}}否{{end}}</dd></div>
+    </dl>
+
+    {{if eq .Status "pending"}}
+    <form class="panel-muted space-y-4" method="post" action="/admin/applications/{{.ID}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">审核意见（拒绝时必填）
+        <textarea name="note" rows="2" maxlength="512" data-required-on="rejected" data-required-message="拒绝接入时请填写审核意见。"></textarea>
+      </label>
+      <label class="check"><input type="checkbox" name="information_checked" data-required-on="approved" data-required-message="批准前请核对负责人、备案与信息处理地址。"><span>已核对负责人、备案与信息处理地址</span></label>
+      <div class="button-row">
+        <button class="btn btn-primary" type="submit" name="decision" value="approved">批准接入</button>
+        <button class="btn btn-secondary" type="submit" name="decision" value="rejected">拒绝接入</button>
+      </div>
+    </form>
+    {{else}}
+    <div class="space-y-4">
+      {{if .ReviewNote}}<p class="notice">审核意见：{{.ReviewNote}}</p>{{end}}
+      {{if .ClientID}}<a class="btn btn-secondary" href="/admin/clients/{{.ClientID}}">查看客户端</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+</details>
+{{else}}
+<p class="empty">暂无待审核或已处理的申请。</p>
+{{end}}
+</div>
+{{end}}

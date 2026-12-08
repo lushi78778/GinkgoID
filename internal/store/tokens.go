@@ -46,7 +46,7 @@ func (s *Store) InsertCode(ctx context.Context, code model.AuthorizationCode) er
 func (s *Store) CodeByHash(ctx context.Context, hash [32]byte) (model.CodeGrant, error) {
 	const q = `SELECT c.id, c.client_id, c.user_id, c.session_id, c.redirect_uri, c.scope, c.nonce,
 		c.code_challenge, c.offline_consent_event_id, c.auth_time, c.created_at, c.expires_at,
-		c.used_at, c.invalidated_at, u.subject, u.disabled_at
+		c.used_at, c.invalidated_at, u.subject, COALESCE(u.legacy_subject, u.subject), u.disabled_at
 		FROM authorization_codes c JOIN users u ON u.id = c.user_id
 		WHERE c.code_hash = :hash`
 	var g model.CodeGrant
@@ -55,7 +55,7 @@ func (s *Store) CodeByHash(ctx context.Context, hash [32]byte) (model.CodeGrant,
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&g.ID, &g.ClientID, &g.UserID, &g.SessionID, &g.RedirectURI, &g.Scope, &g.Nonce,
 		&g.CodeChallenge, &offlineEventID, &g.AuthTime, &g.CreatedAt, &g.ExpiresAt,
-		&used, &invalidated, &g.Subject, &userDisabled,
+		&used, &invalidated, &g.Subject, &g.PrivacySubject, &userDisabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.CodeGrant{}, ErrNotFound

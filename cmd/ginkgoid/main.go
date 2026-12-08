@@ -145,6 +145,8 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 		PSBRecordNumber:      cfg.PSBRecordNumber,
 		TermsVersion:         cfg.TermsVersion,
 		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+		PrivacyController:    cfg.PrivacyController,
+		PrivacyContactEmail:  cfg.PrivacyContactEmail,
 		AllowRegistration:    cfg.AllowRegistration,
 		EnableOfflineAccess:  cfg.EnableOfflineAccess,
 		TrustedProxyCIDRs:    cfg.TrustedProxyCIDRs,
@@ -425,14 +427,35 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 }
 
 func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdout io.Writer) error {
-	if len(args) != 1 || args[0] != "invalidate-credentials" {
-		return errors.New("maintenance 仅支持 invalidate-credentials 子命令")
+	if len(args) == 0 || (args[0] != "invalidate-credentials" && args[0] != "migrate-test-subject") {
+		return errors.New("maintenance 支持 invalidate-credentials 或 migrate-test-subject 子命令")
+	}
+	var username string
+	if args[0] == "migrate-test-subject" {
+		fs := flag.NewFlagSet("maintenance migrate-test-subject", flag.ContinueOnError)
+		fs.StringVar(&username, "username", "", "待迁移的既有测试账号用户名")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if username == "" || fs.NArg() != 0 {
+			return errors.New("请用 --username 指定一个已有测试账号")
+		}
+	} else if len(args) != 1 {
+		return errors.New("invalidate-credentials 不接收参数")
 	}
 	st, svcs, err := openCLIServices(ctx, lookup)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close(context.Background()) }()
+	if args[0] == "migrate-test-subject" {
+		subject, err := svcs.Account.MigrateTestSubject(ctx, username)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "测试账号当前 subject=%s。\n", subject)
+		return nil
+	}
 
 	if err := svcs.Maintenance.InvalidateCredentials(ctx); err != nil {
 		return err

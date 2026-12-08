@@ -182,6 +182,9 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 			}
 		}
 		if in.RedirectURIs != nil {
+			if c.VerifiedDomain != "" && !redirectsMatchDomain(*in.RedirectURIs, c.VerifiedDomain) {
+				return ErrInvalidInput
+			}
 			c.RedirectURIs = append([]string(nil), (*in.RedirectURIs)...)
 		}
 		if in.Purpose != nil {
@@ -242,6 +245,16 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 	return clientToView(updated), nil
 }
 
+func redirectsMatchDomain(uris []string, domain string) bool {
+	for _, raw := range uris {
+		u, err := url.Parse(raw)
+		if err != nil || !strings.EqualFold(u.Hostname(), domain) {
+			return false
+		}
+	}
+	return true
+}
+
 // RotateClientSecret 事务更新 RP 的 secret 摘要并在提交后返回新明文，旧 secret 立即失效。
 func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor, id string) (ClientCreated, error) {
 	newSecret, err := s.rt.randBase64URL(32)
@@ -265,10 +278,8 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 		if c.DisabledAt != nil {
 			return ErrClientDisabled
 		}
-		c.SecretHash = model.HashCredential(newSecret)
-		c.UpdatedAt = now
-		if n, err := tx.UpdateClient(ctx, c); err != nil || n != 1 {
-			return errors.New("轮换 RP secret 失败")
+		if err := setClientSecretInTx(ctx, tx, &c, newSecret, now); err != nil {
+			return err
 		}
 		updated = c
 		s.rt.opts.Logger.Info("审计: 管理员轮换 RP 密钥", "admin_id", adminUser.ID, "client_id", c.ID)
@@ -299,12 +310,7 @@ func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id 
 		if c.DisabledAt != nil {
 			return ErrClientDisabled
 		}
-		c.DisabledAt = &now
-		c.UpdatedAt = now
-		if n, err := tx.UpdateClient(ctx, c); err != nil || n != 1 {
-			return errors.New("停用 RP 失败")
-		}
-		if err := revokeClientAuthorizationsInTx(ctx, tx, c.ID, now); err != nil {
+		if err := disableClientInTx(ctx, tx, &c, now); err != nil {
 			return err
 		}
 		updated = c
@@ -315,6 +321,24 @@ func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id 
 		return ClientView{}, err
 	}
 	return clientToView(updated), nil
+}
+
+func setClientSecretInTx(ctx context.Context, tx *store.Store, c *model.Client, secret string, now int64) error {
+	c.SecretHash = model.HashCredential(secret)
+	c.UpdatedAt = now
+	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+		return errors.New("轮换 RP secret 失败")
+	}
+	return nil
+}
+
+func disableClientInTx(ctx context.Context, tx *store.Store, c *model.Client, now int64) error {
+	c.DisabledAt = &now
+	c.UpdatedAt = now
+	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+		return errors.New("停用 RP 失败")
+	}
+	return revokeClientAuthorizationsInTx(ctx, tx, c.ID, now)
 }
 
 func revokeClientAuthorizationsInTx(ctx context.Context, tx *store.Store, clientID string, now int64) error {

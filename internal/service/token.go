@@ -322,7 +322,7 @@ func (s *TokenService) verifyOfflineConsentInTx(ctx context.Context, tx *store.S
 	var eventID [16]byte
 	copy(eventID[:], grant.OfflineConsentEventID)
 	for ver, key := range s.rt.opts.PrivacyKeys.Keys {
-		subMAC := model.DerivePrivacyMAC(key, purposeConsentSubject, grant.Subject)
+		subMAC := model.DerivePrivacyMAC(key, purposeConsentSubject, grant.PrivacySubject)
 		ok, err := tx.HasValidOfflineConsentEvent(ctx, eventID, grant.ClientID, ver, subMAC, now)
 		if err == nil && ok {
 			return true

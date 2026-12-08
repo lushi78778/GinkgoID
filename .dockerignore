@@ -7,3 +7,4 @@ privacy-state/
 backups/
 *.db
 *.db-*
+node_modules/

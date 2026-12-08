@@ -44,10 +44,6 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 	if err != nil {
 		return err
 	}
-	subject, err := s.rt.randBase64URL(16)
-	if err != nil {
-		return err
-	}
 	bindingID, err := s.rt.randBytes16()
 	if err != nil {
 		return err
@@ -112,6 +108,10 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 			return ErrInvalidInput
 		}
 
+		subject, err := s.allocateSubject(ctx, tx)
+		if err != nil {
+			return err
+		}
 		userID, err := tx.CreateUser(ctx, model.User{
 			Subject:         subject,
 			Username:        username,
@@ -203,6 +203,10 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	}
 
 	var res SessionResult
+	var loginIP string
+	if in.ClientIP.IsValid() {
+		loginIP = in.ClientIP.Unmap().WithZone("").String()
+	}
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
 		browser, err := tx.BrowserByHash(ctx, model.HashCredential(in.BrowserCredential))
@@ -292,7 +296,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 					BrowserExpiresAt:  browser.ExpiresAt,
 					HasVerifiedEmail:  true,
 				}
-				return nil
+				return tx.RecordLogin(ctx, fresh.ID, now, loginIP)
 			}
 		}
 
@@ -373,7 +377,10 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			NewCredential:     newSessCred,
 			HasVerifiedEmail:  hasEmail,
 		}
-		return nil
+		if setupOnly {
+			return nil
+		}
+		return tx.RecordLogin(ctx, fresh.ID, now, loginIP)
 	})
 	if err != nil {
 		return SessionResult{}, err
@@ -532,10 +539,6 @@ func (s *AccountService) BootstrapAdmin(ctx context.Context, in BootstrapInput) 
 	if err != nil {
 		return err
 	}
-	subject, err := s.rt.randBase64URL(16)
-	if err != nil {
-		return err
-	}
 	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
 		exists, err := tx.AdminExists(ctx)
@@ -551,6 +554,10 @@ func (s *AccountService) BootstrapAdmin(ctx context.Context, in BootstrapInput) 
 		}
 		if reserved {
 			return ErrUsernameUnavailable
+		}
+		subject, err := s.allocateSubject(ctx, tx)
+		if err != nil {
+			return err
 		}
 		_, err = tx.CreateUser(ctx, model.User{
 			Subject:         subject,
@@ -581,10 +588,7 @@ func (s *AccountService) CreateUser(ctx context.Context, in CreateUserInput) (st
 	if err != nil {
 		return "", err
 	}
-	subject, err := s.rt.randBase64URL(16)
-	if err != nil {
-		return "", err
-	}
+	var subject string
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
 		reserved, err := s.rt.isUsernameReserved(ctx, tx, username, now)
@@ -593,6 +597,10 @@ func (s *AccountService) CreateUser(ctx context.Context, in CreateUserInput) (st
 		}
 		if reserved {
 			return ErrUsernameUnavailable
+		}
+		subject, err = s.allocateSubject(ctx, tx)
+		if err != nil {
+			return err
 		}
 		_, err = tx.CreateUser(ctx, model.User{
 			Subject:         subject,
@@ -754,7 +762,7 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 		}
 	}
 
-	subVer, subMAC := s.rt.journalSubjectMAC(u.Subject)
+	subVer, subMAC := s.rt.journalSubjectMAC(u.PrivacySubject)
 	unVer, unMACBytes := s.rt.usernameMACActive(u.Username)
 	entry := model.PrivacyJournalEntry{
 		ActionID:           "user_delete:" + in.RequestID,
@@ -795,10 +803,13 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 			return err
 		}
 		for ver, key := range s.rt.opts.PrivacyKeys.Keys {
-			cmac := model.DerivePrivacyMAC(key, purposeConsentSubject, target.Subject)
+			cmac := model.DerivePrivacyMAC(key, purposeConsentSubject, target.PrivacySubject)
 			if _, err := tx.DeleteUserConsentEvents(ctx, ver, cmac, txNow); err != nil {
 				return err
 			}
+		}
+		if err := disableOwnedClientsInTx(ctx, tx, target.ID, txNow); err != nil {
+			return err
 		}
 		return tx.DeleteUser(ctx, target.ID)
 	}); err != nil {

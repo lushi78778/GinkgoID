@@ -65,6 +65,9 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	if err != nil || !slices.Contains(rawScopes, "openid") {
 		return redirectErrorStep(in.RedirectURI, in.State, "invalid_scope", "scope 格式错误或缺少 openid"), nil
 	}
+	if client.AuthorizedScope != "" && !model.IsScopeSubset(in.Scope, client.AuthorizedScope) {
+		return redirectErrorStep(in.RedirectURI, in.State, "invalid_scope", "请求超出应用获批的授权范围"), nil
+	}
 	if in.CodeChallengeMethod != "S256" || !oidc.ValidateCodeChallenge(in.CodeChallenge) {
 		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "必须使用合法的 PKCE S256 code_challenge"), nil
 	}
@@ -320,7 +323,7 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 			return err
 		}
 		if client.SeparateHandler {
-			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.Subject, client, onlineScope, txNow); err != nil {
+			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.PrivacySubject, client, onlineScope, txNow); err != nil {
 				return err
 			}
 		}
@@ -508,11 +511,11 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 		if s.rt.opts.EnableOfflineAccess && model.HasScope(flow.Scope, "offline_access") && in.OfflineDecision == "allow" {
 			grantedScope = model.MergeScopes(onlineScope, "offline_access")
 			offlineEventRef = offlineEventID[:]
-			if err := s.insertRPOfflineEvent(ctx, tx, offlineEventID, user.Subject, client, grantedScope, now); err != nil {
+			if err := s.insertRPOfflineEvent(ctx, tx, offlineEventID, user.PrivacySubject, client, grantedScope, now); err != nil {
 				return err
 			}
 		}
-		if err := s.insertRPOnlineEvent(ctx, tx, onlineEventID, user.Subject, client, onlineScope, now); err != nil {
+		if err := s.insertRPOnlineEvent(ctx, tx, onlineEventID, user.PrivacySubject, client, onlineScope, now); err != nil {
 			return err
 		}
 
@@ -651,7 +654,7 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 			return err
 		}
 
-		keyVer, subMAC := s.rt.subjectMACActive(user.Subject)
+		keyVer, subMAC := s.rt.subjectMACActive(user.PrivacySubject)
 		cid := client.ID
 		nver := client.NoticeVersion
 		var reqID *string
@@ -709,7 +712,7 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, client model
 		}
 		// §9.4：向独立处理者 RP 复用已有在线同意签码时，同步写入当次提供记录以覆盖最近提供后 3 年。
 		if client.SeparateHandler {
-			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.Subject, client, scope, now); err != nil {
+			if err := s.insertRPOnlineEvent(ctx, tx, eventID, user.PrivacySubject, client, scope, now); err != nil {
 				return err
 			}
 		}

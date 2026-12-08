@@ -14,7 +14,7 @@ import (
 func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error) {
 	const q = `SELECT c.id, c.name, c.secret_hash, c.redirect_uris_json, c.purpose, c.contact,
 		c.privacy_policy_url, c.separate_handler, c.notice_version, c.created_at, c.updated_at, c.disabled_at,
-		COALESCE(p.domains_json, '[]')
+		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain
 		FROM clients c LEFT JOIN client_email_policies p ON p.client_id = c.id
 		WHERE c.id = :id`
 	var c model.Client
@@ -24,7 +24,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error)
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
 		&c.ID, &c.Name, &secretBytes, &urisJSON, &c.Purpose, &c.Contact,
-		&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON,
+		&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Client{}, ErrNotFound
@@ -48,7 +48,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error)
 func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 	const q = `SELECT c.id, c.name, c.redirect_uris_json, c.purpose, c.contact,
 		c.privacy_policy_url, c.separate_handler, c.notice_version, c.created_at, c.updated_at, c.disabled_at,
-		COALESCE(p.domains_json, '[]')
+		COALESCE(p.domains_json, '[]'), c.authorized_scope, c.verified_domain
 		FROM clients c LEFT JOIN client_email_policies p ON p.client_id = c.id
 		ORDER BY c.created_at DESC, c.id`
 	rows, err := s.exec.QueryContext(ctx, q)
@@ -66,7 +66,7 @@ func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 		var disabled sql.NullInt64
 		if err := rows.Scan(
 			&c.ID, &c.Name, &urisJSON, &c.Purpose, &c.Contact,
-			&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON,
+			&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain,
 		); err != nil {
 			return nil, fmt.Errorf("扫描 RP 列表: %w", err)
 		}
@@ -94,10 +94,10 @@ func (s *Store) InsertClient(ctx context.Context, client model.Client) error {
 	}
 	const q = `INSERT INTO clients(
 		id, name, secret_hash, redirect_uris_json, purpose, contact, privacy_policy_url,
-		separate_handler, created_at, updated_at
+		separate_handler, authorized_scope, verified_domain, created_at, updated_at
 	) VALUES (
 		:id, :name, :secret_hash, :redirect_uris_json, :purpose, :contact, :privacy_policy_url,
-		:separate_handler, :now, :now
+		:separate_handler, :authorized_scope, :verified_domain, :now, :now
 	)`
 	res, err := s.exec.ExecContext(ctx, q,
 		sql.Named("id", client.ID),
@@ -108,6 +108,8 @@ func (s *Store) InsertClient(ctx context.Context, client model.Client) error {
 		sql.Named("contact", client.Contact),
 		sql.Named("privacy_policy_url", client.PrivacyPolicyURL),
 		sql.Named("separate_handler", boolToInt(client.SeparateHandler)),
+		sql.Named("authorized_scope", client.AuthorizedScope),
+		sql.Named("verified_domain", client.VerifiedDomain),
 		sql.Named("now", client.CreatedAt),
 	)
 	if isUniqueConstraintErr(err) {

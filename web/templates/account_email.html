@@ -1,37 +1,55 @@
 {{define "content"}}
-<h1>邮箱验证与管理</h1>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
-{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
-{{if .Email.Bound}}
-  <p>当前已验证邮箱：<strong>{{.Email.MaskedAddr}}</strong>。更换邮箱将撤销全部浏览器的现有会话与站点令牌。</p>
-{{else}}
-  <p class="notice">您的账号尚未验证邮箱。完成首次绑定后需重新登录方可正式使用服务。</p>
-{{end}}
+<section class="narrow panel space-y-5" aria-labelledby="email-title">
+  <header class="space-y-2">
+    <h1 id="email-title" class="page-title">邮箱验证与管理</h1>
+    {{if .Email.Bound}}
+      <p class="muted">当前已验证邮箱 <strong class="text-ink">{{.Email.MaskedAddr}}</strong></p>
+      <p class="notice">更换邮箱将撤销全部浏览器的现有会话与站点令牌。</p>
+    {{else}}
+      <p class="muted">完成首次绑定后，请重新登录以正式使用账号。</p>
+    {{end}}
+  </header>
+  <ol class="grid grid-cols-2 gap-4" aria-label="邮箱验证进度">
+    <li class="step"{{if not .EmailChallenge}} aria-current="step"{{end}}>获取验证码</li>
+    <li class="step"{{if .EmailChallenge}} aria-current="step"{{end}}>确认绑定</li>
+  </ol>
+  {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
 
-<h2>第一步：发送验证码</h2>
-<form method="post" action="/account/email">
-  <input type="hidden" name="csrf" value="{{.SendCSRF}}">
-  <input type="hidden" name="action" value="send">
-  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-  <label>目标邮箱 <input type="email" name="email" autocomplete="email" required></label>
-  <label>当前密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
-  <button type="submit" class="secondary">发送验证码</button>
-</form>
-
-<hr>
-<h2>第二步：确认验证码</h2>
-<form method="post" action="/account/email">
-  <input type="hidden" name="csrf" value="{{.ConfirmCSRF}}">
-  <input type="hidden" name="action" value="confirm">
-  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-  <label>邮箱挑战句柄 <input type="text" name="email_challenge" value="{{.EmailChallenge}}" required></label>
-  <label>8 位验证码 <input type="text" name="email_code" autocomplete="one-time-code" required></label>
-  <button type="submit">确认绑定</button>
-</form>
-
-<hr>
-<form method="post" action="/logout">
-  <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
-  <button type="submit" class="secondary">退出登录</button>
-</form>
+  {{if .EmailChallenge}}
+    <form class="space-y-4" method="post" action="/account/email">
+      <input type="hidden" name="csrf" value="{{.ConfirmCSRF}}">
+      <input type="hidden" name="action" value="confirm">
+      <input type="hidden" name="email_challenge" value="{{.EmailChallenge}}">
+      {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+      <label class="field">8 位验证码
+        <input type="text" name="email_code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required>
+      </label>
+      <button type="submit" class="btn btn-primary">确认绑定</button>
+    </form>
+    <details class="panel-muted"><summary class="text-sm font-medium text-brand">重发验证码或更换邮箱</summary>
+  {{end}}
+  <form class="space-y-4{{if .EmailChallenge}} mt-3{{end}}" method="post" action="/account/email">
+    <input type="hidden" name="csrf" value="{{.SendCSRF}}">
+    <input type="hidden" name="action" value="send">
+    {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+    <label class="field">目标邮箱
+      <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <div class="field" data-password-control>
+      <label for="email-password">当前密码</label>
+      <div class="field-password">
+        <input id="email-password" type="password" name="current_password" autocomplete="current-password" required>
+        <button class="btn btn-secondary" type="button" aria-controls="email-password" aria-pressed="false" hidden>显示</button>
+      </div>
+    </div>
+    <button type="submit" class="btn {{if .EmailChallenge}}btn-secondary{{else}}btn-primary{{end}}">发送验证码</button>
+  </form>
+  {{if .EmailChallenge}}</details>{{end}}
+  <form class="button-row rule" method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
+    <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+    <button type="submit" class="btn btn-quiet">退出登录</button>
+    {{if and .Email.Bound (not .Tx)}}<a class="link text-sm" href="/account">返回我的账户</a>{{end}}
+  </form>
+</section>
 {{end}}

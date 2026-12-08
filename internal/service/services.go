@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +54,9 @@ func NewServices(ctx context.Context, st *store.Store, opts Options) (*Services,
 	}
 	if opts.Rand == nil {
 		opts.Rand = rand.Reader
+	}
+	if opts.LookupTXT == nil {
+		opts.LookupTXT = net.DefaultResolver.LookupTXT
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -106,6 +110,7 @@ func NewServices(ctx context.Context, st *store.Store, opts Options) (*Services,
 		Session:       &SessionService{rt: rt},
 		Email:         &EmailVerificationService{rt: rt},
 		Client:        &ClientService{rt: rt},
+		Application:   &ApplicationService{rt: rt},
 		Authorization: &AuthorizationService{rt: rt},
 		Token:         &TokenService{rt: rt},
 		Maintenance:   &MaintenanceService{rt: rt},
@@ -269,7 +274,7 @@ func (rt *sharedRuntime) emailRateLimitKey(address string) string {
 	if len(key) == 0 {
 		_, key = rt.activePrivacyKey()
 	}
-	mac := model.DerivePrivacyMAC(key, purposeEmailRateLimit, address)
+	mac := model.DerivePrivacyMAC(key, purposeEmailRateLimit, strings.ToLower(address))
 	return hex.EncodeToString(mac[:])
 }
 
@@ -399,6 +404,8 @@ func clientToView(c model.Client) ClientView {
 		SeparateHandler:     c.SeparateHandler,
 		NoticeVersion:       c.NoticeVersion,
 		AllowedEmailDomains: domains,
+		VerifiedDomain:      c.VerifiedDomain,
+		AuthorizedScope:     c.AuthorizedScope,
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
 		DisabledAt:          c.DisabledAt,

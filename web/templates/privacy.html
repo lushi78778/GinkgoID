@@ -1,6 +1,17 @@
 {{define "content"}}
-<h1>GinkgoID 个人信息处理规则</h1>
-<p class="muted">当前版本：{{.PrivacyPolicyVersion}}</p>
-<p>GinkgoID 仅在提供账号认证、必需邮箱准入及用户明确同意的站点授权范围内处理最小必要信息。用户可在账户页修改用户名、更换邮箱、撤回站点授权，或通过公开联系渠道申请查阅、更正与注销。</p>
-<p><a href="/">返回首页</a></p>
+<article class="mx-auto max-w-3xl panel space-y-5">
+  <header class="space-y-2">
+    <h1 class="page-title">GinkgoID 个人信息处理规则</h1>
+    <p class="muted">当前版本 <code>{{.PrivacyPolicyVersion}}</code></p>
+  </header>
+  {{if or .PrivacyController .PrivacyContactEmail}}
+  <dl class="details-grid panel-muted">
+    {{if .PrivacyController}}<div><dt>个人信息处理者</dt><dd>{{.PrivacyController}}</dd></div>{{end}}
+    {{if .PrivacyContactEmail}}<div><dt>个人信息事务联系邮箱</dt><dd><a class="link" href="{{.PrivacyContactLink}}">{{.PrivacyContactEmail}}</a></dd></div>{{end}}
+  </dl>
+  {{end}}
+  <p class="leading-relaxed">GinkgoID 仅在提供账号认证、必需邮箱准入及用户明确同意的站点授权范围内处理最小必要信息。用户可在账户页修改用户名、更换邮箱、撤回站点授权，或通过公开联系渠道申请查阅、更正与注销。</p>
+  <p class="leading-relaxed">为方便核对账号活动，GinkgoID 在账户页向账号本人展示最近两次成功登录的时间和 IP 地址。新记录覆盖较旧的记录，注销时清理。登录 IP 和历史登录记录仅在 GinkgoID 内使用。</p>
+  <a class="btn btn-secondary" href="/">返回首页</a>
+</article>
 {{end}}

@@ -1,38 +1,65 @@
 {{define "content"}}
-<h1>RP 管理</h1>
-<p><a href="/account">返回我的账户</a> · <a href="/admin/reauth">重新确认管理员密码</a></p>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
+<header class="row-between mb-6 sm:mb-8">
+  <div class="min-w-0 space-y-2">
+    <h1 class="page-title">RP 管理</h1>
+    <p class="muted">登记接入站点，查看回调配置和客户端状态。</p>
+  </div>
+  <div class="button-row">
+    <a class="btn btn-secondary" href="/admin/reauth">重新确认管理员密码</a>
+    <a class="btn btn-primary" href="/admin/applications">审核接入申请</a>
+  </div>
+</header>
+{{if .Error}}<div class="error-box mb-5" role="alert">{{.Error}}</div>{{end}}
 
-<h2>已登记站点</h2>
-{{if .Clients}}
-<table>
-  <thead><tr><th>名称</th><th>Client ID</th><th>状态</th></tr></thead>
-  <tbody>
-  {{range .Clients}}
-    <tr>
-      <td><a href="/admin/clients/{{.ClientID}}">{{.Name}}</a></td>
-      <td><code>{{.ClientID}}</code></td>
-      <td>{{if .DisabledAt}}已停用{{else}}启用中{{end}}</td>
-    </tr>
-  {{end}}
-  </tbody>
-</table>
-{{else}}
-  <p class="muted">尚未登记任何 RP。</p>
-{{end}}
+<div class="grid gap-5 lg:grid-cols-[1.25fr_1fr] lg:items-start">
+  <section class="panel space-y-4" aria-labelledby="clients-title">
+    <h2 class="section-title" id="clients-title">已登记站点</h2>
+    {{if .Clients}}
+    <div class="table-scroll" role="region" aria-labelledby="clients-title" tabindex="0">
+      <table class="data-table min-w-[24rem]">
+        <thead><tr><th scope="col">名称</th><th scope="col">Client ID</th><th scope="col">状态</th></tr></thead>
+        <tbody>
+          {{range .Clients}}
+          <tr>
+            <td><a class="link" href="/admin/clients/{{.ClientID}}">{{.Name}}</a></td>
+            <td><code>{{.ClientID}}</code></td>
+            <td>{{if .DisabledAt}}<span class="status status-red">已停用</span>{{else}}<span class="status status-green">启用中</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty">尚未登记任何 RP。</p>
+    {{end}}
+    <details class="panel-muted">
+      <summary class="text-sm font-medium text-brand">管理 API CSRF 令牌</summary>
+      <div class="copy-row code-box mt-3" data-copy-group>
+        <code id="admin-api-csrf">{{.APICSRF}}</code>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="admin-api-csrf" aria-label="复制管理 API CSRF 令牌" hidden>复制</button>
+        <span class="sr-only" role="status"></span>
+      </div>
+    </details>
+  </section>
 
-<h2>新增 RP</h2>
-<form method="post" action="/admin/clients">
-  <input type="hidden" name="csrf" value="{{.CreateCSRF}}">
-  <label>站点名称 <input type="text" name="name" required></label>
-  <label>回调 URI（每行一条绝对 HTTPS 地址） <textarea name="redirect_uris" rows="3" required></textarea></label>
-  <label>用途说明 <input type="text" name="purpose"></label>
-  <label>联系渠道 <input type="text" name="contact"></label>
-  <label>隐私规则链接 <input type="text" name="privacy_policy_url"></label>
-  <label>附加允许邮箱域（逗号分隔，留空沿用全局） <input type="text" name="allowed_email_domains"></label>
-  <label><input type="checkbox" name="separate_handler" value="on"> 独立个人信息处理者</label>
-  <button type="submit">创建 RP</button>
-</form>
-{{/* 同源管理 API CSRF 令牌，仅向已认证管理员页面输出。 */}}
-<p class="muted">管理 API CSRF：<code>{{.APICSRF}}</code></p>
+  <section class="panel space-y-4" aria-labelledby="new-rp-title">
+    <h2 class="section-title" id="new-rp-title">新增 RP</h2>
+    <form class="space-y-4" method="post" action="/admin/clients">
+      <input type="hidden" name="csrf" value="{{.CreateCSRF}}">
+      <label class="field">站点名称 <input type="text" name="name" maxlength="128" required></label>
+      <label class="field">HTTPS 回调 URI（每行一条）
+        <textarea name="redirect_uris" rows="3" autocapitalize="none" spellcheck="false" required></textarea>
+      </label>
+      <label class="field">用途说明 <input type="text" name="purpose"></label>
+      <label class="field">联系渠道 <input type="text" name="contact"></label>
+      <label class="field">隐私规则链接 <input type="url" name="privacy_policy_url" autocapitalize="none" spellcheck="false"></label>
+      <label class="field">附加允许邮箱域
+        <input type="text" name="allowed_email_domains" autocapitalize="none" spellcheck="false" aria-describedby="new-rp-domains-help">
+        <span class="field-help" id="new-rp-domains-help">多个域名用逗号分隔，留空沿用全局设置。</span>
+      </label>
+      <label class="check"><input type="checkbox" name="separate_handler" value="on"><span>网站是独立个人信息处理者</span></label>
+      <button type="submit" class="btn btn-primary">创建 RP</button>
+    </form>
+  </section>
+</div>
 {{end}}

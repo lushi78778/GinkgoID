@@ -32,7 +32,7 @@ func (s *Store) UserEmailByUserID(ctx context.Context, userID int64) (model.User
 func (s *Store) UserEmailExistsByAddress(ctx context.Context, address string) (bool, error) {
 	var exists int
 	if err := s.exec.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM user_emails WHERE address = :address)`,
+		`SELECT EXISTS(SELECT 1 FROM user_emails WHERE address = :address COLLATE NOCASE)`,
 		sql.Named("address", address),
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("查询邮箱占用状态: %w", err)
@@ -88,7 +88,7 @@ func (s *Store) DeleteUserEmailByBinding(ctx context.Context, userID int64, bind
 // DeletePendingChallengesForTarget 重发验证码前移除同浏览器、同用途和同地址的未消费旧挑战，见技术文档 §18.4。
 func (s *Store) DeletePendingChallengesForTarget(ctx context.Context, browserHash [32]byte, purpose, address string) error {
 	const q = `DELETE FROM email_challenges
-		WHERE browser_hash = :browser_hash AND purpose = :purpose AND address = :address AND used_at IS NULL`
+		WHERE browser_hash = :browser_hash AND purpose = :purpose AND address = :address COLLATE NOCASE AND used_at IS NULL`
 	if _, err := s.exec.ExecContext(ctx, q,
 		sql.Named("browser_hash", browserHash[:]),
 		sql.Named("purpose", purpose),

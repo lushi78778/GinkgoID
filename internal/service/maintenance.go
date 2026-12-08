@@ -88,7 +88,7 @@ func (s *MaintenanceService) replaySingleEntry(ctx context.Context, entry model.
 		}
 		var target *model.UserIdentity
 		for i := range identities {
-			mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identities[i].Subject)
+			mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identities[i].PrivacySubject)
 			if string(mac[:]) == string(wantMAC) {
 				target = &identities[i]
 				break
@@ -129,10 +129,13 @@ func (s *MaintenanceService) replaySingleEntry(ctx context.Context, entry model.
 				return nil
 			}
 			for ver, k := range s.rt.opts.PrivacyKeys.Keys {
-				cmac := model.DerivePrivacyMAC(k, purposeConsentSubject, target.Subject)
+				cmac := model.DerivePrivacyMAC(k, purposeConsentSubject, target.PrivacySubject)
 				if _, err := tx.DeleteUserConsentEvents(ctx, ver, cmac, now); err != nil {
 					return err
 				}
+			}
+			if err := disableOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
+				return err
 			}
 			return tx.DeleteUser(ctx, target.ID)
 		default:

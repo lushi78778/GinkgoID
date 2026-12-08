@@ -1,10 +1,23 @@
 {{define "content"}}
-<h1>管理员密码确认</h1>
-<p>执行 RP 写操作前需要确认管理员密码（5 分钟内有效）。</p>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
-<form method="post" action="/admin/reauth">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>当前管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
-  <button type="submit">确认密码</button>
-</form>
+<section class="narrow panel space-y-5" aria-labelledby="reauth-title">
+  <header class="space-y-2">
+    <h1 class="page-title" id="reauth-title">管理员密码确认</h1>
+    <p class="muted">登记、编辑或审核接入前，请确认管理员密码。确认在 5 分钟内有效。</p>
+  </header>
+  {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  <form class="space-y-4" method="post" action="/admin/reauth">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="field" data-password-control>
+      <label for="reauth-password">当前管理员密码</label>
+      <div class="field-password">
+        <input id="reauth-password" type="password" name="current_password" autocomplete="current-password" required>
+        <button class="btn btn-secondary" type="button" aria-controls="reauth-password" aria-pressed="false" hidden>显示</button>
+      </div>
+    </div>
+    <div class="button-row">
+      <button type="submit" class="btn btn-primary">确认密码</button>
+      <a class="btn btn-secondary" href="/admin/clients">返回 RP 管理</a>
+    </div>
+  </form>
+</section>
 {{end}}

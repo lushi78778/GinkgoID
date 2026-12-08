@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,11 +40,13 @@ const (
 	maxOnceEntries = 64
 	onceSecretTTL  = 60 * time.Second
 
-	cspSameOrigin        = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'"
-	cspSameOriginScript  = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'"
-	cspCrossRedirect     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'"
-	cspCrossRedirectInit = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; connect-src 'self'"
+	cspCrossRedirect     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'"
+	cspCrossRedirectInit = cspCrossRedirect + "; connect-src 'self'"
+	cspSameOrigin        = cspCrossRedirect + "; form-action 'self'"
+	cspSameOriginScript  = cspCrossRedirectInit + "; form-action 'self'"
 )
+
+var psbRecordNumberPattern = regexp.MustCompile(`公网安备\s*([0-9]{14})\s*号$`)
 
 // Config 保存构建 HTTP Handler 所需的配置、公开 JWKS、模板文件系统与 Service 集合。
 type Config struct {
@@ -52,6 +55,8 @@ type Config struct {
 	PSBRecordNumber      string
 	TermsVersion         string
 	PrivacyPolicyVersion string
+	PrivacyController    string
+	PrivacyContactEmail  string
 	AllowRegistration    bool
 	EnableOfflineAccess  bool
 	TrustedProxyCIDRs    []netip.Prefix
@@ -71,11 +76,12 @@ type onceSecretEntry struct {
 
 // Handler 封装全部 OIDC 协议端点、浏览器交互页与管理员页面/API 的 HTTP 处理方法。
 type Handler struct {
-	cfg       Config
-	origin    string
-	templates map[string]*template.Template
-	clock     func() time.Time
-	logger    *slog.Logger
+	cfg          Config
+	origin       string
+	templates    map[string]*template.Template
+	clock        func() time.Time
+	logger       *slog.Logger
+	assetVersion string
 
 	onceMu      sync.Mutex
 	onceSecrets map[string]onceSecretEntry
@@ -103,6 +109,7 @@ func New(cfg Config) (*Handler, error) {
 		"account.html", "account_email.html",
 		"admin_reauth.html", "admin_clients.html",
 		"admin_client_detail.html", "admin_client_secret.html",
+		"applications.html", "admin_applications.html",
 		"error.html",
 	}
 	tmpls := make(map[string]*template.Template, len(pageFiles))
@@ -113,13 +120,22 @@ func New(cfg Config) (*Handler, error) {
 		}
 		tmpls[name] = t
 	}
+	assets := sha256.New()
+	for _, name := range []string{"app.css", "ui.js", "browser-init.js"} {
+		data, err := fs.ReadFile(cfg.WebFS, "static/"+name)
+		if err != nil {
+			return nil, fmt.Errorf("读取静态资源 %s: %w", name, err)
+		}
+		_, _ = assets.Write(data)
+	}
 	return &Handler{
-		cfg:         cfg,
-		origin:      u.Scheme + "://" + u.Host,
-		templates:   tmpls,
-		clock:       cfg.Clock,
-		logger:      cfg.Logger,
-		onceSecrets: make(map[string]onceSecretEntry),
+		cfg:          cfg,
+		origin:       u.Scheme + "://" + u.Host,
+		templates:    tmpls,
+		clock:        cfg.Clock,
+		logger:       cfg.Logger,
+		assetVersion: fmt.Sprintf("%x", assets.Sum(nil)[:8]),
+		onceSecrets:  make(map[string]onceSecretEntry),
 	}, nil
 }
 
@@ -130,9 +146,12 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	}
 	data["ICPRecordNumber"] = h.cfg.ICPRecordNumber
 	data["PSBRecordNumber"] = h.cfg.PSBRecordNumber
+	data["PSBRecordURL"] = psbRecordURL(h.cfg.PSBRecordNumber)
 	data["TermsVersion"] = h.cfg.TermsVersion
 	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
 	data["AllowRegistration"] = h.cfg.AllowRegistration
+	data["AssetVersion"] = h.assetVersion
+	data["Page"] = strings.TrimSuffix(name, ".html")
 
 	var buf bytes.Buffer
 	if err := h.templates[name].ExecuteTemplate(&buf, "layout", data); err != nil {
@@ -143,9 +162,19 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	// Form navigations need a real Origin; strict-origin keeps paths and queries out of Referer.
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Content-Security-Policy", csp)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
+}
+
+func psbRecordURL(recordNumber string) string {
+	const baseURL = "https://beian.mps.gov.cn/"
+	if match := psbRecordNumberPattern.FindStringSubmatch(strings.TrimSpace(recordNumber)); match != nil {
+		return baseURL + "#/query/webSearch?code=" + match[1]
+	}
+	return baseURL
 }
 
 func (h *Handler) renderLocalError(w http.ResponseWriter, status int, code, msg string) {

@@ -1,26 +1,38 @@
 {{define "content"}}
-<h1>登录 GinkgoID</h1>
-{{if .Error}}<div class="error-box">{{.Error}}</div>{{end}}
-{{if .NeedBrowserInit}}
-  <p class="notice">正在初始化安全浏览器关联，请稍候（需要启用同源脚本与 Cookie）…</p>
-{{else}}
-  <form method="post" action="/login">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    {{/* 仅在服务端确认了授权流程时渲染句柄，回调参数由服务端快照读取。 */}}
-    {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-    <label>用户名 <input type="text" name="username" autocomplete="username" required></label>
-    <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
-    <button type="submit">登录</button>
-  </form>
-  {{if .AllowRegistration}}
-    <p><a href="/register{{if .Tx}}?tx={{.Tx}}{{end}}">没有账号？前往注册</a></p>
-  {{end}}
-  {{if .LogoutCSRF}}
-    <hr>
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
-      <button type="submit" class="secondary">退出当前浏览器全部会话</button>
+<section class="narrow panel space-y-5" aria-labelledby="login-title">
+  <header class="space-y-2">
+    <h1 id="login-title" class="page-title">登录 GinkgoID</h1>
+    <p class="muted">{{if .Tx}}登录后继续完成站点授权。{{else}}使用你的用户名和密码登录。{{end}}</p>
+  </header>
+  {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  {{if .NeedBrowserInit}}
+    <p class="notice" role="status">正在初始化浏览器会话，请稍候。</p>
+    <noscript><p class="error-box">请启用 JavaScript 和站点 Cookie 后重新加载页面。</p></noscript>
+  {{else}}
+    <form class="space-y-4" method="post" action="/login">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+      <label class="field">用户名
+        <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <div class="field" data-password-control>
+        <label for="login-password">密码</label>
+        <div class="field-password">
+          <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+          <button class="btn btn-secondary" type="button" aria-controls="login-password" aria-pressed="false" hidden>显示</button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary w-full">登录</button>
     </form>
+    {{if .AllowRegistration}}
+      <p class="muted text-center">还没有账号？<a class="link" href="/register{{if .Tx}}?tx={{.Tx}}{{end}}">前往注册</a></p>
+    {{end}}
+    {{if .LogoutCSRF}}
+      <form class="rule" method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
+        <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+        <button type="submit" class="btn btn-quiet">退出当前浏览器全部会话</button>
+      </form>
+    {{end}}
   {{end}}
-{{end}}
+</section>
 {{end}}

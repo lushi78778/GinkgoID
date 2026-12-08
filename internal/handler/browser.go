@@ -8,7 +8,10 @@ import (
 	"net/url"
 	"path"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/lushi78778/GinkgoID/internal/config"
 	"github.com/lushi78778/GinkgoID/internal/model"
 	"github.com/lushi78778/GinkgoID/internal/service"
 )
@@ -25,17 +28,23 @@ func (h *Handler) Terms(w http.ResponseWriter, _ *http.Request) {
 
 // Privacy 渲染公开个人信息处理规则页面。
 func (h *Handler) Privacy(w http.ResponseWriter, _ *http.Request) {
-	h.renderPage(w, http.StatusOK, "privacy.html", cspSameOrigin, map[string]any{"Title": "个人信息处理规则"})
+	local, domain, _ := strings.Cut(h.cfg.PrivacyContactEmail, "@")
+	h.renderPage(w, http.StatusOK, "privacy.html", cspSameOrigin, map[string]any{
+		"Title":               "个人信息处理规则",
+		"PrivacyController":   h.cfg.PrivacyController,
+		"PrivacyContactEmail": h.cfg.PrivacyContactEmail,
+		"PrivacyContactLink":  "mailto:" + url.QueryEscape(local) + "@" + domain,
+	})
 }
 
-// Static 提供内嵌的同源静态资源（app.css 与 browser-init.js），见技术文档 §6.5。
+// Static 提供内嵌的同源样式和脚本，见技术文档 §6.5。
 func (h *Handler) Static(w http.ResponseWriter, r *http.Request) {
 	asset := r.PathValue("asset")
 	var contentType string
 	switch asset {
 	case "app.css":
 		contentType = "text/css; charset=utf-8"
-	case "browser-init.js":
+	case "browser-init.js", "ui.js":
 		contentType = "application/javascript; charset=utf-8"
 	default:
 		http.NotFound(w, r)
@@ -195,7 +204,7 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "CSRF 校验失败")
 		return
 	}
-	rlKey, err := h.extractRateLimitKey(r)
+	clientIP, err := config.ExtractClientIP(r.RemoteAddr, r.Header.Values("X-Real-IP"), h.cfg.TrustedProxyCIDRs)
 	if err != nil {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
 		return
@@ -210,7 +219,8 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		CurrentSession:    curSess,
 		Tx:                tx,
 		FlowCookie:        flowCookie,
-		RateLimitKey:      rlKey,
+		RateLimitKey:      config.RateLimitKey(clientIP),
+		ClientIP:          clientIP,
 	})
 	if err != nil {
 		if writeRateLimitOrBusy(w, err, false) {
@@ -534,6 +544,11 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	createdAt, activity, err := h.cfg.Services.Account.AccountDetails(r.Context(), sessCred, bCred)
+	if err != nil {
+		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "读取账户信息失败")
+		return
+	}
 	emailView, err := h.cfg.Services.Email.CurrentUserEmail(r.Context(), sessCred, bCred)
 	if err != nil {
 		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "读取邮箱状态失败")
@@ -556,6 +571,17 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 			RevokeCSRF:      computeCSRF(sessCred, "POST", "/account/consents/revoke", c.ClientID),
 		})
 	}
+	type accountTime struct {
+		Text     string
+		DateTime string
+	}
+	localTime := func(at int64) accountTime {
+		if at == 0 {
+			return accountTime{}
+		}
+		t := time.Unix(at, 0).In(time.FixedZone("UTC+8", 8*60*60))
+		return accountTime{Text: t.Format("2006-01-02 15:04:05"), DateTime: t.Format(time.RFC3339)}
+	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
 	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin, map[string]any{
 		"Title":      "我的账户",
@@ -563,6 +589,11 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"Subject":    sess.Subject,
 		"IsAdmin":    sess.IsAdmin,
 		"Email":      emailView,
+		"CreatedAt":  localTime(createdAt),
+		"LatestAt":   localTime(activity.Latest.At),
+		"LatestIP":   activity.Latest.IP,
+		"PreviousAt": localTime(activity.Previous.At),
+		"PreviousIP": activity.Previous.IP,
 		"Consents":   rows,
 		"RenameCSRF": computeCSRF(sessCred, "POST", "/account/username", sess.Username),
 		"LogoutCSRF": computeCSRF(bCred, "POST", "/logout", genStr),
