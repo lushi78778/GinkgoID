@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,16 +82,23 @@ func TestDemoLogin(t *testing.T) {
 	}))
 	defer op.Close()
 
-	app, err := discover(context.Background(), op.Client(), op.URL, clientID, clientSecret, redirectURI)
+	path := filepath.Join(t.TempDir(), "demo.db")
+	ctx := context.Background()
+	db, err := openDatabase(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	app, err := discover(ctx, op.Client(), db, op.URL, clientID, clientSecret, redirectURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.db.Close() })
 	router := app.routes(host)
 	for _, tt := range []struct {
 		name, tokenNonce, userInfoSub string
 		status                        int
 	}{
-		{name: "verified user", userInfoSub: subject, status: http.StatusOK},
+		{name: "verified user", userInfoSub: subject, status: http.StatusSeeOther},
 		{name: "wrong nonce", tokenNonce: "wrong-nonce", userInfoSub: subject, status: http.StatusBadGateway},
 		{name: "wrong UserInfo subject", userInfoSub: "other-user", status: http.StatusBadGateway},
 	} {
@@ -142,9 +150,11 @@ func TestDemoLogin(t *testing.T) {
 				t.Fatalf("callback status = %d, want %d", response.Code, tt.status)
 			}
 			body := response.Body.String()
-			if tt.status == http.StatusOK && (!strings.Contains(body, "&lt;Demo&gt;") ||
-				!strings.Contains(body, subject) || !strings.Contains(body, op.URL)) {
-				t.Fatal("verified user info missing")
+			if tt.status == http.StatusSeeOther {
+				if response.Header().Get("Location") != "/" {
+					t.Fatal("callback should redirect to the home page")
+				}
+				body = verifyDemoSession(t, app, host, path, response.Result().Cookies(), subject, op.URL)
 			}
 			for _, secret := range []string{clientSecret, idToken, accessToken, "test@example.org"} {
 				if strings.Contains(body, secret) {
@@ -156,4 +166,50 @@ func TestDemoLogin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func verifyDemoSession(t *testing.T, app *demo, host, path string, cookies []*http.Cookie, subject, issuer string) string {
+	t.Helper()
+	var session *http.Cookie
+	for _, c := range cookies {
+		if c.Name == sessionCookie && c.Secure && c.HttpOnly && c.SameSite == http.SameSiteLaxMode {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("missing secure session cookie")
+	}
+	if err := app.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.db = db
+	router := app.routes(host)
+	request := func(method, path, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://"+host+path, nil)
+		r.AddCookie(session)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	if got := request(http.MethodPost, "/logout", "https://other.example.org"); got.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin logout status = %d", got.Code)
+	}
+	got := request(http.MethodGet, "/", "")
+	body := got.Body.String()
+	if got.Code != http.StatusOK || !strings.Contains(body, "&lt;Demo&gt;") ||
+		!strings.Contains(body, subject) || !strings.Contains(body, issuer) {
+		t.Fatal("verified user info missing after reopening SQLite")
+	}
+	if got := request(http.MethodPost, "/logout", "https://"+host); got.Code != http.StatusSeeOther {
+		t.Fatalf("logout status = %d", got.Code)
+	}
+	if got := request(http.MethodGet, "/", ""); strings.Contains(got.Body.String(), subject) {
+		t.Fatal("profile remains available after logout")
+	}
+	return body
 }

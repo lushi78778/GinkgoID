@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
+	"embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,17 +14,19 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/lushi78778/GinkgoID/web"
 	"golang.org/x/oauth2"
 )
 
 const (
-	demoHost   = "rp.localhost"
-	flowCookie = "__Host-ginkgoid-demo"
-	flowTTL    = 5 * time.Minute
+	demoHost      = "rp.localhost"
+	flowCookie    = "__Host-ginkgoid-demo"
+	sessionCookie = "__Host-ginkgoid-demo-session"
+	flowTTL       = 5 * time.Minute
+	sessionTTL    = 8 * time.Hour
 )
 
 type loginFlow struct {
@@ -37,15 +41,18 @@ type demo struct {
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
 	oauth    oauth2.Config
-	mu       sync.Mutex
-	flows    map[string]loginFlow
+	db       *sql.DB
+	issuer   string
+	origin   string
 }
 
 type profile struct {
-	Username string
-	Subject  string
-	Issuer   string
-	AuthTime string
+	Username        string
+	Subject         string
+	Issuer          string
+	AuthTime        string
+	AuthTimeRFC3339 string
+	authTime        int64
 }
 
 func main() {
@@ -55,11 +62,12 @@ func main() {
 	certFile := flag.String("cert", "secrets/rp.localhost.pem", "本机 HTTPS 证书路径")
 	keyFile := flag.String("key", "secrets/rp.localhost-key.pem", "本机 HTTPS 私钥路径")
 	port := flag.Int("port", 8443, "本机 HTTPS 端口")
+	publicURL := flag.String("public-url", "", "反向代理的公网 HTTPS 地址")
+	listen := flag.String("listen", "", "反向代理后的 HTTP 监听地址")
+	dbPath := flag.String("db", "data/demo.db", "SQLite 数据库文件")
 	flag.Parse()
 
-	issuerURL, err := url.Parse(*issuer)
-	if err != nil || issuerURL.Scheme != "https" || issuerURL.Hostname() == "" ||
-		issuerURL.User != nil || issuerURL.Path != "" || strings.ContainsAny(*issuer, "?#") {
+	if _, err := httpsOrigin(*issuer); err != nil {
 		log.Fatal("请用 -issuer 指定无路径和尾斜杠的 HTTPS 地址")
 	}
 	if *clientID == "" || *port < 1 || *port > 65535 {
@@ -76,27 +84,58 @@ func main() {
 
 	host := fmt.Sprintf("%s:%d", demoHost, *port)
 	baseURL := "https://" + host
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	if (*listen == "") != (*publicURL == "") {
+		log.Fatal("-listen 和 -public-url 须一起设置")
+	}
+	if *publicURL != "" {
+		u, err := httpsOrigin(*publicURL)
+		if err != nil {
+			log.Fatal("-public-url 必须是无路径和尾斜杠的 HTTPS 地址")
+		}
+		host, baseURL, addr = u.Host, *publicURL, *listen
+	}
+	ctx := context.Background()
+	db, err := openDatabase(ctx, *dbPath)
+	if err != nil {
+		log.Fatalf("打开 Demo 数据库失败：%v", err)
+	}
+	defer db.Close()
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	app, err := discover(context.Background(), client, *issuer, *clientID, clientSecret, baseURL+"/callback")
+	app, err := discover(ctx, client, db, *issuer, *clientID, clientSecret, baseURL+"/callback")
 	if err != nil {
 		log.Fatal(err)
 	}
 	server := &http.Server{
-		Addr:              fmt.Sprintf("127.0.0.1:%d", *port),
+		Addr:              addr,
 		Handler:           app.routes(host),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	log.Printf("打开 %s，登记的回调地址为 %s/callback", baseURL, baseURL)
-	log.Fatal(server.ListenAndServeTLS(*certFile, *keyFile))
+	if *listen == "" {
+		log.Fatal(server.ListenAndServeTLS(*certFile, *keyFile))
+	}
+	log.Fatal(server.ListenAndServe())
 }
 
-func discover(ctx context.Context, client *http.Client, issuer, clientID, clientSecret, redirectURI string) (*demo, error) {
+func httpsOrigin(address string) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.Path != "" || strings.ContainsAny(address, "?#") {
+		return nil, errors.New("无效的 HTTPS 源")
+	}
+	return u, nil
+}
+
+func discover(ctx context.Context, client *http.Client, db *sql.DB, issuer, clientID, clientSecret, redirectURI string) (*demo, error) {
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), issuer)
 	if err != nil {
 		return nil, fmt.Errorf("读取 OIDC Discovery 失败：%w", err)
@@ -118,6 +157,10 @@ func discover(ctx context.Context, client *http.Client, issuer, clientID, client
 		}
 	}
 	endpoint.AuthStyle = oauth2.AuthStyleInHeader
+	callbackURL, err := url.Parse(redirectURI)
+	if err != nil {
+		return nil, err
+	}
 	return &demo{
 		provider: provider,
 		verifier: provider.Verifier(&oidc.Config{
@@ -132,27 +175,49 @@ func discover(ctx context.Context, client *http.Client, issuer, clientID, client
 			Endpoint:     endpoint,
 			Scopes:       []string{oidc.ScopeOpenID, oidc.ScopeProfile},
 		},
-		flows: make(map[string]loginFlow),
+		db: db, issuer: issuer, origin: callbackURL.Scheme + "://" + callbackURL.Host,
 	}, nil
 }
 
 func (d *demo) routes(host string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		renderPage(w, nil)
+	mux.HandleFunc("GET /{$}", d.home)
+	mux.HandleFunc("GET /static/app.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, web.FS, "static/app.css")
 	})
 	mux.HandleFunc("GET /login", d.login)
 	mux.HandleFunc("GET /callback", d.callback)
+	mux.HandleFunc("POST /logout", d.logout)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Referrer-Policy", "strict-origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		if r.Host != host {
-			http.Error(w, "请使用本机 Demo 的 HTTPS 地址", http.StatusBadRequest)
+			http.Error(w, "请使用已登记的 Demo HTTPS 地址", http.StatusBadRequest)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (d *demo) home(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		d.render(w, http.StatusOK, nil, "")
+		return
+	}
+	user, err := d.sessionProfile(r.Context(), cookie.Value, time.Now())
+	if errors.Is(err, sql.ErrNoRows) {
+		setDemoCookie(w, sessionCookie, "", -1)
+		d.render(w, http.StatusOK, nil, "")
+		return
+	}
+	if err != nil {
+		d.databaseError(w, err)
+		return
+	}
+	d.render(w, http.StatusOK, user, "")
 }
 
 func (d *demo) login(w http.ResponseWriter, r *http.Request) {
@@ -164,31 +229,25 @@ func (d *demo) login(w http.ResponseWriter, r *http.Request) {
 		verifier:  oauth2.GenerateVerifier(),
 		expiresAt: now.Add(flowTTL),
 	}
-	d.mu.Lock()
-	for id, pending := range d.flows {
-		if !now.Before(pending.expiresAt) {
-			delete(d.flows, id)
-		}
-	}
+	var oldKey string
 	if old, err := r.Cookie(flowCookie); err == nil {
-		delete(d.flows, old.Value)
+		oldKey = old.Value
 	}
-	if len(d.flows) >= 64 {
-		d.mu.Unlock()
-		http.Error(w, "待完成的登录太多，请稍后重试", http.StatusTooManyRequests)
+	if err := d.saveFlow(r.Context(), key, oldKey, flow, now); errors.Is(err, errFlowLimit) {
+		d.render(w, http.StatusTooManyRequests, nil, err.Error())
+		return
+	} else if err != nil {
+		d.databaseError(w, err)
 		return
 	}
-	d.flows[key] = flow
-	d.mu.Unlock()
-
-	setFlowCookie(w, key, int(flowTTL.Seconds()))
+	setDemoCookie(w, flowCookie, key, int(flowTTL.Seconds()))
 	location := d.oauth.AuthCodeURL(flow.state, oidc.Nonce(flow.nonce), oauth2.S256ChallengeOption(flow.verifier))
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
-func setFlowCookie(w http.ResponseWriter, value string, maxAge int) {
+func setDemoCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: flowCookie, Value: value, Path: "/", MaxAge: maxAge,
+		Name: name, Value: value, Path: "/", MaxAge: maxAge,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -197,24 +256,22 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	cookie, cookieErr := r.Cookie(flowCookie)
 	if err != nil || cookieErr != nil || len(query["state"]) != 1 {
-		http.Error(w, "登录回调无效，请从 Demo 首页重新登录", http.StatusBadRequest)
+		d.render(w, http.StatusBadRequest, nil, "登录回调无效，请重新登录。")
 		return
 	}
 
-	d.mu.Lock()
-	flow, found := d.flows[cookie.Value]
-	valid := found && time.Now().Before(flow.expiresAt) && query.Get("state") == flow.state
-	if valid {
-		delete(d.flows, cookie.Value)
-	}
-	d.mu.Unlock()
-	if !valid {
-		http.Error(w, "登录已过期或回调不匹配，请从 Demo 首页重新登录", http.StatusBadRequest)
+	flow, err := d.consumeFlow(r.Context(), cookie.Value, query.Get("state"), time.Now())
+	if errors.Is(err, sql.ErrNoRows) {
+		d.render(w, http.StatusBadRequest, nil, "登录已过期或回调不匹配，请重新登录。")
 		return
 	}
-	setFlowCookie(w, "", -1)
+	if err != nil {
+		d.databaseError(w, err)
+		return
+	}
+	setDemoCookie(w, flowCookie, "", -1)
 	if query.Has("error") || len(query["code"]) != 1 || query.Get("code") == "" {
-		http.Error(w, "登录或授权未完成，请从 Demo 首页重试", http.StatusBadRequest)
+		d.render(w, http.StatusBadRequest, nil, "登录或授权未完成，请重新登录。")
 		return
 	}
 
@@ -222,10 +279,35 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	result, err := d.userProfile(ctx, query.Get("code"), flow)
 	if err != nil {
 		log.Print(err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		d.render(w, http.StatusBadGateway, nil, err.Error())
 		return
 	}
-	renderPage(w, result)
+	var oldKey string
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		oldKey = c.Value
+	}
+	key := rand.Text()
+	if err := d.saveSession(r.Context(), key, oldKey, *result, time.Now().Add(sessionTTL)); err != nil {
+		d.databaseError(w, err)
+		return
+	}
+	setDemoCookie(w, sessionCookie, key, int(sessionTTL.Seconds()))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != d.origin {
+		d.render(w, http.StatusForbidden, nil, "请从 Demo 页面退出。")
+		return
+	}
+	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		if _, err := d.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE cookie_digest = ?", cookieDigest(cookie.Value)); err != nil {
+			d.databaseError(w, err)
+			return
+		}
+	}
+	setDemoCookie(w, sessionCookie, "", -1)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*profile, error) {
@@ -254,36 +336,28 @@ func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*p
 	if info.Claims(&claims) != nil || identity.Claims(&identityClaims) != nil {
 		return nil, errors.New("读取用户信息失败")
 	}
-	result := &profile{Username: claims.Username, Subject: identity.Subject, Issuer: identity.Issuer}
-	if identityClaims.AuthTime > 0 {
-		result.AuthTime = time.Unix(identityClaims.AuthTime, 0).Local().Format(time.RFC3339)
-	}
-	return result, nil
+	return &profile{Username: claims.Username, Subject: identity.Subject, Issuer: identity.Issuer, authTime: identityClaims.AuthTime}, nil
 }
 
-var page = template.Must(template.New("demo").Parse(`<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GinkgoID 登录验收</title></head>
-<body><main>
-<h1>GinkgoID 登录验收</h1>
-{{if .}}
-<h2>已登录</h2>
-<dl>
-{{if .Username}}<dt>用户名</dt><dd>{{.Username}}</dd>{{end}}
-<dt>账号标识（sub）</dt><dd><code>{{.Subject}}</code></dd>
-<dt>身份服务（iss）</dt><dd><code>{{.Issuer}}</code></dd>
-{{if .AuthTime}}<dt>认证时间</dt><dd>{{.AuthTime}}</dd>{{end}}
-</dl>
-<a href="/">返回 Demo 首页</a>
-{{else}}
-<a href="/login">通过 GinkgoID 登录</a>
-{{end}}
-</main></body></html>`))
+//go:embed templates/index.html
+var pageFS embed.FS
 
-func renderPage(w http.ResponseWriter, info *profile) {
+var page = template.Must(template.ParseFS(pageFS, "templates/index.html"))
+
+func (d *demo) render(w http.ResponseWriter, status int, user *profile, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := page.Execute(w, info); err != nil {
+	w.WriteHeader(status)
+	data := struct {
+		Profile *profile
+		Issuer  string
+		Message string
+	}{user, d.issuer, message}
+	if err := page.Execute(w, data); err != nil {
 		log.Print("渲染 Demo 页面失败")
 	}
+}
+
+func (d *demo) databaseError(w http.ResponseWriter, err error) {
+	log.Printf("Demo 数据库操作失败：%v", err)
+	d.render(w, http.StatusInternalServerError, nil, "暂时无法读取资料，请稍后重试。")
 }
