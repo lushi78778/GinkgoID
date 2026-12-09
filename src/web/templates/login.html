@@ -20,8 +20,8 @@
     <noscript><p class="error-box">请启用 JavaScript 和站点 Cookie 后重新加载页面。</p></noscript>
   {{else if .Username}}
     <details name="login-method" open>
-    <summary class="link">密码</summary>
-    <form class="mt-4 space-y-4" method="post" action="/login">
+    <summary class="method-summary">密码</summary>
+    <form class="method-form" method="post" action="/login">
       {{template "login_identity" .}}
       <input type="hidden" name="method" value="password">
       <div class="field" data-password-control>
@@ -35,8 +35,8 @@
     </form>
     </details>
     <details name="login-method" class="rule">
-      <summary class="link">使用动态验证码</summary>
-      <form class="mt-4 space-y-4" method="post" action="/login">
+      <summary class="method-summary">使用动态验证码</summary>
+      <form class="method-form" method="post" action="/login">
         {{template "login_identity" .}}
         <input type="hidden" name="method" value="totp">
         <label class="field">验证器中的 6 位验证码
@@ -55,8 +55,8 @@
       <noscript><p class="muted">通行密钥需要启用 JavaScript。</p></noscript>
     </form>
     <details name="login-method" class="rule">
-      <summary class="link">使用恢复码重置密码</summary>
-      <form class="mt-4 space-y-4" method="post" action="/login">
+      <summary class="method-summary">使用恢复码重置密码</summary>
+      <form class="method-form" method="post" action="/login">
         {{template "login_identity" .}}
         <input type="hidden" name="method" value="recovery">
         <p class="muted">重置会结束此账户的全部会话，并清除动态验证码、通行密钥和其余恢复码。</p>

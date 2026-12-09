@@ -1,13 +1,14 @@
 {{define "content"}}
-<section class="narrow panel space-y-5" aria-labelledby="consent-title">
+<section class="narrow space-y-5" aria-labelledby="consent-title">
   <header class="space-y-2">
     <h1 id="consent-title" class="page-title">授权确认</h1>
     <p class="break-words text-muted"><strong class="text-ink">{{.Flow.ClientName}}</strong> 请求使用你的 GinkgoID 账号登录。</p>
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
-  <div class="panel-muted space-y-2">
+  <div class="space-y-2">
     <h2 class="section-title">将提供的信息</h2>
-    <p class="text-sm leading-relaxed">在线范围 <code>{{.Flow.OnlineScope}}</code>。包含账号标识 <code>sub</code> 和认证时间，若含 <code>profile</code> 还会提供当前用户名。邮箱地址不会提供给该站点。</p>
+    <p class="text-sm leading-relaxed">账号标识和认证时间。若授权范围含 <code>profile</code>，还会提供用户名。邮箱地址不会提供。</p>
+    <p class="muted">授权范围 <code>{{.Flow.OnlineScope}}</code></p>
   </div>
   {{if or .Flow.ClientPurpose .Flow.ClientContact .Flow.ClientPrivacyURL}}
   <dl class="details-grid">

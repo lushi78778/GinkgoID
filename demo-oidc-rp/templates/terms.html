@@ -7,8 +7,11 @@
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <main class="shell py-7 sm:py-12">
-    <article class="mx-auto max-w-3xl panel space-y-5">
+  <header class="site-header">
+    <div class="shell site-nav"><a class="site-name" href="/">GinkgoID Demo</a></div>
+  </header>
+  <main class="shell main-content">
+    <article class="mx-auto max-w-3xl space-y-5">
       <header class="space-y-2">
         <h1 class="page-title">GinkgoID Demo 服务协议</h1>
         <p class="muted">当前版本 <code>{{.Version}}</code></p>
@@ -22,7 +25,7 @@
       </dl>
       {{end}}
       <div class="policy-body">{{.Body}}</div>
-      <a class="btn btn-secondary" href="/">返回 Demo</a>
+      <a class="link" href="/">返回 Demo</a>
     </article>
   </main>
 </body>

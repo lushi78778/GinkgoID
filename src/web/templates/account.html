@@ -1,113 +1,103 @@
 {{define "content"}}
-<header class="row-between mb-6 sm:mb-8">
-  <div class="min-w-0 space-y-2">
+<div class="space-y-6">
+  <header class="space-y-3">
     <h1 class="page-title">我的账户</h1>
-    <p class="muted">管理账号信息、接入申请和站点授权。</p>
-  </div>
-  <div class="button-row">
-    <a class="btn btn-secondary" href="/account/apps">我的接入申请</a>
-    {{if .IsAdmin}}<a class="btn btn-primary" href="/admin/clients">进入 RP 管理后台</a>{{end}}
-  </div>
-</header>
+    <div class="button-row">
+      <a class="link" href="/account/apps">接入申请</a>
+      {{if .IsAdmin}}<a class="link" href="/admin/clients">RP 管理</a>{{end}}
+    </div>
+  </header>
 
-<div class="grid gap-5 lg:grid-cols-[1.45fr_1fr]">
-  <div class="min-w-0 space-y-5">
-    <section class="panel space-y-4" aria-labelledby="account-info">
-      <h2 class="section-title" id="account-info">账户信息</h2>
-      <dl class="details-grid">
-        <div><dt>当前用户名</dt><dd class="font-semibold">{{.Username}}</dd></div>
-        <div>
-          <dt>用户 ID</dt>
-          <dd class="copy-row" data-copy-group>
-            <code id="account-subject">{{.Subject}}</code>
-            <button class="btn btn-secondary btn-small" type="button" data-copy="account-subject" aria-label="复制用户 ID" hidden>复制</button>
-            <span class="muted" data-copy-status role="status"></span>
-          </dd>
-        </div>
-        <div><dt>已验证邮箱</dt><dd>{{if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
-        <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
-        {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
-      </dl>
-      <a class="btn btn-secondary" href="/account/email">管理邮箱</a>
-      <a class="btn btn-secondary" href="/account/login-methods">登录方式</a>
-    </section>
-
-    <section class="panel space-y-4" aria-labelledby="account-login-activity">
-      <div class="row-between">
-        <h2 class="section-title" id="account-login-activity">登录记录</h2>
-        <span class="muted text-sm">北京时间</span>
+  <section class="panel space-y-4" aria-labelledby="account-info">
+    <h2 class="section-title" id="account-info">账户信息</h2>
+    <dl class="details-grid">
+      <div><dt>用户名</dt><dd>{{.Username}}</dd></div>
+      <div>
+        <dt>用户 ID</dt>
+        <dd class="copy-row" data-copy-group>
+          <code id="account-subject">{{.Subject}}</code>
+          <button class="btn btn-secondary btn-small" type="button" data-copy="account-subject" aria-label="复制用户 ID" hidden>复制</button>
+          <span class="muted" data-copy-status role="status"></span>
+        </dd>
       </div>
-      <dl class="details-grid">
+      <div><dt>已验证邮箱</dt><dd>{{if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
+      <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
+      {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
+    </dl>
+    <div class="button-row">
+      <a class="btn btn-primary" href="/account/login-methods">登录方式</a>
+      <a class="link" href="/account/email">管理邮箱</a>
+    </div>
+    <details>
+      <summary class="method-summary">修改用户名</summary>
+      <form class="method-form max-w-sm" method="post" action="/account/username">
+        <input type="hidden" name="csrf" value="{{.RenameCSRF}}">
+        <input type="hidden" name="current_username" value="{{.Username}}">
+        <label class="field">新用户名
+          <input name="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required>
+        </label>
+        <label class="field">当前密码
+          <input type="password" name="current_password" autocomplete="current-password" required>
+        </label>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </form>
+    </details>
+    <details>
+      <summary class="method-summary">登录记录（北京时间）</summary>
+      <dl class="details-grid mt-3">
         <div>
           <dt>最近登录</dt>
           {{if .LatestAt.Text}}
           <dd><time datetime="{{.LatestAt.DateTime}}">{{.LatestAt.Text}}</time></dd>
-          {{if .LatestIP}}<dd class="muted"><code>{{.LatestIP}}</code></dd>{{end}}
-          {{else}}<dd class="muted">暂无记录</dd>{{end}}
+          {{if .LatestIP}}<dd><code>{{.LatestIP}}</code></dd>{{end}}
+          {{else}}<dd>暂无记录</dd>{{end}}
         </div>
         <div>
           <dt>上次登录</dt>
           {{if .PreviousAt.Text}}
           <dd><time datetime="{{.PreviousAt.DateTime}}">{{.PreviousAt.Text}}</time></dd>
-          {{if .PreviousIP}}<dd class="muted"><code>{{.PreviousIP}}</code></dd>{{end}}
-          {{else}}<dd class="muted">暂无记录</dd>{{end}}
+          {{if .PreviousIP}}<dd><code>{{.PreviousIP}}</code></dd>{{end}}
+          {{else}}<dd>暂无记录</dd>{{end}}
         </div>
       </dl>
-    </section>
+    </details>
+  </section>
 
-    <section class="panel space-y-4" aria-labelledby="account-consents">
-      <h2 class="section-title" id="account-consents">已授权站点</h2>
-      {{if .Consents}}
-      <div class="table-scroll" role="region" aria-labelledby="account-consents" tabindex="0">
-        <table class="data-table min-w-[30rem]">
-          <thead><tr><th scope="col">站点</th><th scope="col">在线范围</th><th scope="col">离线访问</th><th scope="col">操作</th></tr></thead>
-          <tbody>
-            {{range .Consents}}
-            <tr>
-              <td class="break-words font-medium">{{.ClientName}}</td>
-              <td><code>{{.OnlineScope}}</code></td>
-              <td>{{if .HasActiveOffline}}<span class="status status-green">已授权</span>{{else}}<span class="muted">无</span>{{end}}</td>
-              <td>
-                <form method="post" action="/account/consents/{{.ClientID}}/revoke" data-confirm="确认撤回此站点的授权？">
-                  <input type="hidden" name="csrf" value="{{.RevokeCSRF}}">
-                  <button type="submit" class="btn btn-danger btn-small">一键撤回</button>
-                </form>
-              </td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}
-      <p class="empty">暂无有效站点授权。</p>
-      {{end}}
-    </section>
-  </div>
+  <section class="panel space-y-3" aria-labelledby="account-consents">
+    <h2 class="section-title" id="account-consents">已授权站点</h2>
+    {{if .Consents}}
+    <div class="table-scroll" role="region" aria-labelledby="account-consents" tabindex="0">
+      <table class="data-table min-w-[28rem]">
+        <thead><tr><th scope="col">站点</th><th scope="col">在线范围</th><th scope="col">离线访问</th><th scope="col">操作</th></tr></thead>
+        <tbody>
+          {{range .Consents}}
+          <tr>
+            <td class="break-words">{{.ClientName}}</td>
+            <td><code>{{.OnlineScope}}</code></td>
+            <td>{{if .HasActiveOffline}}已授权{{else}}无{{end}}</td>
+            <td>
+              <form method="post" action="/account/consents/{{.ClientID}}/revoke" data-confirm="确认撤回此站点的授权？">
+                <input type="hidden" name="csrf" value="{{.RevokeCSRF}}">
+                <button type="submit" class="btn btn-danger btn-small">撤回</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="muted">暂无有效站点授权。</p>
+    {{end}}
+  </section>
 
-  <div class="min-w-0 space-y-5">
-    <section class="panel space-y-4" aria-labelledby="account-rename">
-      <h2 class="section-title" id="account-rename">修改用户名</h2>
-      <form class="space-y-4" method="post" action="/account/username">
-        <input type="hidden" name="csrf" value="{{.RenameCSRF}}">
-        <input type="hidden" name="current_username" value="{{.Username}}">
-        <label class="field">新用户名
-          <input type="text" name="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required>
-        </label>
-        <label class="field">当前密码
-          <input type="password" name="current_password" autocomplete="current-password" required>
-        </label>
-        <button type="submit" class="btn btn-primary">保存新用户名</button>
-      </form>
-    </section>
-
-    <section class="panel space-y-4" aria-labelledby="account-signout">
-      <h2 class="section-title" id="account-signout">账号退出与注销</h2>
-      <p class="muted">如需查阅个人数据副本或注销账号，请通过<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道提交申请。</p>
-      <form method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
-        <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
-        <button type="submit" class="btn btn-secondary">退出当前浏览器全部会话</button>
-      </form>
-    </section>
-  </div>
+  <section class="panel space-y-3" aria-labelledby="account-signout">
+    <h2 class="section-title" id="account-signout">退出与注销</h2>
+    <form method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
+      <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+      <button type="submit" class="btn btn-secondary">退出当前浏览器全部会话</button>
+    </form>
+    <p class="muted">注销账号或查阅个人数据，请使用<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道。</p>
+  </section>
 </div>
 {{end}}

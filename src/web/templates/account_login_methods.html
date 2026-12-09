@@ -47,7 +47,7 @@
     <h2 class="section-title">通行密钥</h2>
     {{range .Passkeys}}
       <details class="rule">
-        <summary class="link">添加于 {{.Name}}</summary>
+        <summary class="method-summary">添加于 {{.Name}}</summary>
         <form class="space-y-4 mt-4" method="post" action="/account/login-methods">
           <input type="hidden" name="key_id" value="{{.ID}}">
           <p class="muted">移除后，此账户的所有会话都会结束。</p>
@@ -57,8 +57,8 @@
       </details>
     {{end}}
     <details>
-    <summary class="link">添加通行密钥</summary>
-    <form class="mt-4 space-y-4" method="post" action="/account/login-methods" data-passkey="register">
+    <summary class="method-summary">添加通行密钥</summary>
+    <form class="method-form" method="post" action="/account/login-methods" data-passkey="register">
       {{template "confirm_password" .}}
       <input type="hidden" name="challenge">
       <input type="hidden" name="response">

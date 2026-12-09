@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f2f4ef">
   <title>{{.Title}} - GinkgoID</title>
   <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
   <script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
@@ -11,22 +10,19 @@
 </head>
 <body class="flex min-h-screen flex-col">
   <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>
-  <header class="border-b border-line bg-white">
-    <div class="shell flex min-h-16 items-center justify-between gap-3">
-      <a class="inline-flex min-w-0 items-center gap-2.5 rounded-lg text-xl font-bold tracking-tight text-ink" href="/" aria-label="GinkgoID 首页">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>GinkgoID</span>
-      </a>
+  <header class="site-header">
+    <div class="shell site-nav">
+      <a class="site-name" href="/">GinkgoID</a>
       <nav aria-label="主导航">
-        <a class="btn btn-quiet" href="/account"{{if eq .Page "account"}} aria-current="page"{{end}}>我的账户</a>
+        <a class="link" href="/account"{{if eq .Page "account"}} aria-current="page"{{end}}>我的账户</a>
       </nav>
     </div>
   </header>
-  <main id="main" tabindex="-1" class="shell flex-1 py-7 sm:py-12">
+  <main id="main" tabindex="-1" class="shell main-content flex-1">
     {{template "content" .}}
   </main>
-  <footer class="border-t border-line">
-    <div class="shell flex flex-wrap items-center justify-between gap-x-5 gap-y-3 py-5 text-sm text-muted">
+  <footer class="site-footer">
+    <div class="shell site-nav text-sm text-muted">
       <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="服务条款">
         <a class="hover:text-brand hover:underline" href="/developers"{{if eq .Page "developer_guide"}} aria-current="page"{{end}}>开发者文档</a>
         <a class="hover:text-brand hover:underline" href="/terms"{{if eq .Page "terms"}} aria-current="page"{{end}}>账号服务协议</a>

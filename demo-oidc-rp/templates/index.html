@@ -3,84 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f2f4ef">
-  <title>统一登录体验 - GinkgoID</title>
+  <title>GinkgoID Demo</title>
   <link rel="stylesheet" href="/static/app.css">
   {{if .Profile}}<script src="/static/session.js" defer></script>{{end}}
 </head>
 <body class="flex min-h-screen flex-col">
-  <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>
-  <header class="border-b border-line bg-white">
-    <div class="shell flex min-h-16 items-center justify-between gap-3">
-      <a class="inline-flex min-w-0 items-center gap-2.5 rounded-lg text-xl font-bold tracking-tight text-ink" href="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>GinkgoID Demo</span>
-      </a>
-      <nav aria-label="主导航">
-        <a class="btn btn-quiet" href="{{.Issuer}}/account">我的账户 ↗</a>
-      </nav>
+  <header class="site-header">
+    <div class="shell site-nav">
+      <a class="site-name" href="/">GinkgoID Demo</a>
+      <a class="link" href="{{.Issuer}}/account">GinkgoID 账户</a>
     </div>
   </header>
-
-  <main class="shell flex-1 space-y-6 py-7 sm:py-12" id="main" tabindex="-1">
-    {{if .Message}}<div class="error-box" role="alert">{{.Message}}</div>{{end}}
-    {{if .Profile}}
-    <div class="grid gap-5 lg:grid-cols-[1.45fr_1fr]">
-      <section class="panel space-y-6" aria-labelledby="profile-title">
-        <div class="space-y-2">
-          <span class="status status-green">已登录</span>
-          <h1 class="page-title" id="profile-title">你的 Demo 账户</h1>
-          <p class="muted">这些资料来自你刚才授予本站的登录权限。</p>
-        </div>
-        <dl class="details-grid">
-          <div><dt>用户名</dt><dd class="font-semibold">{{if .Profile.Username}}{{.Profile.Username}}{{else}}未提供{{end}}</dd></div>
-          <div><dt>账号标识（sub）</dt><dd><code>{{.Profile.Subject}}</code></dd></div>
-          <div><dt>身份服务（iss）</dt><dd><code>{{.Profile.Issuer}}</code></dd></div>
-          {{if .Profile.AuthTime}}<div><dt>认证时间（北京时间）</dt><dd><time datetime="{{.Profile.AuthTimeRFC3339}}">{{.Profile.AuthTime}}</time></dd></div>{{end}}
-        </dl>
-        <form class="rule" method="post" action="/logout">
-          <button class="btn btn-secondary" type="submit">退出 Demo</button>
-        </form>
-      </section>
-
-      <aside class="hero hero-aside space-y-4 p-6 sm:p-9" aria-labelledby="sso-title">
-        <h2 class="section-title" id="sso-title">试试单点登录</h2>
-        <ol class="list-decimal space-y-3 pl-5 text-sm leading-relaxed text-limewash">
-          <li>点击「退出 Demo」，结束本站会话。</li>
-          <li>返回首页后，再次点击「通过 GinkgoID 登录」。</li>
-          <li>如果 GinkgoID 会话和站点授权仍有效，会直接回到这个页面。</li>
-        </ol>
-        <a class="hero-link" href="{{.Issuer}}/account"><strong>前往 GinkgoID 管理授权 ↗</strong></a>
-      </aside>
-    </div>
-    {{else}}
-    <div class="hero grid md:grid-cols-[1.35fr_1fr]">
-      <section class="flex min-w-0 flex-col justify-center gap-6 px-6 py-10 sm:px-11 sm:py-14 lg:py-20" aria-labelledby="demo-title">
-        <h1 class="page-title" id="demo-title">体验统一登录</h1>
-        <p class="max-w-md text-base leading-relaxed text-muted sm:text-lg">用你的 GinkgoID 账号登录这个示例站点，查看授权后本站能读取哪些账号资料。</p>
-        <div class="button-row">
-          <a class="btn btn-primary px-5" href="/login">通过 GinkgoID 登录 <span aria-hidden="true">→</span></a>
-          <a class="btn btn-secondary" href="{{.Issuer}}/">前往 GinkgoID</a>
-        </div>
-        <p class="muted">登录前请阅读<a class="link" href="/terms">本站服务协议</a>。本站提供免费演示，可按协议暂停或结束服务。</p>
-      </section>
-      <section class="hero-aside flex min-w-0 flex-col justify-center gap-4 p-6 sm:p-9" aria-labelledby="guide-title">
-        <h2 class="section-title" id="guide-title">第一次怎么用</h2>
-        <ol class="list-decimal space-y-4 pl-5 text-sm leading-relaxed">
-          <li><strong>登录 GinkgoID</strong><p class="mt-1 text-limewash">使用已验证邮箱的账号。首次使用可从 GinkgoID 首页进入注册。</p></li>
-          <li><strong>确认授权</strong><p class="mt-1 text-limewash">在授权页核对站点名称和请求的资料，再选择「允许授权」。</p></li>
-          <li><strong>查看登录结果</strong><p class="mt-1 text-limewash">回到本站后可查看用户名、账号标识、身份服务和认证时间。</p></li>
-        </ol>
-      </section>
-    </div>
-    {{end}}
-
-    <section class="panel space-y-3" aria-labelledby="data-title">
-      <h2 class="section-title" id="data-title">本站保存哪些资料</h2>
-      <p class="muted">Demo 用身份服务地址和账号标识关联本站账户，保存用户名和当前会话。认证时间用于展示，会话退出或到期后失效。你的密码和邮箱验证码由 GinkgoID 处理。</p>
-      <a class="link text-sm" href="{{.Issuer}}/privacy">查看 GinkgoID 个人信息处理规则</a>
-      {{if .Profile}}<a class="link text-sm" href="/terms">本站服务协议</a>{{end}}
+  <main class="shell main-content flex-1">
+    <section class="narrow space-y-5">
+      {{if .Message}}<p class="error-box" role="alert">{{.Message}}</p>{{end}}
+      {{if .Profile}}
+      <h1 class="page-title">已登录</h1>
+      <dl class="details-grid">
+        <div><dt>用户名</dt><dd>{{if .Profile.Username}}{{.Profile.Username}}{{else}}未提供{{end}}</dd></div>
+        <div><dt>账号标识（sub）</dt><dd><code>{{.Profile.Subject}}</code></dd></div>
+        <div><dt>身份服务（iss）</dt><dd><code>{{.Profile.Issuer}}</code></dd></div>
+        {{if .Profile.AuthTime}}<div><dt>认证时间（北京时间）</dt><dd><time datetime="{{.Profile.AuthTimeRFC3339}}">{{.Profile.AuthTime}}</time></dd></div>{{end}}
+      </dl>
+      <form class="space-y-2" method="post" action="/logout">
+        <button class="btn btn-secondary" type="submit">退出 Demo</button>
+        <p class="muted">退出 Demo 后，GinkgoID 会话仍可用于再次登录。</p>
+      </form>
+      {{else}}
+      <h1 class="page-title">统一登录演示</h1>
+      <p class="muted">登录并授权后，可查看此站点收到的账号资料。</p>
+      <a class="btn btn-primary" href="/login">通过 GinkgoID 登录</a>
+      {{end}}
     </section>
   </main>
+  <footer class="site-footer">
+    <div class="shell site-nav">
+      <a class="link" href="/terms">本站服务协议</a>
+      <a class="link" href="{{.Issuer}}/privacy">GinkgoID 个人信息处理规则</a>
+    </div>
+  </footer>
 </body>
 </html>

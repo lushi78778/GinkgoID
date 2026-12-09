@@ -1,24 +1,10 @@
 {{define "content"}}
-<div class="hero grid md:grid-cols-[1.35fr_1fr]">
-  <section class="flex min-w-0 flex-col justify-center gap-6 px-6 py-10 sm:px-11 sm:py-14 lg:py-20" aria-labelledby="home-title">
-    <h1 id="home-title" class="text-4xl font-bold leading-[1.15] tracking-tight text-ink sm:text-5xl lg:text-[3.5rem]">
-      一个账号，<br>登录多个站点
-    </h1>
-    <p class="max-w-md text-base leading-relaxed text-muted sm:text-lg">通过 GinkgoID 登录已接入的网站，在账户中集中查看和管理授权。</p>
-    <div class="button-row">
-      <a class="btn btn-primary px-5" href="/login">登录账号 <span aria-hidden="true">→</span></a>
-      {{if .AllowRegistration}}<a class="btn btn-secondary px-5" href="/register">注册账号</a>{{end}}
-    </div>
-  </section>
-  <section class="hero-aside flex min-w-0 flex-col justify-center gap-4 p-6 sm:p-9" aria-label="账户与接入入口">
-    <a class="hero-link" href="/account">
-      <strong class="row-between">账户与授权 <span aria-hidden="true">↗</span></strong>
-      <span>管理邮箱、用户名和已授权站点</span>
-    </a>
-    <a class="hero-link" href="/developers">
-      <strong class="row-between">网站接入 <span aria-hidden="true">↗</span></strong>
-      <span>查看开发者认证、域名核验和 OIDC 接入步骤</span>
-    </a>
-  </section>
-</div>
+<section class="narrow space-y-5" aria-labelledby="home-title">
+  <h1 id="home-title" class="page-title">GinkgoID</h1>
+  <p class="muted">使用同一个账号登录已接入的网站。</p>
+  <div class="button-row">
+    <a class="btn btn-primary" href="/login">登录</a>
+    {{if .AllowRegistration}}<a class="link" href="/register">注册</a>{{end}}
+  </div>
+</section>
 {{end}}
