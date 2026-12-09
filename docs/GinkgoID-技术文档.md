@@ -17,7 +17,7 @@
 
 GinkgoID 是供个人多个网站共用的 OpenID Provider。用户在 OP 注册、登录并授权，网站以 RP 身份接入。系统面向单实例、几百用户，通过 SQLite 持久化用户、会话、授权和 RP 配置。
 
-第一阶段先交付 Authorization Code Flow、PKCE S256、RS256 ID Token、opaque Access Token、SSO、普通账户滑动会话、管理员登记 RP 和本地运维。离线刷新和自助注册作为独立能力，按需求完成各自的验收后开启。标准动态客户端自助注册、WebFinger、Implicit/Hybrid、密码授权、TOTP、跨 RP 登出、Introspection 与高可用留待后续评估。
+第一阶段先交付 Authorization Code Flow、PKCE S256、RS256 ID Token、opaque Access Token、SSO、普通账户滑动会话、管理员登记 RP 和本地运维。离线刷新和自助注册作为独立能力，按需求完成各自的验收后开启。标准动态客户端自助注册、WebFinger、Implicit/Hybrid、密码授权、强制二次认证、跨 RP 登出、Introspection 与高可用留待后续评估。
 
 正式使用账号前必须验证邮箱，含 CLI 开通的普通账号和管理员账号。用户名是全局唯一、可修改的登录名，`sub` 始终不变。显式登出覆盖同一浏览器配置中历次会话，包括重新认证前的会话。
 
@@ -401,7 +401,7 @@ Cache-Control: no-store
 
 页面为 UTF-8 HTML，浏览器表单用 URL-encoded POST，除 `/static/` 外所有页面禁止缓存。需要会话的页面同时校验会话和浏览器关联 Cookie。表中 `tx` 为授权句柄。先校验 `tx` 是 32 随机字节的规范 base64url 编码，再用它选择唯一的 `__Host-ginkgo_flow_<tx>` Cookie；值为独立随机凭据，服务端同时比对两项摘要。缺失、重复或不匹配时流程失败。每个首次授权使用独立 Cookie 名，同一浏览器两个首次请求的响应可以乱序抵达。流程到达任何终态（签码、拒绝、协议错误回跳、`409` 或带同名 Cookie 的 `400`）均清除本次 Cookie；无 `tx` 时，登录绑定浏览器和代数，注册绑定表单专属 Cookie，邮箱管理绑定当前会话。有 `tx` 的请求始终使用对应流程 Cookie。新授权请求若已携带至少 32 个不同的流程 Cookie 名，则按 §6.2 返回 `temporarily_unavailable`，已有流程仍可完成。
 
-无强制重新认证要求时，若提交登录时同一账户已有有效会话且满足本次 `max_age`，校验本次密码后可沿用该会话，避免另一个页签刚登录便吊销它。同一账户因 `prompt=login`、`max_age` 或独立登录重新认证时，在同一浏览器关联下新建会话并撤销请求携带的旧会话。旧会话的 Access/Refresh Token 和在途未消费码继续有效，显式登出时一并撤销。切换至不同账户时按 §13.1 立即撤销被切换的旧会话派生凭据和未消费码。两个尚无会话 Cookie 的并行登录可在同一浏览器关联下分别创建会话；当前会话以最后设置的会话 Cookie 为准，两个已签发的码各自可以换码。
+无强制重新认证要求时，若提交登录时同一账户已有有效会话且满足本次 `max_age`，校验本次登录凭据后可沿用该会话，避免另一个页签刚登录便吊销它。同一账户因 `prompt=login`、`max_age` 或独立登录重新认证时，在同一浏览器关联下新建会话并撤销请求携带的旧会话。旧会话的 Access/Refresh Token 和在途未消费码继续有效，显式登出时一并撤销。切换至不同账户时按 §13.1 立即撤销被切换的旧会话派生凭据和未消费码。两个尚无会话 Cookie 的并行登录可在同一浏览器关联下分别创建会话；当前会话以最后设置的会话 Cookie 为准，两个已签发的码各自可以换码。
 
 | 端点 | 参数 | 成功响应 | 错误 |
 |---|---|---|---|
@@ -412,12 +412,13 @@ Cache-Control: no-store
 | POST `/browser/init` | 同源脚本请求，空 body、`X-Ginkgo-Browser-Init: 1` | 204，按 §11.3 建立或复用浏览器关联 Cookie | 403 来源或请求头不符，503 初始化失败。 |
 | GET `/authorize/resume` | query `tx`，flow Cookie | 303 登录、同意、邮箱绑定或 RP 回调（POST、登录或绑定完成后续接） | 400 流程无效，可信回调上的认证/同意错误同 §6.2。 |
 | GET `/login` | 可选 query `tx` | 200 登录页；已识别浏览器时提供登录及登出表单，否则加载初始化脚本，成功后刷新此页 | 400 流程无效。 |
-| POST `/login` | `username,password,csrf`，浏览器关联 Cookie，可选 `tx` | 303 `/authorize/resume?tx=…` 或 `/account`；未验证邮箱的账号仅获得验证用会话并转到 `/account/email` | 400 请求/流程，401 `invalid_credentials`，403 CSRF，409 浏览器登录状态已变化，429 限流。 |
+| POST `/login` | 先提交 `step=identify,username,csrf`，再提交 `step=authenticate,method,username,identity_proof,csrf` 及对应凭据。浏览器关联 Cookie，可选 `tx`。 | 确认用户名后返回 200 登录方式页。认证完成后 303 `/authorize/resume?tx=…` 或 `/account`。使用密码登录且邮箱未验证时进入 `/account/email`。 | 400 请求/流程，401 `invalid_credentials`，403 CSRF，409 浏览器登录状态已变化，429 限流。 |
 | GET `/register` | 可选 query `tx` | 200 注册页（含服务协议、隐私告知与年满 14 周岁确认项）及 CSRF | 400 流程无效，403 注册关闭。 |
 | POST `/register` | `username,password,email_challenge,email_code,accept_terms=on,age_confirm=on,csrf`，可选 `tx` | 303 `/login`，保留有效 `tx` | 400 输入/邮箱挑战/确认项/流程，403 CSRF 或注册关闭，409 `username_unavailable`，429 限流。 |
 | GET `/consent` | query `tx`，flow 与 session Cookie | 200，显示实际 RP、用途、方式、字段、当次在线范围、独立处理者单独同意提示及可独立选择的离线用途 | 400 流程无效，303 登录或返回可信 RP 的流程错误。 |
 | POST `/consent` | `tx,decision=allow\|deny,csrf`，可选 `offline_decision=allow`，flow 与 session Cookie | 303 RP 回调，允许返回 code，拒绝返回 `access_denied`。省略离线选择时只按在线授权签码 | 400 输入或流程，403 CSRF，409 告知或授权状态已变化。失效会话按流程恢复认证或返回 `login_required`。 |
 | GET `/account` | session Cookie | 200 当前账户、改名表单、已授权 RP 列表与一键撤回表单、邮箱管理和注销办理方式、登出表单及管理员入口 | 303 登录或邮箱验证。 |
+| GET/POST `/account/login-methods` | 正式会话，变更时验证当前密码、CSRF 和对应方式的操作参数 | 查看或设置动态验证码、通行密钥和恢复码，见 §15.4。 | 400 凭据或状态不符，403 CSRF，429 限流。 |
 | POST `/account/username` | `username,current_password,csrf` 与正式会话 Cookie | 303 `/account`，按 §8.1 修改用户名 | 400 格式错误，401 会话无效或密码错误，403 CSRF，409 `username_unavailable` 或旧表单，429 限流。 |
 | POST `/account/consents/{client_id}/revoke` | path `client_id`，`csrf` 与 session Cookie | 303 `/account`，同一写事务撤回该 RP 在线及离线授权并撤销双方派生凭据 | 401 会话无效，403 CSRF，404 `client_not_found`。 |
 | POST `/logout` | `csrf` 与已识别浏览器的关联 Cookie | 303 登录，清除会话及本次可识别的交互 Cookie | 401 缺失或未知的浏览器关联，403 CSRF，409 表单已经过期；事务失败保留凭据供重试。 |
@@ -1841,94 +1842,9 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 
 ### 14.2 容器文件
 
-```text
-# Dockerfile
-FROM golang:1.26-bookworm AS build
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY src ./src
-COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/RP-Demo-服务协议.md docs/GinkgoID-开发者接入指南.md ./docs/
-# SQLite 使用纯 Go driver，构建不需要 CGO。
-RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
+OP 与 Demo 的部署参数各自在 [OP `.env.example`](../.env.example) 和 [Demo `.env.example`](../demo-oidc-rp/.env.example)。在各自目录复制成 `.env` 后填写部署值。容器配置见 [OP Compose](../compose.yaml)、[Demo Compose](../demo-oidc-rp/compose.yaml)、[OP Dockerfile](../Dockerfile) 和 [Demo Dockerfile](../demo-oidc-rp/Dockerfile)。
 
-FROM debian:bookworm-slim
-RUN install -d -o 10001 -g 10001 -m 0700 /data /privacy-state /run/ginkgoid
-# 携带系统根证书，供隐式 TLS SMTP 校验证书链。
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/ginkgoid /usr/local/bin/ginkgoid
-USER 10001:10001
-EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/ginkgoid"]
-CMD ["serve"]
-```
-
-```yaml
-# compose.yaml
-services:
-  ginkgoid:
-    build: .
-    init: true
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    stop_grace_period: 20s
-    environment:
-      GINKGOID_ISSUER: "${GINKGOID_ISSUER:?请设置外网 HTTPS issuer}"
-      GINKGOID_ICP_RECORD_NUMBER: "${GINKGOID_ICP_RECORD_NUMBER:-}"
-      GINKGOID_PSB_RECORD_NUMBER: "${GINKGOID_PSB_RECORD_NUMBER:-}"
-      GINKGOID_TERMS_VERSION: "${GINKGOID_TERMS_VERSION:-local-draft}"
-      GINKGOID_PRIVACY_POLICY_VERSION: "${GINKGOID_PRIVACY_POLICY_VERSION:-local-draft}"
-      GINKGOID_PRIVACY_CONTROLLER_NAME: "${GINKGOID_PRIVACY_CONTROLLER_NAME:-}"
-      GINKGOID_PRIVACY_CONTACT_EMAIL: "${GINKGOID_PRIVACY_CONTACT_EMAIL:-}"
-      GINKGOID_PRIVACY_KEYS_FILE: /run/ginkgoid/privacy-keys.json
-      GINKGOID_PRIVACY_JOURNAL_PATH: /privacy-state/actions.log
-      GINKGOID_LISTEN_ADDR: ":8080"
-      GINKGOID_DB_PATH: /data/ginkgoid.db
-      GINKGOID_SIGNING_KEY_FILE: /run/ginkgoid/signing-key.pem
-      GINKGOID_ALLOW_REGISTRATION: "${GINKGOID_ALLOW_REGISTRATION:-false}"
-      GINKGOID_ENABLE_OFFLINE_ACCESS: "${GINKGOID_ENABLE_OFFLINE_ACCESS:-false}"
-      GINKGOID_TRUSTED_PROXY_CIDRS: "${GINKGOID_TRUSTED_PROXY_CIDRS:-}"
-    ports:
-      # 由宿主机的 HTTPS 入口转发，应用 HTTP 只监听宿主机回环端口。
-      - "127.0.0.1:8080:8080"
-    volumes:
-      # SQLite 主文件、WAL 和 SHM 必须位于同一本地卷。
-      - ginkgoid-data:/data
-      - ginkgoid-privacy-state:/privacy-state
-      - type: bind
-        source: ./secrets/signing-key.pem
-        target: /run/ginkgoid/signing-key.pem
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./secrets/privacy-keys.json
-        target: /run/ginkgoid/privacy-keys.json
-        read_only: true
-        bind:
-          create_host_path: false
-volumes:
-  ginkgoid-data:
-  ginkgoid-privacy-state:
-```
-
-主站和 Demo 都从仓库根目录构建。用 `.dockerignore` 排除各级目录的运行文件、秘密和独立测试目录。`.gitignore` 也排除本地秘密和运行数据。
-
-```text
-.git
-**/.env
-**/.env.*
-**/secrets
-**/data
-**/privacy-state
-**/backups
-**/*.db
-**/*.db-*
-node_modules/
-test/
-```
+OP 和 Demo 默认分别绑定宿主机回环地址的 8080 与 8081 端口，由宿主机提供 HTTPS。容器以 UID 10001 运行，仅在独立数据卷写入。OP 密钥从 `GINKGOID_SECRETS_DIR` 所指的目录按文件只读挂载，Demo 只挂载 `OIDC_DEMO_SECRET_PATH` 所指的 Client Secret 文件。两个镜像都从仓库根目录构建，构建上下文通过 `.dockerignore` 排除运行数据和本地秘密。
 
 锁定 `modernc.org/sqlite` 后，以候选二进制在验收库执行 `SELECT sqlite_version()` 并记录结果。使用已修复 WAL-reset 的内核，例如 SQLite 3.51.3 或更新版本，或已核实回移修复的版本。对外分发时明确项目许可并检查实际 Go 依赖及基础镜像的许可证、声明和分发义务。发布记录包含 Go 工具链、依赖锁和基础镜像摘要。 [SQLite WAL-reset 说明](https://www.sqlite.org/wal.html#the_wal_reset_bug) · [Docker 构建上下文](https://docs.docker.com/build/concepts/context/#dockerignore-files)
 
@@ -1949,7 +1865,7 @@ test/
 | 命令 | 提交效果 |
 |---|---|
 | `user create --username alice --password-stdin` | 创建待验证邮箱的普通账户并记录协议确认，用于自助注册关闭时的封闭试用。用户完成邮箱验证并重新登录后才取得正式会话。真实用户建号前须完成告知与协议确认。用户名冲突时保留现有账户。 |
-| `user reset-password --username alice --password-stdin` | 更新密码摘要并撤销该账户全部 OP 会话、Access/Refresh Token 及未消费码。停用账户保持停用。 |
+| `user reset-password --username alice --password-stdin` | 更新密码摘要并撤销该账户全部 OP 会话、Access/Refresh Token 及未消费码，并移除该账户的动态验证码、通行密钥和恢复码。停用账户保持停用。 |
 | `user revoke-sessions --username alice` | 保留密码，撤销该账户全部 OP 会话、Access/Refresh Token 及未消费码。 |
 | `user disable --username alice` | 原子标记停用并执行同样撤销。最后一位启用管理员须先通过本地密码重置和撤销处置；常规停用命令拒绝停用该管理员。 |
 | `admin transfer --from-subject <sub> --to-subject <sub> --action-id <id>` | 将管理权限从启用的管理员交给已核对归属、已验证邮箱且启用的普通账户。切换角色并撤销双方旧会话及派生凭据在同一事务完成。 |
@@ -2017,10 +1933,9 @@ rm -f "$ginkgo_privacy_tmp"
 test -f secrets/privacy-keys.json || exit 1
 
 # 先按 §18.5 准备 SMTP 配置和密钥，再验证 Compose 配置。
-export COMPOSE_FILE=compose.yaml:compose.email.yaml
 # 将域名替换为已配置 TLS 的真实 issuer。
 export GINKGOID_ISSUER=https://id.example.org
-docker compose -f compose.yaml -f compose.email.yaml config --quiet
+docker compose config --quiet
 docker compose build
 
 # 在 Bash 中输入管理员初始密码，避免将密码放到命令参数和 shell 历史。
@@ -2107,7 +2022,7 @@ go vet ./...
 go -C demo-oidc-rp vet ./...
 go run ./test -race -count=1
 revive -set_exit_status -config revive.toml ./...
-docker compose -f compose.yaml -f compose.email.yaml config --quiet
+docker compose config --quiet
 ```
 
 - 默认启动时确认自助注册关闭。CLI 创建普通账号和初始管理员，重复初始化应拒绝，未验证邮箱时两类账号均只能进入验证页。验证并重新登录后，普通用户访问管理页得到 403，管理员可以登记 RP。另在开启自助注册的测试配置下确认缺少有效邮件挑战时无法创建账户。验证 RP 管理权限和 8 小时管理员会话有效期。
@@ -2126,11 +2041,20 @@ docker compose -f compose.yaml -f compose.email.yaml config --quiet
 
 此记录覆盖同一 RP 实现的双站联调。不同 RP 库、其他浏览器和目标部署机的验收仍按上面的清单执行。
 
+### 15.4 可选登录方式与恢复
+
+登录表单先确认用户名，再显示三种方式。用户名和操作证明绑定浏览器、浏览器登录代数及可选授权事务。提交后沿用原有会话和 OIDC 授权逻辑。设置页要求有效的正式会话和当前密码。
+
+- 动态验证码采用 [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) 的 6 位、30 秒 TOTP，容许前后一格。验证码在事务内记录最后使用的时间格，启用时使用的验证码也不能再次登录。失败次数分别按来源和账号限制。密钥以 AES-GCM 加密，密钥衍生使用独立用途标签并记录隐私密钥版本。仍有动态验证码使用旧版本时，应保留对应隐私密钥或安排受影响用户重新设置。
+- 通行密钥通过 WebAuthn 验证。RP ID 和 Origin 取自部署的 HTTPS Issuer。登记要求可发现凭据和设备用户验证，登录也要求用户验证。挑战有效期 5 分钟，分别绑定当前设置会话或登录浏览器与授权流程，成功时和认证结果在同一事务内消费。
+- 恢复码只在生成时展示，服务端只保存随机码的摘要。重置密码与撤销现存会话、派生凭据和全部可选登录凭据在同一事务提交。运维 CLI 重置密码也清除这些凭据。
+- `maintenance restore-backup` 清除快照中的动态验证码、通行密钥、恢复码和未完成挑战，避免复活已撤销或消费的凭据。恢复期间应核对快照后的密码重置记录，对受影响账号重新办理密码重置后再开放登录。
+
 ## 16. 演进路线
 
 | 触发条件 | 演进工作 |
 |---|---|
-| 管理员或敏感 RP 要求二次认证 | 实装 TOTP，定义 enrollment、恢复码、重放窗口、密钥加密，新增应答页面与认证强度语义。 [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) |
+| 管理员或敏感 RP 要求强制二次认证 | 在现有可选登录方式上单独设计认证强度策略和逐次认证。当前动态验证码可独立登录，RP 仍沿用现有 claims。 |
 | RP 需要标准化发起 OP 登出 | 增加 end-session 端点、登记并精确匹配 logout URI，明确 `id_token_hint`、认证/确认与 `state` 语义，更新 Discovery。 [OIDC RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) |
 | 独立资源服务需要验证 opaque Access Token | 按需求引入受认证的检查端点，返回最小 metadata 并限制调用权限。 [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662) |
 | 单节点可用性不再满足目标，或写等待持续超出 SLA | 先测 SQLite writer 竞争、busy 率和事务时延。需要多个进程写入且必须保留清晰事务语义时，评估迁移 MySQL。只有分布式限流或会话共享有明确收益时再评估 Redis，设计失败时的策略与一致性。 |
@@ -2240,7 +2164,7 @@ errorCode = 1
 | 名称 | 能证明什么 | 配置与用途 |
 |---|---|---|
 | 邮箱验证 | 用户能收到某个邮箱的邮件并完成挑战。 | 例如提交 `alice@example.org` 后输入邮件验证码。可用于注册准入或现有账户绑定。 |
-| 邮箱域限制 | 经过验证的邮箱域属于允许清单。 | 只允许精确的 `example.org` 时，`alice@sub.example.org` 和 `alice@example.org.other.net` 都不通过。若还要允许子域，将该子域逐条登记。把公开邮箱域放进清单时，该域的普通邮箱持有人也可满足准入条件。日常登录仍用用户名和密码。 |
+| 邮箱域限制 | 经过验证的邮箱域属于允许清单。 | 只允许精确的 `example.org` 时，`alice@sub.example.org` 和 `alice@example.org.other.net` 都不通过。若还要允许子域，将该子域逐条登记。把公开邮箱域放进清单时，该域的普通邮箱持有人也可满足准入条件。通过验证后可使用账户已启用的登录方式。 |
 | RP 回调域限制与归属核验 | 一个回调主机在运营者批准清单内，可另行核对域名控制。 | 例如只准 RP 登记 `notes.example.org`。自有域由管理者核验；其他域可先验证约定的 DNS TXT 值再加入允许清单。授权和换码仍比对完整 HTTPS URI。 |
 
 邮箱验证码和域归属表达技术控制权，涉及法定真实身份认证的业务须使用适用的身份认证措施。服务主要面向中国大陆，运营者确认已有非经营性 ICP 备案。具体备案覆盖范围、RP 功能、服务器和备份位置及发信商按 §18.6 核对。
@@ -2357,7 +2281,7 @@ Service 内用 `EmailVerificationService` 编排发送与确认，复用基础�
 | `GINKGOID_SMTP_FROM` | `serve` 必填，填写服务商控制台允许发信的邮件地址。 |
 | `GINKGOID_SMTP_PASSWORD_FILE`、`GINKGOID_EMAIL_HMAC_KEY_FILE` | `serve` 必填，引用独立的只读 Secret 文件。HMAC 密钥为至少 32 随机字节，轮换时使所有未完成的挑战失效。 |
 
-部署时将邮件覆盖文件与 §14.2 的 `compose.yaml` 一起加载。默认采用 `verified`，示例中的域名用于替换发信配置和回调主机。先替换地址并配置发信域，准备只读文件 `secrets/smtp-password` 和至少 32 随机字节的 `secrets/email-hmac-key`，其权限沿用签名密钥的运行 UID。验收后才将注册环境变量设为 `true`。
+部署时在仓库根目录的 `.env` 填写邮件配置，由 `compose.yaml` 加载。默认采用 `verified`，示例中的域名用于替换发信配置和回调主机。先替换地址并配置发信域，准备只读文件 `secrets/smtp-password` 和至少 32 随机字节的 `secrets/email-hmac-key`，其权限沿用签名密钥的运行 UID。验收后才将注册环境变量设为 `true`。
 
 在 `.env` 中选择一个服务商，并在切换时一起更新地址、用户名、发件人和密码文件。要使用服务商的默认地址和用户名，将已有的 `GINKGOID_SMTP_ADDR` 和 `GINKGOID_SMTP_USER` 清空。
 
@@ -2366,35 +2290,6 @@ Service 内用 `EmailVerificationService` 编排发送与确认，复用基础�
 | `resend` | `smtp.resend.com:465` | `resend` | 具备发信权限的 Resend API Key。使用已在 Resend 验证的发信域名。[官方 SMTP 配置](https://resend.com/docs/send-with-smtp) |
 | `aliyun` | `smtpdm.aliyun.com:465`（华东 1 / 杭州） | 同 `GINKGOID_SMTP_FROM` | 在阿里云邮件推送控制台为该发信地址设置的 SMTP 密码。其他区域在 `GINKGOID_SMTP_ADDR` 中填写对应地址并使用 465 端口。[官方 SMTP 配置](https://help.aliyun.com/zh/direct-mail/user-guide/send-emails-using-smtp) · [区域地址](https://help.aliyun.com/zh/direct-mail/smtp-endpoints) |
 | `custom` | 自行填写，例如 `smtp.example.org:465` | 由 SMTP 服务商提供 | 对应的 SMTP 认证凭据。 |
-
-```yaml
-# compose.email.yaml
-services:
-  ginkgoid:
-    environment:
-      GINKGOID_EMAIL_MODE: verified
-      GINKGOID_RP_REDIRECT_HOSTS: notes.example.org
-      GINKGOID_SMTP_PROVIDER: "${GINKGOID_SMTP_PROVIDER:-custom}"
-      GINKGOID_SMTP_ADDR: "${GINKGOID_SMTP_ADDR:-}"
-      GINKGOID_SMTP_USER: "${GINKGOID_SMTP_USER:-}"
-      GINKGOID_SMTP_FROM: "${GINKGOID_SMTP_FROM:?请设置发件人地址}"
-      GINKGOID_SMTP_PASSWORD_FILE: /run/ginkgoid/smtp-password
-      GINKGOID_EMAIL_HMAC_KEY_FILE: /run/ginkgoid/email-hmac-key
-    volumes:
-      # 发送密码与验证码密钥只读挂载，不进入容器环境变量。
-      - type: bind
-        source: ./secrets/smtp-password
-        target: /run/ginkgoid/smtp-password
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./secrets/email-hmac-key
-        target: /run/ginkgoid/email-hmac-key
-        read_only: true
-        bind:
-          create_host_path: false
-```
 
 对正文与日志的检查包括验证码和完整邮件地址不进入例行日志、不随授权参数传给 RP。过期挑战在下一次清理删除，独立安全日志按适用期限保存。测试覆盖 ASCII 域大小写、后缀冒充、子域未列出、IP/非法域、正常邮件收发、重发失效、邮箱/浏览器/流程间串换、五次试错耗尽、并发一次成功、SMTP 失败后重发、原有账户补验证和换绑撤销。对允许域变更、RP 回调清单变更与禁用账号分别测试旧 code、Access/Refresh Token 和 RP 本地会话的行为。
 

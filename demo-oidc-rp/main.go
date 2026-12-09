@@ -70,24 +70,17 @@ type authenticatedUser struct {
 }
 
 func main() {
-	issuer := flag.String("issuer", "", "GinkgoID 的 HTTPS issuer")
-	clientID := flag.String("client-id", "", "GinkgoID 生成的 Client ID")
-	secretFile := flag.String("client-secret-file", "secrets/client-secret", "Client Secret 文件路径")
-	certFile := flag.String("cert", "secrets/rp.localhost.pem", "本机 HTTPS 证书路径")
-	keyFile := flag.String("key", "secrets/rp.localhost-key.pem", "本机 HTTPS 私钥路径")
-	port := flag.Int("port", 8443, "本机 HTTPS 端口")
-	publicURL := flag.String("public-url", "", "反向代理的公网 HTTPS 地址")
-	listen := flag.String("listen", "", "反向代理后的 HTTP 监听地址")
-	dbPath := flag.String("db", "data/demo.db", "SQLite 数据库文件")
-	flag.Parse()
-
-	if _, err := httpsOrigin(*issuer); err != nil {
-		log.Fatal("请用 -issuer 指定无路径和尾斜杠的 HTTPS 地址")
+	cfg, err := loadDemoConfig(flag.CommandLine, os.Args[1:], os.LookupEnv)
+	if err != nil {
+		log.Fatal(err)
 	}
-	if *clientID == "" || *port < 1 || *port > 65535 {
-		log.Fatal("请指定 -client-id 和有效的 -port")
+	if _, err := httpsOrigin(cfg.Issuer); err != nil {
+		log.Fatal("请设置 OIDC_DEMO_ISSUER 为无路径和尾斜杠的 HTTPS 地址")
 	}
-	secret, err := os.ReadFile(*secretFile)
+	if cfg.ClientID == "" || (cfg.Listen == "" && (cfg.Port < 1 || cfg.Port > 65535)) {
+		log.Fatal("请设置 OIDC_DEMO_CLIENT_ID 和有效的本机 HTTPS 端口")
+	}
+	secret, err := os.ReadFile(cfg.SecretFile)
 	if err != nil {
 		log.Fatalf("读取 Client Secret 文件失败：%v", err)
 	}
@@ -96,21 +89,21 @@ func main() {
 		log.Fatal("Client Secret 文件为空")
 	}
 
-	host := fmt.Sprintf("%s:%d", demoHost, *port)
+	host := fmt.Sprintf("%s:%d", demoHost, cfg.Port)
 	baseURL := "https://" + host
-	addr := fmt.Sprintf("127.0.0.1:%d", *port)
-	if (*listen == "") != (*publicURL == "") {
-		log.Fatal("-listen 和 -public-url 须一起设置")
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	if (cfg.Listen == "") != (cfg.PublicURL == "") {
+		log.Fatal("OIDC_DEMO_LISTEN_ADDR 和 OIDC_DEMO_PUBLIC_URL 须一起设置")
 	}
-	if *publicURL != "" {
-		u, err := httpsOrigin(*publicURL)
+	if cfg.PublicURL != "" {
+		u, err := httpsOrigin(cfg.PublicURL)
 		if err != nil {
-			log.Fatal("-public-url 必须是无路径和尾斜杠的 HTTPS 地址")
+			log.Fatal("OIDC_DEMO_PUBLIC_URL 必须是无路径和尾斜杠的 HTTPS 地址")
 		}
-		host, baseURL, addr = u.Host, *publicURL, *listen
+		host, baseURL, addr = u.Host, cfg.PublicURL, cfg.Listen
 	}
 	ctx := context.Background()
-	db, err := openDatabase(ctx, *dbPath)
+	db, err := openDatabase(ctx, cfg.DBPath)
 	if err != nil {
 		log.Fatalf("打开 Demo 数据库失败：%v", err)
 	}
@@ -121,16 +114,11 @@ func main() {
 			return http.ErrUseLastResponse
 		},
 	}
-	app, err := discover(ctx, client, db, *issuer, *clientID, clientSecret, baseURL+"/callback")
+	app, err := discover(ctx, client, db, cfg.Issuer, cfg.ClientID, clientSecret, baseURL+"/callback")
 	if err != nil {
 		log.Fatal(err)
 	}
-	app.termsInfo = demoTermsInfo{
-		Operator:     strings.TrimSpace(os.Getenv("OIDC_DEMO_OPERATOR")),
-		Contact:      strings.TrimSpace(os.Getenv("OIDC_DEMO_CONTACT_EMAIL")),
-		Version:      strings.TrimSpace(os.Getenv("OIDC_DEMO_TERMS_VERSION")),
-		Distribution: strings.TrimSpace(os.Getenv("OIDC_DEMO_PRIVACY_DISTRIBUTION")),
-	}
+	app.termsInfo = cfg.Terms
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           app.routes(host),
@@ -140,8 +128,8 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 	log.Printf("打开 %s，登记的回调地址为 %s/callback", baseURL, baseURL)
-	if *listen == "" {
-		log.Fatal(server.ListenAndServeTLS(*certFile, *keyFile))
+	if cfg.Listen == "" {
+		log.Fatal(server.ListenAndServeTLS(cfg.CertFile, cfg.KeyFile))
 	}
 	log.Fatal(server.ListenAndServe())
 }

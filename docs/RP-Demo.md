@@ -1,6 +1,6 @@
 # GinkgoID 接入 Demo
 
-这个独立 Go 进程作为 OIDC 接入方（RP），与主站共用 Tailwind 样式。首页提供登录、核对授权和体验单点登录的操作引导。登录后展示 UserInfo 返回的用户名、经 ID Token 验证的账号标识（`iss` 和 `sub`），以及认证时间。
+这个独立 Go 进程作为 OIDC 接入方（RP），与主站共用 Tailwind 样式。首页只提供登录入口，登录后可退出本站并再次登录以体验会话复用。登录后展示 UserInfo 返回的用户名、经 ID Token 验证的账号标识（`iss` 和 `sub`），以及认证时间。
 
 Demo 使用自己的 SQLite WAL 数据库，以 `iss + sub` 关联本站账户。SQLite 保存短期的授权流程和本站会话，浏览器凭据只保存摘要。授权码和 ID Token 在验证后丢弃。Access Token 用接入密钥派生的 AES-GCM 密钥加密并绑定到本站会话。每次访问账号页前向 OP 查询 UserInfo，活动的账号页每五秒复核。授权撤回、RP 暂停或删除后，OP 拒绝旧令牌，Demo 随即清除本地会话。令牌自然到期时尝试静默续接，只有会话及授权继续有效时才续期。
 
@@ -23,18 +23,20 @@ mkcert -cert-file secrets/rp.localhost.pem -key-file secrets/rp.localhost-key.pe
 将 Client Secret 写入 `secrets/client-secret`，文件权限设为 `0600`。`secrets/` 已被 Git 忽略。然后启动 Demo。
 
 ```sh
-go run . -issuer https://id.example.org -client-id '<Client ID>'
+OIDC_DEMO_ISSUER=https://id.example.org OIDC_DEMO_CLIENT_ID='<Client ID>' go run .
 ```
 
-将 `-issuer` 换成实际登录域名。用同一台电脑的浏览器访问 [本地 Demo](https://rp.localhost:8443)，点击登录，完成身份认证和授权后会跳回本机。若系统或浏览器无法解析 `rp.localhost`，在本机 hosts 文件添加 `127.0.0.1 rp.localhost`。如果使用 `-port` 改端口，登记的回调地址也须同步修改。
+将 `OIDC_DEMO_ISSUER` 换成实际登录域名。用同一台电脑的浏览器访问 [本地 Demo](https://rp.localhost:8443)，点击登录，完成身份认证和授权后会跳回本机。若系统或浏览器无法解析 `rp.localhost`，在本机 hosts 文件添加 `127.0.0.1 rp.localhost`。如果设置 `OIDC_DEMO_TLS_PORT` 改端口，登记的回调地址也须同步修改。
 
 GinkgoID 通过浏览器重定向完成回调。Demo 只监听 `127.0.0.1`，用现有出网连接读取 Discovery 和 UserInfo、交换授权码。
+
+直接运行二进制时还可用 `OIDC_DEMO_CLIENT_SECRET_FILE`、`OIDC_DEMO_TLS_CERT_FILE`、`OIDC_DEMO_TLS_KEY_FILE`、`OIDC_DEMO_DB_PATH` 指定文件路径。由反向代理提供 HTTPS 时，配对设置 `OIDC_DEMO_LISTEN_ADDR` 和 `OIDC_DEMO_PUBLIC_URL`。旧的命令行参数仍可用，显式传入时优先于环境变量。
 
 ## Docker 和 Nginx
 
 1. 在 GinkgoID 管理端登记 Demo，精确回调为 `https://demo.example.org/callback`。如果操作方配置了回调主机清单，须将 Demo 主机加入清单。
-2. 修改 `.env.example` 中的三个值，另存为 `.env`。将一次性 Client Secret 写入 `secrets/client-secret`，设置为容器用户 UID 10001 可读取的只读文件。实际配置与密钥由 Git 忽略。
-3. 在仓库根目录执行 `npm ci` 与 `npm run build:css`，更新 Demo 与主站共用的内嵌样式。然后在 `demo-oidc-rp/` 运行 `docker compose up -d --build`。SQLite 存放在独立的 `demo-data` 卷。
+2. 将 `demo-oidc-rp/.env.example` 复制为同目录下的 `.env`，填写 `OIDC_DEMO_ISSUER`、`OIDC_DEMO_PUBLIC_URL` 和 `OIDC_DEMO_CLIENT_ID`。将 Client Secret 保存到 `demo-oidc-rp/secrets/client-secret`，或通过 `OIDC_DEMO_SECRET_PATH` 指定其他只读文件。文件须允许容器用户 UID 10001 读取。
+3. 在仓库根目录执行 `npm ci` 与 `npm run build:css`，更新 Demo 与主站共用的内嵌样式。然后在 `demo-oidc-rp/` 目录运行 `docker compose up -d --build`。SQLite 存放在独立的 `demo-data` 卷。
 4. 将 Demo HTTPS 域名反向代理到宿主机的 `127.0.0.1:8081`。Nginx 要传递原始 Host，并为 Demo 使用自己的证书与访问日志。日志仅记录路径和状态，授权回调的查询参数无需记入日志。容器使用配置的 issuer 访问 GinkgoID，须能完成 DNS 和 TLS 校验。
 
 通过浏览器打开 Demo，按页面引导登录并授权。点击「退出 Demo」，再次访问登录入口时可体验复用有效的 GinkgoID 会话。

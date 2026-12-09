@@ -15,6 +15,12 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 
 首期接入范围为预登记的服务端站点，使用顶层 GET 或表单 POST 发起 Authorization Code Flow，采用 PKCE S256 和 `client_secret_basic`。
 
+## 登录方式与账号恢复
+
+先输入用户名，再选择密码、动态验证码或通行密钥。登录后可在「我的账户 → 登录方式」验证当前密码并添加所需方式。启用动态验证码或通行密钥后，可直接使用对应方式登录。邮箱验证仍是账号的准入条件。
+
+可在同一页面生成恢复码并离线保存。忘记密码时，输入用户名后选择「使用恢复码重置密码」。重置会结束该账号的全部会话，并清除已添加的动态验证码、通行密钥及其余恢复码。恢复后可以重新添加。未保存恢复码且忘记密码时，使用账号服务页提供的联系渠道。
+
 ## 注册与站点接入申请
 
 启用 `GINKGOID_ALLOW_REGISTRATION` 后，普通用户通过邮箱验证码完成注册。用户名和已验证邮箱各自全局唯一，仅大小写不同的写法视为同一个用户名或邮箱。
@@ -50,7 +56,16 @@ CGO_ENABLED=0 go build -trimpath -o ginkgoid ./src/cmd/ginkgoid
 
 ## 部署参考
 
-复制 `.env.example` 为 `.env`，按 [技术文档 §14.3](GinkgoID-技术文档.md#143-启动初始化与恢复) 与 [§18.5](GinkgoID-技术文档.md#185-配置和验收) 准备只读密钥文件后使用 `compose.yaml` 与 `compose.email.yaml` 启动，SQLite 数据库通过独立卷 `/data` 挂载，不入镜像。
+OP 使用仓库根目录的 [`.env.example`](../.env.example)，Demo 使用 [`demo-oidc-rp/.env.example`](../demo-oidc-rp/.env.example)。在各自目录将示例复制成 `.env` 后填写实际配置。密钥各自保存在 Git 忽略的只读文件中。部署前按[技术文档](GinkgoID-技术文档.md#143-启动初始化与恢复)准备 OP 密钥，并按 [Demo 接入说明](RP-Demo.md#docker-和-nginx)准备 Client Secret。
+
+从仓库根目录启动所需服务：
+
+```sh
+docker compose up -d --build
+(cd demo-oidc-rp && docker compose up -d --build)
+```
+
+OP 默认使用宿主机回环端口 8080，Demo 默认 8081。在各自的 `.env` 用 `GINKGOID_HOST_PORT` 或 `OIDC_DEMO_HOST_PORT` 修改。旧的 OP `-f compose.yaml -f compose.email.yaml` 命令仍可用。
 
 邮件发送可在 `.env` 中用 `GINKGOID_SMTP_PROVIDER` 选择 `resend`、`aliyun`（阿里云邮件推送）或 `custom`（默认）。发件人和密码文件的配置见[邮件配置说明](GinkgoID-技术文档.md#185-配置和验收)。
 
