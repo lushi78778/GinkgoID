@@ -18,11 +18,23 @@ var articles embed.FS
 
 // RenderArticle 渲染内嵌文档的正文，标题与部署资料由页面模板负责。
 func RenderArticle(name string) (template.HTML, error) {
+	return renderArticle(name, "")
+}
+
+// RenderDeveloperGuide uses the configured identity service host in public request examples.
+func RenderDeveloperGuide(issuerHost string) (template.HTML, error) {
+	return renderArticle("GinkgoID-开发者接入指南.md", issuerHost)
+}
+
+func renderArticle(name, issuerHost string) (template.HTML, error) {
 	source, err := articles.ReadFile(name)
 	if err != nil {
 		return "", fmt.Errorf("读取文档 %s: %w", name, err)
 	}
 	_, body, _ := bytes.Cut(source, []byte("\n"))
+	if issuerHost != "" {
+		body = bytes.ReplaceAll(body, []byte("id.example.org"), []byte(issuerHost))
+	}
 	body = bytes.ReplaceAll(body, []byte("](GinkgoID-账号服务协议.md)"), []byte("](/terms)"))
 	body = bytes.ReplaceAll(body, []byte("](GinkgoID-个人信息处理规则.md)"), []byte("](/privacy)"))
 	var rendered bytes.Buffer

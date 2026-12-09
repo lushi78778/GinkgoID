@@ -145,7 +145,7 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	guide, err := docs.RenderArticle("GinkgoID-开发者接入指南.md")
+	guide, err := docs.RenderDeveloperGuide(u.Host)
 	if err != nil {
 		return nil, err
 	}

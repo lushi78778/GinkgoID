@@ -41,7 +41,7 @@ func TestHomeRecordLinks(t *testing.T) {
 
 func TestDeveloperGuide(t *testing.T) {
 	h, err := New(Config{
-		Issuer: "https://id.example.org", Services: &service.Services{}, WebFS: web.FS,
+		Issuer: "https://login.example.com:8443", Services: &service.Services{}, WebFS: web.FS,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,13 +52,17 @@ func TestDeveloperGuide(t *testing.T) {
 		t.Fatalf("开发者文档响应为 %d，响应头为 %v", w.Code, w.Header())
 	}
 	for _, want := range []string{
-		`href="https://id.example.org/.well-known/openid-configuration"`,
+		`href="https://login.example.com:8443/.well-known/openid-configuration"`,
+		`href="https://login.example.com:8443/token"`, "Host: login.example.com:8443", "app.example.org",
 		`href="/account/developer"`, `href="/account/apps"`, "_ginkgoid-verify", "client_secret_basic",
 		"登录时序", "刷新、撤回和退出", "grant_type=authorization_code", "code_challenge_method=S256",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("开发者文档缺少 %q", want)
 		}
+	}
+	if strings.Contains(w.Body.String(), "id.example.org") || strings.Contains(w.Body.String(), "other.example.org") {
+		t.Fatal("接入示例仍使用默认域名或受请求 Host 影响")
 	}
 }
 

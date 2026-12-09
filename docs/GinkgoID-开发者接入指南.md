@@ -1,6 +1,6 @@
 # 开发者接入指南
 
-GinkgoID 是 OpenID Connect 身份提供方（OP）。接入网站（RP）负责发起登录、验证登录结果并建立自己的会话。RP 须有能保管 Client Secret 的后端。使用页面顶部的 Issuer 或 Discovery 地址初始化 OIDC 客户端。本文中的 `id.example.org` 和 `app.example.org` 都是占位域名。
+GinkgoID 是 OpenID Connect 身份提供方（OP）。接入网站（RP）负责发起登录、验证登录结果并建立自己的会话。RP 须有能保管 Client Secret 的后端。使用页面顶部的 Issuer 或 Discovery 地址初始化 OIDC 客户端。正文中的回调示例使用 `app.example.org`。接入时改成你自己登记的回调地址。
 
 ## 1. 登记站点
 
@@ -44,6 +44,14 @@ OP 可以复用同一浏览器中的 GinkgoID 会话。每个 RP 的授权分别
 | --- | --- | --- |
 | Discovery | `GET /.well-known/openid-configuration` | 200 JSON。读取 `issuer`、`authorization_endpoint`、`token_endpoint`、`userinfo_endpoint` 和 `jwks_uri`。 |
 | JWKS | `GET /jwks.json` | 200 JSON，`keys` 数组包含 RSA 签名公钥。用 `kid` 选择对应的 RS256 公钥。 |
+
+| 端点 | 本实例地址 |
+| --- | --- |
+| Discovery | <https://id.example.org/.well-known/openid-configuration> |
+| 授权 | <https://id.example.org/authorize> |
+| 换码与刷新 | <https://id.example.org/token> |
+| 用户资料 | <https://id.example.org/userinfo> |
+| 签名公钥 | <https://id.example.org/jwks.json> |
 
 以下是默认配置的 Discovery 核心字段。生产接入读取实际元数据，地址无需写死在代码里。
 
