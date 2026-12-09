@@ -38,6 +38,8 @@
   .panel { @apply min-w-0 border-t border-line pt-4; }
   .panel-muted { @apply min-w-0 border-l-2 border-line bg-soft px-3 py-2; }
   .policy-body { @apply space-y-4 break-words leading-relaxed; }
+  .policy-body pre { @apply overflow-x-auto whitespace-pre rounded bg-soft p-3 text-sm; }
+  .policy-body pre code { overflow-wrap: normal; }
   .policy-body h2 { @apply mt-7 text-xl font-semibold tracking-tight; }
   .policy-body a { @apply font-medium text-brand underline underline-offset-4; }
   .policy-body ol { @apply list-decimal space-y-2 ps-6; }

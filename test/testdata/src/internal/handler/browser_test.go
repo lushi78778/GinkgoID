@@ -54,6 +54,7 @@ func TestDeveloperGuide(t *testing.T) {
 	for _, want := range []string{
 		`href="https://id.example.org/.well-known/openid-configuration"`,
 		`href="/account/developer"`, `href="/account/apps"`, "_ginkgoid-verify", "client_secret_basic",
+		"登录时序", "刷新、撤回和退出", "grant_type=authorization_code", "code_challenge_method=S256",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("开发者文档缺少 %q", want)
