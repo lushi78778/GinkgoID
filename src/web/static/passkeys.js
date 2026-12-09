@@ -71,40 +71,84 @@
       showStatus("此浏览器或当前网址不支持通行密钥。");
       continue;
     }
+    const register = form.dataset.passkey === "register";
+    const password = form.elements.current_password;
+    const initialLabel = button.textContent;
+    let registration;
+    function resetRegistration() {
+      registration = undefined;
+      form.elements.challenge.value = "";
+      password.disabled = false;
+      password.closest("label").hidden = false;
+      button.textContent = initialLabel;
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (button.disabled) return;
       button.disabled = true;
-      showStatus("请在设备上确认通行密钥。");
+      form.setAttribute("aria-busy", "true");
       try {
-        const register = form.dataset.passkey === "register";
         const fields = new URLSearchParams(new FormData(form));
-        fields.set(register ? "action" : "method", register ? "passkey-register-begin" : "passkey-begin");
-        const start = await post(form, fields);
-        const options = { publicKey: publicKeyOptions(start.options.publicKey, register) };
-        const credential = register ? await navigator.credentials.create(options) : await navigator.credentials.get(options);
-        if (!credential) {
-          showStatus("通行密钥操作已取消。");
+        if (register && !registration) {
+          fields.set("action", "passkey-register-begin");
+          const start = await post(form, fields);
+          registration = {
+            challenge: start.challenge,
+            options: { publicKey: publicKeyOptions(start.options.publicKey, true) },
+          };
+          password.value = "";
+          password.disabled = true;
+          password.closest("label").hidden = true;
+          button.textContent = "在设备上创建通行密钥";
+          showStatus("密码已确认。点击「在设备上创建通行密钥」完成设置。");
           return;
         }
-        const response = JSON.stringify(credentialJSON(credential));
+
+        showStatus("请在设备上确认通行密钥。");
         if (register) {
+          // Call WebAuthn directly from this click, without awaiting a network request first.
+          const credential = await navigator.credentials.create(registration.options);
+          if (!credential) {
+            showStatus("操作已取消，可以重试。");
+            return;
+          }
           fields.set("action", "passkey-register-finish");
-          fields.set("challenge", start.challenge);
-          fields.set("response", response);
-          await post(form, fields);
+          fields.set("challenge", registration.challenge);
+          fields.set("response", JSON.stringify(credentialJSON(credential)));
+          try {
+            await post(form, fields);
+          } catch (error) {
+            resetRegistration();
+            throw error;
+          }
           window.location.assign(form.action);
-        } else {
-          form.elements.challenge.value = start.challenge;
-          form.elements.response.value = response;
-          HTMLFormElement.prototype.submit.call(form);
+          return;
         }
+
+        fields.set("method", "passkey-begin");
+        const start = await post(form, fields);
+        const credential = await navigator.credentials.get({
+          publicKey: publicKeyOptions(start.options.publicKey, false),
+        });
+        if (!credential) {
+          showStatus("操作已取消，可以重试。");
+          return;
+        }
+        form.elements.challenge.value = start.challenge;
+        form.elements.response.value = JSON.stringify(credentialJSON(credential));
+        HTMLFormElement.prototype.submit.call(form);
       } catch (error) {
-        showStatus(error instanceof DOMException
-          ? "通行密钥操作未完成。请重试或换一种登录方式。"
-          : error.message);
+        const message = error instanceof DOMException ? {
+          NotAllowedError: "未完成设备验证。可以重试，或选择其他登录方式。",
+          InvalidStateError: "该设备上已有此账号的通行密钥，请换一个设备或密码管理器。",
+          SecurityError: "当前网址或浏览器不允许使用通行密钥，请从身份服务的 HTTPS 页面重试。",
+          NotSupportedError: "设备或密码管理器不支持所需的通行密钥功能。",
+        }[error.name] : error.message;
+        showStatus(message || "通行密钥操作未完成，请重试。");
       } finally {
         button.disabled = false;
+        form.removeAttribute("aria-busy");
       }
     });
   }

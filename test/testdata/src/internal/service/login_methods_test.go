@@ -40,6 +40,11 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Action, settings.Challenge = "totp-finish", start.Challenge
+	settings.Password, settings.Code = "", "invalid"
+	retry, err := accounts.ChangeLoginMethod(ctx, settings)
+	if !errors.Is(err, ErrInvalidTOTPCode) || retry.Challenge != start.Challenge || retry.TOTPSecret != start.TOTPSecret {
+		t.Fatalf("invalid TOTP did not retain the same enrollment challenge: %v", err)
+	}
 	settings.Code = totpCode(secret, env.clock.Now().Unix()/30)
 	if _, err := accounts.ChangeLoginMethod(ctx, settings); err != nil {
 		t.Fatal(err)
@@ -83,7 +88,7 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 	if successes != 1 {
 		t.Fatalf("concurrent TOTP logins succeeded %d times", successes)
 	}
-	settings.Action = "recovery-generate"
+	settings.Action, settings.Password = "recovery-generate", "owner-password-123"
 	codes, err := accounts.ChangeLoginMethod(ctx, settings)
 	if err != nil || len(codes.RecoveryCodes) != recoveryCodeCount {
 		t.Fatalf("could not generate recovery codes: %v", err)
@@ -141,7 +146,7 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings.Action, settings.Challenge = "passkey-register-finish", start.Challenge
+	settings.Action, settings.Challenge, settings.Password = "passkey-register-finish", start.Challenge, ""
 	settings.Response = passkeyTestResponse(t, credentialID, map[string][]byte{
 		"clientDataJSON":    passkeyTestClientData(t, "webauthn.create", create.Challenge),
 		"attestationObject": attestation,
@@ -199,7 +204,7 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("login challenge could be replayed: %v", err)
 	}
-	settings.Action, settings.KeyID = "passkey-remove", base64.RawURLEncoding.EncodeToString(credentialID)
+	settings.Action, settings.KeyID, settings.Password = "passkey-remove", base64.RawURLEncoding.EncodeToString(credentialID), "owner-password-123"
 	removed, err := accounts.ChangeLoginMethod(ctx, settings)
 	if err != nil || !removed.SignedOut {
 		t.Fatalf("passkey removal failed: %v", err)

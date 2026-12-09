@@ -15,27 +15,39 @@
   <section class="panel space-y-4">
     <h2 class="section-title">动态验证码</h2>
     {{if .Result.TOTPSecret}}
-      <p>在验证器中按时间添加账号，输入以下密钥（6 位、每 30 秒更新），再用当前验证码确认。</p>
-      <div class="copy-row" data-copy-group>
-        <code id="totp-setup-key">{{.Result.TOTPSecret}}</code>
-        <button class="btn btn-secondary btn-small" type="button" data-copy="totp-setup-key" hidden>复制密钥</button>
-        <span class="muted" data-copy-status role="status"></span>
-      </div>
+      <p>在验证器中扫描二维码，再输入当前的 6 位验证码。设置请求有效期为 5 分钟。</p>
+      {{if .TOTPQR}}<img src="{{.TOTPQR}}" width="192" height="192" alt="动态验证码设置二维码">{{end}}
+      <details{{if not .TOTPQR}} open{{end}}>
+        <summary class="method-summary">手动输入密钥</summary>
+        <p class="muted">类型选基于时间（TOTP），算法 SHA-1，6 位，每 30 秒更新。</p>
+        <div class="copy-row" data-copy-group>
+          <code id="totp-setup-key">{{.Result.TOTPSecret}}</code>
+          <button class="btn btn-secondary btn-small" type="button" data-copy="totp-setup-key" hidden>复制密钥</button>
+          <span class="muted" data-copy-status role="status"></span>
+        </div>
+      </details>
       <form class="space-y-4" method="post" action="/account/login-methods">
         <input type="hidden" name="action" value="totp-finish">
         <input type="hidden" name="challenge" value="{{.Result.Challenge}}">
         <label class="field">当前验证码
           <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
         </label>
-        {{template "confirm_password" .}}
-        <button class="btn btn-primary" type="submit">确认启用</button>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="button-row">
+          <button class="btn btn-primary" type="submit">确认启用</button>
+          <a class="link" href="/account/login-methods">取消</a>
+        </div>
       </form>
     {{else if .TOTP}}
-      <p>已启用。关闭后，此账户在所有设备上的登录会话都会结束。</p>
+      <p>已启用。登录时请使用验证器当前显示的验证码，刚用于启用的验证码需等下一组。</p>
+      <details>
+      <summary class="method-summary">关闭动态验证码</summary>
+      <p class="muted">关闭后，此账户在所有设备上的登录会话都会结束。</p>
       <form class="space-y-4" method="post" action="/account/login-methods">
         {{template "confirm_password" .}}
         <button class="btn btn-danger" name="action" value="totp-remove" type="submit">关闭动态验证码</button>
       </form>
+      </details>
     {{else}}
       <form class="space-y-4" method="post" action="/account/login-methods">
         {{template "confirm_password" .}}
@@ -62,7 +74,7 @@
       {{template "confirm_password" .}}
       <input type="hidden" name="challenge">
       <input type="hidden" name="response">
-      <button class="btn btn-secondary" type="submit">添加通行密钥</button>
+      <button class="btn btn-secondary" type="submit">确认密码</button>
       <p data-passkey-status class="muted" role="status" hidden></p>
       <noscript><p class="muted">添加通行密钥需要启用 JavaScript。</p></noscript>
     </form>
@@ -72,9 +84,12 @@
     <h2 class="section-title">恢复码</h2>
     {{if .Result.RecoveryCodes}}
       <p class="notice">请将这些恢复码保存在安全的地方。离开此页后无法再次查看。用其中任意一枚重置密码后，其余恢复码也会失效。</p>
-      <ul id="recovery-codes" class="space-y-2">
-        {{range .Result.RecoveryCodes}}<li><code>{{.}}</code></li>{{end}}
-      </ul>
+      <div data-copy-group>
+        <pre id="recovery-codes">{{range .Result.RecoveryCodes}}{{.}}{{"\n"}}{{end}}</pre>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="recovery-codes" hidden>复制全部恢复码</button>
+        <span class="muted" data-copy-status role="status"></span>
+      </div>
+      <a class="link" href="/account/login-methods">完成</a>
     {{else}}
       <p class="muted">{{if .RecoveryCount}}已生成 {{.RecoveryCount}} 枚恢复码。重新生成会使旧码失效。{{else}}尚未生成。忘记密码时可用恢复码重置。{{end}}</p>
       <form class="space-y-4" method="post" action="/account/login-methods">

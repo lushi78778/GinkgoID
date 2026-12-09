@@ -42,6 +42,7 @@
   }
 
   document.addEventListener("submit", function (event) {
+    if (event.defaultPrevented) return;
     const form = event.target;
     if (form.dataset.submitting !== undefined) {
       event.preventDefault();

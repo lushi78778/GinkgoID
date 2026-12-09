@@ -259,6 +259,26 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("登录方式设置页未正确渲染: %d", settings.Code)
 	}
 
+	postSettings := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/login-methods", strings.NewReader(values.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return doReq(req, jar)
+	}
+	settingsCSRF := extractInputValue(t, settings.Body.String(), "csrf")
+	setup := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-begin"}, "current_password": {"owner-password-123"}})
+	if setup.Code != http.StatusOK || !strings.Contains(setup.Body.String(), `src="data:image/png;base64,`) ||
+		!strings.Contains(setup.Header().Get("Content-Security-Policy"), "img-src data:") ||
+		setup.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("二维码页未正确渲染或未禁用缓存: %d", setup.Code)
+	}
+	enrollmentChallenge := extractInputValue(t, setup.Body.String(), "challenge")
+	retry := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-finish"}, "challenge": {enrollmentChallenge}, "code": {"invalid"}})
+	if retry.Code != http.StatusBadRequest || !strings.Contains(retry.Body.String(), "验证码不匹配") ||
+		extractInputValue(t, retry.Body.String(), "challenge") != enrollmentChallenge {
+		t.Fatalf("输错验证码后未保留设置流程: %d", retry.Code)
+	}
+
 	accountURL := "https://id.example.org/account"
 	recAccount := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
 	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||

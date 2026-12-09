@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"encoding/base64"
 	"errors"
+	"html/template"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 const loginMethodsPath = "/account/login-methods"
@@ -81,6 +85,11 @@ func (h *Handler) LoginMethodsPost(w http.ResponseWriter, r *http.Request) {
 		h.writePasskeyOptions(w, result, err)
 		return
 	}
+	if errors.Is(err, service.ErrInvalidTOTPCode) {
+		h.renderAccountLoginMethods(w, r, http.StatusBadRequest, session, browser, result,
+			"验证码不匹配。请核对验证器中的账号和时间，再输入最新的验证码。")
+		return
+	}
 	if err != nil {
 		if h.writeRateLimitOrBusy(w, err, false, loginMethodsPath) {
 			return
@@ -124,9 +133,23 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 		keys = append(keys, passkeyRow{ID: key.ID, Name: time.Unix(key.CreatedAt, 0).
 			In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05")})
 	}
-	h.renderPage(w, status, "account_login_methods.html", cspSameOriginScript, map[string]any{
+	var qrImage template.URL
+	csp := cspSameOriginScript
+	if result.TOTPSecret != "" {
+		params := url.Values{
+			"secret": {result.TOTPSecret}, "issuer": {"GinkgoID"}, "algorithm": {"SHA1"},
+			"digits": {"6"}, "period": {"30"},
+		}
+		uri := url.URL{Scheme: "otpauth", Host: "totp", Path: "/GinkgoID:" + result.TOTPAccount, RawQuery: params.Encode()}
+		if png, err := qrcode.Encode(uri.String(), qrcode.Medium, 192); err == nil {
+			// The PNG is generated locally and embedded so the secret never reaches an image URL or third party.
+			qrImage = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
+			csp += "; img-src data:"
+		}
+	}
+	h.renderPage(w, status, "account_login_methods.html", csp, map[string]any{
 		"Title": "登录方式", "CSRF": computeCSRF(session, "POST", loginMethodsPath),
 		"TOTP": settings.TOTP, "Passkeys": keys, "RecoveryCount": settings.RecoveryCount,
-		"PasskeyScript": true, "Result": result, "Error": message,
+		"PasskeyScript": true, "Result": result, "Error": message, "TOTPQR": qrImage,
 	})
 }

@@ -28,6 +28,9 @@ const (
 	recoveryCodeCount = 8
 )
 
+// ErrInvalidTOTPCode 表示设置挑战仍有效，但本次验证码未通过。
+var ErrInvalidTOTPCode = errors.New("动态验证码无效")
+
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type LoginMethodSettings struct {
@@ -51,6 +54,7 @@ type LoginMethodResult struct {
 	Challenge     string   `json:"challenge,omitempty"`
 	PublicOptions any      `json:"options,omitempty"`
 	TOTPSecret    string   `json:"-"`
+	TOTPAccount   string   `json:"-"`
 	RecoveryCodes []string `json:"-"`
 	SignedOut     bool     `json:"-"`
 }
@@ -93,15 +97,22 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	if err := rt.checkRateLimit(ctx, "login-settings-user", strconv.FormatInt(user.ID, 10), 15, 300); err != nil {
 		return result, err
 	}
-	auth, err := rt.root.UserAuthByID(ctx, user.ID)
-	if err != nil {
-		return result, err
-	}
-	if err := rt.comparePassword(ctx, auth.PasswordHash, in.Password); err != nil {
-		if errors.Is(err, ErrBcryptBusy) {
+	// A finish request must consume the one-time challenge created after password confirmation.
+	// Its scope includes the same active session and browser, so no password is sent twice.
+	finish := in.Action == "totp-finish" || in.Action == "passkey-register-finish"
+	var passwordHash []byte
+	if !finish {
+		auth, err := rt.root.UserAuthByID(ctx, user.ID)
+		if err != nil {
 			return result, err
 		}
-		return result, ErrInvalidCredentials
+		if err := rt.comparePassword(ctx, auth.PasswordHash, in.Password); err != nil {
+			if errors.Is(err, ErrBcryptBusy) {
+				return result, err
+			}
+			return result, ErrInvalidCredentials
+		}
+		passwordHash = auth.PasswordHash
 	}
 
 	scope := loginChallengeScope(in.Session, in.Browser, strconv.FormatInt(user.ID, 10))
@@ -115,7 +126,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 		if err != nil {
 			return err
 		}
-		if fresh.ID != user.ID || !bytes.Equal(fresh.PasswordHash, auth.PasswordHash) {
+		if fresh.ID != user.ID || (!finish && !bytes.Equal(fresh.PasswordHash, passwordHash)) {
 			return ErrInvalidCredentials
 		}
 		if err := rt.checkUserEmailForClient(ctx, tx, fresh.ID, nil); err != nil {
@@ -151,10 +162,10 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 			return ErrInvalidInput
 		}
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrInvalidTOTPCode) {
 		return LoginMethodResult{}, err
 	}
-	return result, nil
+	return result, err
 }
 
 func removeLoginMethod(ctx context.Context, tx *store.Store, in LoginMethodInput, userID int64) error {
@@ -300,6 +311,7 @@ func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in Log
 			return err
 		}
 		result.TOTPSecret = totpEncoding.EncodeToString(secret)
+		result.TOTPAccount = user.Username
 		return nil
 	}
 
@@ -313,7 +325,11 @@ func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in Log
 	}
 	step, ok := matchingTOTPStep(secret, in.Code, now, -1)
 	if !ok {
-		return ErrInvalidCredentials
+		// Returning an error rolls back the challenge deletion. The same setup can be retried.
+		result.Challenge = in.Challenge
+		result.TOTPSecret = totpEncoding.EncodeToString(secret)
+		result.TOTPAccount = user.Username
+		return ErrInvalidTOTPCode
 	}
 	row.LastStep = step
 	return tx.InsertLoginTOTP(ctx, user.ID, row)
