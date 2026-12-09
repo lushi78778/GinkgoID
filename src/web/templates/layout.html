@@ -7,6 +7,7 @@
   <title>{{.Title}} - GinkgoID</title>
   <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
   <script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
+  {{if .PasskeyScript}}<script src="/static/passkeys.js?v={{.AssetVersion}}" defer></script>{{end}}
 </head>
 <body class="flex min-h-screen flex-col">
   <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>

@@ -226,13 +226,37 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	// 重新完整登录获得管理员正式会话。
 	recLogin2 := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
-	loginForm2 := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {extractInputValue(t, recLogin2.Body.String(), "csrf")}}
+	identify := url.Values{"step": {"identify"}, "username": {"owner"}, "csrf": {extractInputValue(t, recLogin2.Body.String(), "csrf")}}
+	postLogin := func(form url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return doReq(req, jar)
+	}
+	choices := postLogin(identify)
+	if choices.Code != http.StatusOK || !strings.Contains(choices.Body.String(), "使用动态验证码") ||
+		!strings.Contains(choices.Body.String(), "使用通行密钥") {
+		t.Fatalf("用户名步骤未显示登录选项: %d", choices.Code)
+	}
+	loginForm2 := url.Values{"step": {"authenticate"}, "method": {"password"}, "username": {"other"},
+		"password": {"owner-password-123"}, "csrf": {extractInputValue(t, choices.Body.String(), "csrf")},
+		"identity_proof": {extractInputValue(t, choices.Body.String(), "identity_proof")}}
+	if rec := postLogin(loginForm2); rec.Code != http.StatusForbidden {
+		t.Fatalf("登录证明未绑定用户名: %d", rec.Code)
+	}
+	loginForm2.Set("username", "owner")
 	reqLoginPost2 := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm2.Encode()))
 	reqLoginPost2.Header.Set("Origin", "https://id.example.org")
 	reqLoginPost2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqLoginPost2.Header.Set("X-Real-IP", "203.0.113.55")
 	if rec := doReq(reqLoginPost2, jar); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
 		t.Fatalf("验证后登录失败: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	settings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), jar)
+	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), "添加通行密钥") ||
+		!strings.Contains(settings.Body.String(), "生成恢复码") {
+		t.Fatalf("登录方式设置页未正确渲染: %d", settings.Code)
 	}
 
 	accountURL := "https://id.example.org/account"

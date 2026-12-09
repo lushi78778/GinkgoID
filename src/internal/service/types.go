@@ -80,15 +80,16 @@ type RegisterInput struct {
 
 // LoginInput 表示浏览器登录提交参数，见技术文档 §6.5。
 type LoginInput struct {
-	Username          string
-	Password          string
-	BrowserCredential string
-	ExpectedGen       int64
-	CurrentSession    string
-	Tx                string
-	FlowCookie        string
-	RateLimitKey      string
-	ClientIP          netip.Addr
+	Method, Code, Challenge, Response string
+	Username                          string
+	Password                          string
+	BrowserCredential                 string
+	ExpectedGen                       int64
+	CurrentSession                    string
+	Tx                                string
+	FlowCookie                        string
+	RateLimitKey                      string
+	ClientIP                          netip.Addr
 }
 
 // BootstrapInput 表示本地 CLI 初始化首位管理员参数，见技术文档 §14.3。

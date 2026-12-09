@@ -1,20 +1,29 @@
+{{define "login_identity"}}
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+  {{if .Username}}
+  <input type="hidden" name="step" value="authenticate">
+  <input type="hidden" name="identity_proof" value="{{.IdentityProof}}">
+  <input type="hidden" name="username" value="{{.Username}}" autocomplete="username">
+  {{end}}
+{{end}}
 {{define "content"}}
-<section class="narrow panel space-y-5" aria-labelledby="login-title">
+<section class="narrow space-y-5" aria-labelledby="login-title">
   <header class="space-y-2">
-    <h1 id="login-title" class="page-title">登录 GinkgoID</h1>
-    <p class="muted">{{if .Tx}}登录后继续完成站点授权。{{else}}使用你的用户名和密码登录。{{end}}</p>
+    <h1 id="login-title" class="page-title">{{if .Username}}选择登录方式{{else}}登录 GinkgoID{{end}}</h1>
+    <p class="muted">{{if .Username}}正在登录 {{.Username}}{{else}}请输入用户名以继续。{{end}}</p>
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
+  {{if .Recovered}}<p class="notice" role="status">密码已重置，请使用新密码登录。如从接入网站而来，请在该网站重新发起登录。</p>{{end}}
   {{if .NeedBrowserInit}}
     <p class="notice" role="status">正在初始化浏览器会话，请稍候。</p>
     <noscript><p class="error-box">请启用 JavaScript 和站点 Cookie 后重新加载页面。</p></noscript>
-  {{else}}
-    <form class="space-y-4" method="post" action="/login">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
-      <label class="field">用户名
-        <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-      </label>
+  {{else if .Username}}
+    <details name="login-method" open>
+    <summary class="link">密码</summary>
+    <form class="mt-4 space-y-4" method="post" action="/login">
+      {{template "login_identity" .}}
+      <input type="hidden" name="method" value="password">
       <div class="field" data-password-control>
         <label for="login-password">密码</label>
         <div class="field-password">
@@ -22,7 +31,54 @@
           <button class="btn btn-secondary" type="button" aria-controls="login-password" aria-pressed="false" hidden>显示</button>
         </div>
       </div>
-      <button type="submit" class="btn btn-primary w-full">登录</button>
+      <button type="submit" class="btn btn-primary">登录</button>
+    </form>
+    </details>
+    <details name="login-method" class="rule">
+      <summary class="link">使用动态验证码</summary>
+      <form class="mt-4 space-y-4" method="post" action="/login">
+        {{template "login_identity" .}}
+        <input type="hidden" name="method" value="totp">
+        <label class="field">验证器中的 6 位验证码
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        </label>
+        <button type="submit" class="btn btn-primary">登录</button>
+      </form>
+    </details>
+    <form class="rule space-y-4" method="post" action="/login" data-passkey="login">
+      {{template "login_identity" .}}
+      <input type="hidden" name="method" value="passkey">
+      <input type="hidden" name="challenge">
+      <input type="hidden" name="response">
+      <button type="submit" class="btn btn-secondary">使用通行密钥</button>
+      <p data-passkey-status class="muted" role="status" hidden></p>
+      <noscript><p class="muted">通行密钥需要启用 JavaScript。</p></noscript>
+    </form>
+    <details name="login-method" class="rule">
+      <summary class="link">使用恢复码重置密码</summary>
+      <form class="mt-4 space-y-4" method="post" action="/login">
+        {{template "login_identity" .}}
+        <input type="hidden" name="method" value="recovery">
+        <p class="muted">重置会结束此账户的全部会话，并清除动态验证码、通行密钥和其余恢复码。</p>
+        <label class="field">恢复码
+          <input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="22" required>
+        </label>
+        <label class="field">新密码
+          <input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="72" required>
+        </label>
+        <p class="muted">密码至少 12 个字符，最多 72 字节。</p>
+        <button type="submit" class="btn btn-danger">重置密码</button>
+      </form>
+    </details>
+    <a class="link" href="/login{{if .Tx}}?tx={{.Tx}}{{end}}">更换用户名</a>
+  {{else}}
+    <form class="space-y-4" method="post" action="/login">
+      {{template "login_identity" .}}
+      <input type="hidden" name="step" value="identify">
+      <label class="field">用户名
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+      </label>
+      <button type="submit" class="btn btn-primary">继续</button>
     </form>
     {{if .AllowRegistration}}
       <p class="muted text-center">还没有账号？<a class="link" href="/register{{if .Tx}}?tx={{.Tx}}{{end}}">前往注册</a></p>

@@ -96,6 +96,9 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 				return fmt.Errorf("恢复处置 %s: %w", entry.ActionID, err)
 			}
 		}
+		if err := tx.ClearRestoredLoginMethods(ctx); err != nil {
+			return err
+		}
 		return tx.InvalidateAllCredentials(ctx, now)
 	}); err != nil {
 		return err

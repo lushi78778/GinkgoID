@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -172,11 +173,22 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
 		return SessionResult{}, err
 	}
+	passwordLogin := in.Method == "" || in.Method == "password"
+	if !passwordLogin && in.Method != "totp" && in.Method != "passkey" {
+		return SessionResult{}, ErrInvalidCredentials
+	}
 	username, err := model.NormalizeUsername(in.Username)
 	if err != nil {
-		// 即使格式错误也做恒时虚拟校验，避免侧信道。
-		_ = s.rt.comparePassword(ctx, s.rt.dummyHash, in.Password)
+		if passwordLogin {
+			_ = s.rt.comparePassword(ctx, s.rt.dummyHash, in.Password)
+		}
 		return SessionResult{}, ErrInvalidCredentials
+	}
+	if in.Method == "totp" {
+		key := fmt.Sprintf("%x", model.HashCredential(username))
+		if err := s.rt.checkRateLimit(ctx, "login-totp-account", key, 5, 900); err != nil {
+			return SessionResult{}, err
+		}
 	}
 
 	user, err := s.rt.root.UserByUsername(ctx, username)
@@ -184,16 +196,20 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return SessionResult{}, err
 	}
-
-	hashToCheck := s.rt.dummyHash
-	if userExists {
-		hashToCheck = user.PasswordHash
+	if passwordLogin {
+		hashToCheck := s.rt.dummyHash
+		if userExists {
+			hashToCheck = user.PasswordHash
+		}
+		cmpErr := s.rt.comparePassword(ctx, hashToCheck, in.Password)
+		if errors.Is(cmpErr, ErrBcryptBusy) {
+			return SessionResult{}, ErrBcryptBusy
+		}
+		if cmpErr != nil {
+			return SessionResult{}, ErrInvalidCredentials
+		}
 	}
-	cmpErr := s.rt.comparePassword(ctx, hashToCheck, in.Password)
-	if errors.Is(cmpErr, ErrBcryptBusy) {
-		return SessionResult{}, ErrBcryptBusy
-	}
-	if !userExists || cmpErr != nil || user.DisabledAt != nil {
+	if !userExists || user.DisabledAt != nil {
 		return SessionResult{}, ErrInvalidCredentials
 	}
 
@@ -210,11 +226,14 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
 		browser, err := tx.BrowserByHash(ctx, model.HashCredential(in.BrowserCredential))
-		if errors.Is(err, store.ErrNotFound) || browser.ExpiresAt <= now {
+		if errors.Is(err, store.ErrNotFound) {
 			return ErrInvalidInput
 		}
 		if err != nil {
 			return err
+		}
+		if browser.ExpiresAt <= now {
+			return ErrInvalidInput
 		}
 		if browser.Generation != in.ExpectedGen {
 			return ErrConsentChanged
@@ -228,6 +247,12 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 		}
 		if err != nil {
 			return err
+		}
+
+		if !passwordLogin {
+			if err := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, now); err != nil {
+				return err
+			}
 		}
 
 		var flow *model.AuthorizationRequest
@@ -565,6 +590,10 @@ func (s *AccountService) ResetPassword(ctx context.Context, rawUsername, newPass
 		if _, err := tx.UpdateUserPassword(ctx, u.ID, pwHash); err != nil {
 			return err
 		}
+		if err := tx.ClearUserLoginMethods(ctx, u.ID); err != nil {
+			return err
+		}
+
 		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
 	})
 }

@@ -115,7 +115,7 @@ func New(cfg Config) (*Handler, error) {
 	pageFiles := []string{
 		"home.html", "terms.html", "privacy.html", "developer_guide.html",
 		"login.html", "register.html", "consent.html",
-		"account.html", "account_email.html",
+		"account.html", "account_email.html", "account_login_methods.html",
 		"admin_clients.html",
 		"admin_client_detail.html", "admin_client_secret.html",
 		"applications.html", "admin_applications.html", "developer.html", "admin_developers.html",
@@ -130,7 +130,7 @@ func New(cfg Config) (*Handler, error) {
 		tmpls[name] = t
 	}
 	assets := sha256.New()
-	for _, name := range []string{"app.css", "ui.js", "browser-init.js"} {
+	for _, name := range []string{"app.css", "ui.js", "browser-init.js", "passkeys.js"} {
 		data, err := fs.ReadFile(cfg.WebFS, "static/"+name)
 		if err != nil {
 			return nil, fmt.Errorf("读取静态资源 %s: %w", name, err)
@@ -565,7 +565,7 @@ func (h *Handler) renderRateLimit(w http.ResponseWriter, code, reason, retryMess
 
 func rateLimitReason(bucket string) string {
 	switch bucket {
-	case "login":
+	case "login", "login-totp-account", "passkey-start", "recovery", "login-settings", "login-settings-user":
 		return "当前网络的密码校验次数已达上限。登录、改名和绑定邮箱共用此额度。"
 	case "register":
 		return "当前网络的注册提交次数已达上限。"

@@ -41,6 +41,8 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("GET /consent", h.ConsentGet)
 	mux.HandleFunc("POST /consent", h.ConsentPost)
 	mux.HandleFunc("GET /account", h.AccountGet)
+	mux.HandleFunc("GET /account/login-methods", h.LoginMethodsGet)
+	mux.HandleFunc("POST /account/login-methods", h.LoginMethodsPost)
 	mux.HandleFunc("GET /account/developer", h.DeveloperGet)
 	mux.HandleFunc("POST /account/developer", h.DeveloperPost)
 	mux.HandleFunc("GET /account/apps", h.ApplicationsGet)

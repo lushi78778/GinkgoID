@@ -282,6 +282,7 @@ func (s *Store) Cleanup(ctx context.Context, limits model.CleanupLimits) error {
 	}{
 		{`DELETE FROM authorization_requests WHERE expires_at <= :now`, sql.Named("now", limits.Now)},
 		{`DELETE FROM email_challenges WHERE expires_at <= :now`, sql.Named("now", limits.Now)},
+		{`DELETE FROM login_challenges WHERE expires_at <= :now`, sql.Named("now", limits.Now)},
 		{`DELETE FROM access_tokens WHERE expires_at <= :now`, sql.Named("now", limits.Now)},
 		{`DELETE FROM refresh_tokens WHERE grant_expires_at <= :refresh_before`, sql.Named("refresh_before", limits.RefreshBefore)},
 		{`DELETE FROM authorization_codes
@@ -326,6 +327,7 @@ func (s *Store) InvalidateAllCredentials(ctx context.Context, now int64) error {
 		{`UPDATE authorization_codes SET invalidated_at = :now WHERE used_at IS NULL AND invalidated_at IS NULL`, []any{sql.Named("now", now)}},
 		{`DELETE FROM authorization_requests`, nil},
 		{`DELETE FROM email_challenges`, nil},
+		{`DELETE FROM login_challenges`, nil},
 		{`DELETE FROM consents`, nil},
 	}
 	for _, st := range stmts {

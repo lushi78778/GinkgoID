@@ -28,7 +28,7 @@ func (h *Handler) Static(w http.ResponseWriter, r *http.Request) {
 	switch asset {
 	case "app.css":
 		contentType = "text/css; charset=utf-8"
-	case "browser-init.js", "ui.js":
+	case "browser-init.js", "ui.js", "passkeys.js":
 		contentType = "application/javascript; charset=utf-8"
 	default:
 		http.NotFound(w, r)
@@ -124,11 +124,12 @@ func (h *Handler) LoginGet(w http.ResponseWriter, r *http.Request) {
 	bHash := model.HashCredential(bCred)
 	loginCSRF := computeCSRF(formOrFlowKey, "POST", "/login", tx, string(bHash[:]), genStr)
 	logoutCSRF := computeCSRF(bCred, "POST", "/logout", genStr)
-	h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirect, map[string]any{
+	h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirectInit, map[string]any{
 		"Title":      "登录",
 		"Tx":         tx,
 		"CSRF":       loginCSRF,
 		"LogoutCSRF": logoutCSRF,
+		"Recovered":  q["recovered"] == "1",
 	})
 }
 
@@ -182,6 +183,21 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if form["step"] == "identify" {
+		username, err := model.NormalizeUsername(form["username"])
+		if err != nil {
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "请输入有效的用户名")
+			return
+		}
+		h.renderLoginMethods(w, http.StatusOK, tx, username, form["csrf"],
+			computeCSRF(formOrFlowKey, append(parts, "identity", username)...), "")
+		return
+	}
+	if (form["step"] != "" || form["method"] != "") && (form["step"] != "authenticate" ||
+		!verifyCSRF(form["identity_proof"], formOrFlowKey, append(parts, "identity", form["username"])...)) {
+		h.renderFormExpired(w, browserFlowPage("/login", tx), "重新打开登录页")
+		return
+	}
 	clientIP, err := config.ExtractClientIP(r.RemoteAddr, r.Header.Values("X-Real-IP"), h.cfg.TrustedProxyCIDRs)
 	if err != nil {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
@@ -189,9 +205,13 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	curSess, _ := singleCookieValue(r, cookieSession)
 
-	res, err := h.cfg.Services.Account.Login(r.Context(), service.LoginInput{
+	in := service.LoginInput{
 		Username:          form["username"],
 		Password:          form["password"],
+		Method:            form["method"],
+		Code:              form["code"],
+		Challenge:         form["challenge"],
+		Response:          form["response"],
 		BrowserCredential: bCred,
 		ExpectedGen:       browser.Generation,
 		CurrentSession:    curSess,
@@ -199,14 +219,46 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		FlowCookie:        flowCookie,
 		RateLimitKey:      config.RateLimitKey(clientIP),
 		ClientIP:          clientIP,
-	})
+	}
+	switch in.Method {
+	case "passkey-begin":
+		result, err := h.cfg.Services.Account.BeginPasskeyLogin(r.Context(), in)
+		h.writePasskeyOptions(w, result, err)
+		return
+	case "recovery":
+		err := h.cfg.Services.Account.RecoverPassword(r.Context(), in.Username, strings.TrimSpace(in.Code),
+			form["new_password"], in.RateLimitKey)
+		if err == nil {
+			http.Redirect(w, r, "/login?recovered=1", http.StatusSeeOther)
+			return
+		}
+		if h.writeRateLimitOrBusy(w, err, false, "/login") {
+			return
+		}
+		if errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrInvalidInput) ||
+			errors.Is(err, service.ErrEmailRequired) || errors.Is(err, service.ErrEmailNotAllowed) {
+			h.renderLoginMethods(w, http.StatusUnauthorized, tx, in.Username, form["csrf"], form["identity_proof"],
+				"恢复码或新密码无效。请核对恢复码和密码要求。")
+		} else {
+			h.logger.Error("账号恢复失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法恢复账号")
+		}
+		return
+	}
+
+	res, err := h.cfg.Services.Account.Login(r.Context(), in)
 	if err != nil {
 		if h.writeRateLimitOrBusy(w, err, false, browserFlowPage("/login", tx)) {
 			return
 		}
 		switch {
 		case errors.Is(err, service.ErrInvalidCredentials):
-			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码无效")
+			if form["step"] == "authenticate" {
+				h.renderLoginMethods(w, http.StatusUnauthorized, tx, in.Username, form["csrf"], form["identity_proof"],
+					"登录凭据无效，请重试或选择其他登录方式。")
+			} else {
+				h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码无效")
+			}
 		case errors.Is(err, service.ErrFlowUnavailable):
 			if tx != "" {
 				clearHostCookie(w, cookieFlowPrefix+tx)
