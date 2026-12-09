@@ -29,11 +29,34 @@ func TestHomeRecordLinks(t *testing.T) {
 		t.Fatalf("首页状态码为 %d", w.Code)
 	}
 	for _, want := range []string{
+		`href="/developers"`,
 		`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">某ICP备00000000号-1</a>`,
 		`href="https://beian.mps.gov.cn/#/query/webSearch?code=00000000000000" target="_blank" rel="noopener noreferrer">某公网安备00000000000000号</a>`,
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("首页缺少备案链接 %s", want)
+		}
+	}
+}
+
+func TestDeveloperGuide(t *testing.T) {
+	h, err := New(Config{
+		Issuer: "https://id.example.org", Services: &service.Services{}, WebFS: web.FS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.DeveloperGuide(w, httptest.NewRequest(http.MethodGet, "https://other.example.org/developers", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("开发者文档响应为 %d，响应头为 %v", w.Code, w.Header())
+	}
+	for _, want := range []string{
+		`href="https://id.example.org/.well-known/openid-configuration"`,
+		`href="/account/developer"`, `href="/account/apps"`, "_ginkgoid-verify", "client_secret_basic",
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("开发者文档缺少 %q", want)
 		}
 	}
 }

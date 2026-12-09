@@ -82,14 +82,15 @@ type onceSecretEntry struct {
 
 // Handler 封装全部 OIDC 协议端点、浏览器交互页与管理员页面/API 的 HTTP 处理方法。
 type Handler struct {
-	cfg          Config
-	origin       string
-	templates    map[string]*template.Template
-	clock        func() time.Time
-	logger       *slog.Logger
-	assetVersion string
-	termsHTML    template.HTML
-	privacyHTML  template.HTML
+	cfg                Config
+	origin             string
+	templates          map[string]*template.Template
+	clock              func() time.Time
+	logger             *slog.Logger
+	assetVersion       string
+	termsHTML          template.HTML
+	privacyHTML        template.HTML
+	developerGuideHTML template.HTML
 
 	onceMu      sync.Mutex
 	onceSecrets map[string]onceSecretEntry
@@ -112,7 +113,7 @@ func New(cfg Config) (*Handler, error) {
 	}
 
 	pageFiles := []string{
-		"home.html", "terms.html", "privacy.html",
+		"home.html", "terms.html", "privacy.html", "developer_guide.html",
 		"login.html", "register.html", "consent.html",
 		"account.html", "account_email.html",
 		"admin_clients.html",
@@ -136,24 +137,29 @@ func New(cfg Config) (*Handler, error) {
 		}
 		_, _ = assets.Write(data)
 	}
-	terms, err := docs.RenderPolicy("GinkgoID-账号服务协议.md")
+	terms, err := docs.RenderArticle("GinkgoID-账号服务协议.md")
 	if err != nil {
 		return nil, err
 	}
-	privacy, err := docs.RenderPolicy("GinkgoID-个人信息处理规则.md")
+	privacy, err := docs.RenderArticle("GinkgoID-个人信息处理规则.md")
+	if err != nil {
+		return nil, err
+	}
+	guide, err := docs.RenderArticle("GinkgoID-开发者接入指南.md")
 	if err != nil {
 		return nil, err
 	}
 	return &Handler{
-		cfg:          cfg,
-		origin:       u.Scheme + "://" + u.Host,
-		templates:    tmpls,
-		clock:        cfg.Clock,
-		logger:       cfg.Logger,
-		assetVersion: fmt.Sprintf("%x", assets.Sum(nil)[:8]),
-		termsHTML:    terms,
-		privacyHTML:  privacy,
-		onceSecrets:  make(map[string]onceSecretEntry),
+		cfg:                cfg,
+		origin:             u.Scheme + "://" + u.Host,
+		templates:          tmpls,
+		clock:              cfg.Clock,
+		logger:             cfg.Logger,
+		assetVersion:       fmt.Sprintf("%x", assets.Sum(nil)[:8]),
+		termsHTML:          terms,
+		privacyHTML:        privacy,
+		developerGuideHTML: guide,
+		onceSecrets:        make(map[string]onceSecretEntry),
 	}, nil
 }
 

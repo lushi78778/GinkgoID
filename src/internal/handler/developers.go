@@ -8,6 +8,16 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 )
 
+// DeveloperGuide 展示公开接入步骤和当前实例的发现地址。
+func (h *Handler) DeveloperGuide(w http.ResponseWriter, _ *http.Request) {
+	h.renderPage(w, http.StatusOK, "developer_guide.html", cspSameOrigin, map[string]any{
+		"Title":        "开发者接入指南",
+		"Issuer":       h.cfg.Issuer,
+		"DiscoveryURL": h.cfg.Issuer + "/.well-known/openid-configuration",
+		"Guide":        h.developerGuideHTML,
+	})
+}
+
 // DeveloperGet 展示本人认证状态及申请表。
 func (h *Handler) DeveloperGet(w http.ResponseWriter, r *http.Request) {
 	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")

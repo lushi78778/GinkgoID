@@ -28,6 +28,7 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("GET /{$}", h.Home)
 	mux.HandleFunc("GET /terms", h.Terms)
 	mux.HandleFunc("GET /privacy", h.Privacy)
+	mux.HandleFunc("GET /developers", h.DeveloperGuide)
 	mux.HandleFunc("GET /static/{asset}", h.Static)
 
 	// 浏览器交互端点。

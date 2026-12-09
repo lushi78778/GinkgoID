@@ -1,7 +1,7 @@
 FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/RP-Demo-服务协议.md ./docs/
+COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/RP-Demo-服务协议.md docs/GinkgoID-开发者接入指南.md ./docs/
 COPY src/web ./src/web
 WORKDIR /src/demo-oidc-rp
 COPY demo-oidc-rp/go.mod demo-oidc-rp/go.sum demo-oidc-rp/*.go ./

@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
 
+## [v1.1.0-rc.5] - 2026-12-09
+
+### 新增
+
+- OP 增加公开的开发者接入指南，展示实际 Issuer、Discovery 地址、应用接入流程和 OIDC 登录步骤。
+- OP 展示完整服务协议和个人信息处理规则。RP Demo 提供独立的服务协议页面。
+
+### 变更
+
+- 主站与 RP Demo 升级到 SQLite 3.51.3，包含 WAL-reset 修复。
+- 主站源码、测试和文档分别归入 `src/`、`test/`、`docs/`。RP 示例使用单层目录 `demo-oidc-rp/`，沿用原有 Compose 项目名。
+
 ## [v1.1.0-rc.4] - 2026-12-08
 
 ### 新增

@@ -17,7 +17,7 @@ type demoTermsInfo struct {
 }
 
 var termsPage = template.Must(template.ParseFS(pageFS, "templates/terms.html"))
-var termsBody, termsBodyErr = docs.RenderPolicy("RP-Demo-服务协议.md")
+var termsBody, termsBodyErr = docs.RenderArticle("RP-Demo-服务协议.md")
 
 func (d *demo) terms(w http.ResponseWriter, _ *http.Request) {
 	if termsBodyErr != nil {

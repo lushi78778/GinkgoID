@@ -1,0 +1,20 @@
+{{define "content"}}
+<article class="mx-auto max-w-3xl panel space-y-6">
+  <header class="space-y-3">
+    <h1 class="page-title">开发者接入指南</h1>
+    <dl class="panel-muted space-y-2">
+      <div class="copy-row" data-copy-group>
+        <div><dt class="muted">Issuer</dt><dd><code id="guide-issuer">{{.Issuer}}</code></dd></div>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-issuer" hidden>复制 Issuer</button>
+        <span class="sr-only" role="status"></span>
+      </div>
+      <div><dt class="muted">Discovery</dt><dd><a class="link" href="{{.DiscoveryURL}}"><code>{{.DiscoveryURL}}</code></a></dd></div>
+    </dl>
+    <div class="button-row">
+      <a class="btn btn-primary" href="/account/developer">开发者认证</a>
+      <a class="btn btn-secondary" href="/account/apps">我的接入申请</a>
+    </div>
+  </header>
+  <div class="policy-body">{{.Guide}}</div>
+</article>
+{{end}}
