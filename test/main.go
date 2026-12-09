@@ -19,7 +19,7 @@ func main() {
 }
 
 func run(args []string) error {
-	modules := []string{".", "demo/oidc-rp"}
+	modules := []string{".", "demo-oidc-rp"}
 	if len(args) > 0 {
 		switch args[0] {
 		case "op":

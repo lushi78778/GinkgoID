@@ -1,11 +1,18 @@
+name: oidc-rp
+
 services:
   demo:
     build:
-      context: ../..
-      dockerfile: demo/oidc-rp/Dockerfile
+      context: ..
+      dockerfile: demo-oidc-rp/Dockerfile
     init: true
     restart: unless-stopped
     read_only: true
+    environment:
+      OIDC_DEMO_OPERATOR: "${OIDC_DEMO_OPERATOR:-}"
+      OIDC_DEMO_CONTACT_EMAIL: "${OIDC_DEMO_CONTACT_EMAIL:-}"
+      OIDC_DEMO_TERMS_VERSION: "${OIDC_DEMO_TERMS_VERSION:-local-draft}"
+      OIDC_DEMO_PRIVACY_DISTRIBUTION: "${OIDC_DEMO_PRIVACY_DISTRIBUTION:-}"
     command:
       - -issuer
       - "${OIDC_DEMO_ISSUER:?请设置身份服务 HTTPS 地址}"

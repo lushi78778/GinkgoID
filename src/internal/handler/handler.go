@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/docs"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
@@ -61,6 +62,7 @@ type Config struct {
 	LegalEffectiveDate   string
 	PrivacyStorage       string
 	PrivacyMailDelivery  string
+	PrivacyDistribution  string
 	AllowRegistration    bool
 	EnableOfflineAccess  bool
 	TrustedProxyCIDRs    []netip.Prefix
@@ -134,11 +136,11 @@ func New(cfg Config) (*Handler, error) {
 		}
 		_, _ = assets.Write(data)
 	}
-	terms, err := policyHTML("GinkgoID-账号服务协议.md")
+	terms, err := docs.RenderPolicy("GinkgoID-账号服务协议.md")
 	if err != nil {
 		return nil, err
 	}
-	privacy, err := policyHTML("GinkgoID-个人信息处理规则.md")
+	privacy, err := docs.RenderPolicy("GinkgoID-个人信息处理规则.md")
 	if err != nil {
 		return nil, err
 	}

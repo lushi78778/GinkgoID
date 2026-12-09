@@ -48,6 +48,7 @@ func TestPublicPolicies(t *testing.T) {
 		LegalEffectiveDate:   "2026-12-09",
 		PrivacyStorage:       "示例托管说明",
 		PrivacyMailDelivery:  "示例邮件投递说明",
+		PrivacyDistribution:  "境外服务商 Cloudflare 提供访问分发",
 		Services:             &service.Services{},
 		WebFS:                web.FS,
 	})
@@ -67,6 +68,7 @@ func TestPublicPolicies(t *testing.T) {
 		}},
 		{"/privacy", h.Privacy, []string{
 			"<dt>个人信息处理者</dt><dd>示例服务</dd>", "示例托管说明", "示例邮件投递说明",
+			"境外服务商 Cloudflare 提供访问分发",
 			"测试部署草稿", "<table>", `href="/terms">《GinkgoID 账号服务协议》`,
 			"如何查阅、更正、删除或撤回同意",
 		}},

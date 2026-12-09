@@ -52,6 +52,7 @@ type demo struct {
 	origin      string
 	userInfoURL string
 	tokenCipher cipher.AEAD
+	termsInfo   demoTermsInfo
 }
 
 type profile struct {
@@ -123,6 +124,12 @@ func main() {
 	app, err := discover(ctx, client, db, *issuer, *clientID, clientSecret, baseURL+"/callback")
 	if err != nil {
 		log.Fatal(err)
+	}
+	app.termsInfo = demoTermsInfo{
+		Operator:     strings.TrimSpace(os.Getenv("OIDC_DEMO_OPERATOR")),
+		Contact:      strings.TrimSpace(os.Getenv("OIDC_DEMO_CONTACT_EMAIL")),
+		Version:      strings.TrimSpace(os.Getenv("OIDC_DEMO_TERMS_VERSION")),
+		Distribution: strings.TrimSpace(os.Getenv("OIDC_DEMO_PRIVACY_DISTRIBUTION")),
 	}
 	server := &http.Server{
 		Addr:              addr,
@@ -205,6 +212,7 @@ func discover(ctx context.Context, client *http.Client, db *sql.DB, issuer, clie
 func (d *demo) routes(host string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", d.home)
+	mux.HandleFunc("GET /terms", d.terms)
 	mux.HandleFunc("GET /static/app.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, web.FS, "static/app.css")
 	})
@@ -413,7 +421,7 @@ func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*a
 	}, nil
 }
 
-//go:embed templates/index.html static/session.js
+//go:embed templates/*.html static/session.js
 var pageFS embed.FS
 
 var page = template.Must(template.ParseFS(pageFS, "templates/index.html"))

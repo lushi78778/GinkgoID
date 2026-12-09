@@ -12,6 +12,7 @@
     {{if .PrivacyContactEmail}}<div><dt>个人信息事务联系邮箱</dt><dd><a class="link" href="{{.PrivacyContactLink}}">{{.PrivacyContactEmail}}</a></dd></div>{{end}}
     {{if .PrivacyStorage}}<div><dt>托管和存放</dt><dd>{{.PrivacyStorage}}</dd></div>{{end}}
     {{if .PrivacyMailDelivery}}<div><dt>邮件投递</dt><dd>{{.PrivacyMailDelivery}}</dd></div>{{end}}
+    {{if .PrivacyDistribution}}<div><dt>访问分发</dt><dd>{{.PrivacyDistribution}}</dd></div>{{end}}
     <div><dt>离线授权</dt><dd>{{if .EnableOfflineAccess}}已开启，按站点单独选择{{else}}当前未开启{{end}}</dd></div>
   </dl>
   <div class="policy-body">{{.PolicyBody}}</div>

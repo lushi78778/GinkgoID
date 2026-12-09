@@ -115,8 +115,8 @@ GinkgoID/
 │   ├── main.go
 │   └── testdata/
 │       ├── src/
-│       └── demo/oidc-rp/
-├── demo/oidc-rp/
+│       └── demo-oidc-rp/
+├── demo-oidc-rp/
 ├── deploy/nginx/
 ├── docs/
 ├── go.mod
@@ -1819,6 +1819,7 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 | `GINKGOID_LEGAL_EFFECTIVE_DATE` | 空 | 两份协议当前发布版本的生效日期，格式为 `YYYY-MM-DD`。 |
 | `GINKGOID_PRIVACY_STORAGE` | 空 | 核实后的实际托管方、运行数据和备份存放说明。 |
 | `GINKGOID_PRIVACY_MAIL_DELIVERY` | 空 | 核实后的投递服务商、处理数据、处理地点和联系方式。在邮箱提交前和隐私页展示。 |
+| `GINKGOID_PRIVACY_DISTRIBUTION` | 空 | 开启分发后填写经核实的服务商及地域说明。 |
 | `GINKGOID_PRIVACY_KEYS_FILE` | 必填 | 只读版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
 | `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `src/internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
 | `GINKGOID_LISTEN_ADDR` | `:8080` | 容器内 HTTP 监听地址。生产 TLS 由可信入口提供。 |
@@ -1847,7 +1848,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY src ./src
-COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md ./docs/
+COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/RP-Demo-服务协议.md ./docs/
 # SQLite 使用纯 Go driver，构建不需要 CGO。
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
 
@@ -1932,6 +1933,8 @@ test/
 锁定 `modernc.org/sqlite` 后，以候选二进制在验收库执行 `SELECT sqlite_version()` 并记录结果。使用已修复 WAL-reset 的内核，例如 SQLite 3.51.3 或更新版本，或已核实回移修复的版本。对外分发时明确项目许可并检查实际 Go 依赖及基础镜像的许可证、声明和分发义务。发布记录包含 Go 工具链、依赖锁和基础镜像摘要。 [SQLite WAL-reset 说明](https://www.sqlite.org/wal.html#the_wal_reset_bug) · [Docker 构建上下文](https://docs.docker.com/build/concepts/context/#dockerignore-files)
 
 ### 14.3 启动、初始化与恢复
+
+启用 Cloudflare 分发时，回源 TLS 使用 Full (strict)。有登录态的页面、授权回调和令牌接口设为绕过缓存，保留应用的 `Cache-Control: no-store`，对公开静态资源单独配置缓存。Nginx 只在来自可信 Cloudflare 代理时读取 `CF-Connecting-IP`，再覆盖发送给 OP 的 `X-Real-IP`。启用前核对访问处理的地域和适用的告知要求，启用后验证登录、回调和原有 IP 限流。 [回源 TLS](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/) · [缓存控制](https://developers.cloudflare.com/cache/concepts/cache-control/) · [客户端 IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip)
 
 1. 在首次构建前准备构建排除规则、RSA 私钥及隐私密钥环。以下为 Linux Docker Engine 示例。已有部署复用其密钥环和独立处置卷，密钥文件归运行 UID 10001 且只读。
 2. 在宿主 HTTPS 入口将 issuer 域名转发至 `127.0.0.1:8080`。按 §13.2 配置入口限流、请求大小和超时，覆盖 `X-Real-IP` 为真实客户端地址，按应用实际看到的 peer 设置精确 CIDR。Docker 端口转发后的 peer 可能是网桥地址。用两个独立来源验证入口及应用限流，并验证客户端自带的来源头被覆盖。发行方始终从配置读取。
@@ -2101,7 +2104,7 @@ func TestVerifyS256_RFCVector(t *testing.T) {
 # 在已完成的模块根目录执行质量检查，gofmt 输出须为空。
 gofmt -l src test demo
 go vet ./...
-go -C demo/oidc-rp vet ./...
+go -C demo-oidc-rp vet ./...
 go run ./test -race -count=1
 revive -set_exit_status -config revive.toml ./...
 docker compose -f compose.yaml -f compose.email.yaml config --quiet
@@ -2450,7 +2453,7 @@ services:
 
 #### 权利受理与恢复验收
 
-1. `/account` 直接提供已授权 RP 的在线一键撤回、用户名修改及 `/account/email` 在线密码验证换绑，同时提供个人信息与注销的办理方式；`/privacy` 展示登录前也可使用的联系邮箱。运营者通过联系邮箱人工受理查阅、复制、更正、补充、删除、限制处理、注销、无法登录时的撤回同意、规则解释及符合条件的转移请求。受理后给出办理编号，及时核实并在 15 个工作日内回复。核实以当前账号控制权或已绑定渠道为主；无法登录时提供相称的人工核验，严禁索要密码、令牌或验证码。提供个人信息副本时排除凭据和他人信息，拒绝全部或部分请求时说明理由。
+1. `/account` 直接提供已授权 RP 的在线一键撤回、用户名修改及 `/account/email` 在线密码验证换绑，同时提供个人信息与注销的办理方式；`/privacy` 展示登录前也可使用的联系邮箱。运营者通过联系邮箱人工受理查阅、复制、更正、补充、删除、限制处理、注销、无法登录时的撤回同意、规则解释及符合条件的转移请求。受理后给出办理编号，及时核实并在适用的法定期限内处理。核实以当前账号控制权或已绑定渠道为主；无法登录时提供相称的人工核验，严禁索要密码、令牌或验证码。提供个人信息副本时排除凭据和他人信息，拒绝全部或部分请求时说明理由。
 2. RP 授权可由用户在 `/account` 直接在线撤回，或无法登录时经核实后按 §9.4 执行 CLI 撤回。邮箱更正通过 `/account/email` 验证当前密码并验证新邮箱后换绑，也可通过公开渠道申请人工核实。若依法须移除邮箱且暂无已验证的替换邮箱，按 §14.3 记录独立处置并清理目标绑定和关联挑战，撤销正式会话、未消费码和派生令牌。有待补验证的账户只可完成邮箱验证及退出；权利受理入口继续公开。
 3. 确认注销后，先按 §14.3 在 `/privacy-state/actions.log` 追加 `pending` 处置记录并 `fsync`，再事务清理账户，提交后追加 `completed` 记录。记录含带版本的 subject MAC、删除时现用户名的带版本指纹、办理编号、起始时间和状态。最后一位管理员注销前通过 §14.3 完成交接；若服务终止，停服后执行清理。用原注销处理时间计算用户名保留期，只有仍处于保留期才写保留记录。重放使用处置记录中的用户名指纹，避免因快照早于改名而保留错误名称。业务数据按下列外键顺序清理。法定留存的最少信息单独隔离并限制用途，与实际受托方同步执行应承担的删除。事务失败保留待执行记录，提交后才反馈完成。恢复重放时先以 `ListUserIdentities` 扫描比对 `subject_mac` 定位目标 `:user_id`。
 4. 验收首页备案链接、公开隐私页面、现场告知，以及已登录和无法登录两条权利请求路径，实际走通 RP 撤回、用户名修改、邮箱换绑、最后一位管理员交接及注销。用注销或邮箱变更前的备份恢复，确认已完成与待执行处置都能重放，已撤回的绑定和权限不能恢复可用。 [《个人信息保护法》第 15、44–50 条](https://www.miit.gov.cn/zwgk/zcwj/flfg/art/2022/art_04a0f1fb5df244e39688fd5372623a8d.html) · [《网络数据安全管理条例》第 21、23–25 条](https://app.www.gov.cn/govdata/gov/202409/30/520076/article.html)

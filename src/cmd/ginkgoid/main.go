@@ -150,6 +150,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 		LegalEffectiveDate:   cfg.LegalEffectiveDate,
 		PrivacyStorage:       cfg.PrivacyStorage,
 		PrivacyMailDelivery:  cfg.PrivacyMailDelivery,
+		PrivacyDistribution:  cfg.PrivacyDistribution,
 		AllowRegistration:    cfg.AllowRegistration,
 		EnableOfflineAccess:  cfg.EnableOfflineAccess,
 		TrustedProxyCIDRs:    cfg.TrustedProxyCIDRs,

@@ -9,6 +9,7 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 - [个人信息处理规则](GinkgoID-个人信息处理规则.md)
 - [OP 账户与第三方登录设计](GinkgoID-OP账户与第三方登录设计.md)
 - [RP Demo 接入教程](RP-Demo.md)
+- [RP Demo 服务协议](RP-Demo-服务协议.md)
 - [变更日志](CHANGELOG.md)
 
 首期接入范围为预登记的服务端站点，使用顶层 GET 或表单 POST 发起 Authorization Code Flow，采用 PKCE S256 和 `client_secret_basic`。
@@ -29,7 +30,7 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 |---|---|
 | `src/` | 主站 Go 源码、数据库迁移、网页模板与静态资源 |
 | `test/` | 测试入口和主站、Demo 的 Go 测试文件 |
-| `demo/oidc-rp/` | 独立 Go OIDC 接入示例及 Docker 配置 |
+| `demo-oidc-rp/` | 独立 Go OIDC 接入示例及 Docker 配置 |
 | `deploy/` | Nginx 部署参考配置 |
 
 ## 质量检查与构建
@@ -40,7 +41,7 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 gofmt -l src test demo
 go run ./test -race -count=1
 go vet ./...
-go -C demo/oidc-rp vet ./...
+go -C demo-oidc-rp vet ./...
 CGO_ENABLED=0 go build -trimpath -o ginkgoid ./src/cmd/ginkgoid
 ```
 
@@ -53,6 +54,8 @@ CGO_ENABLED=0 go build -trimpath -o ginkgoid ./src/cmd/ginkgoid
 邮件发送可在 `.env` 中用 `GINKGOID_SMTP_PROVIDER` 选择 `resend`、`aliyun`（阿里云邮件推送）或 `custom`（默认）。发件人和密码文件的配置见[邮件配置说明](GinkgoID-技术文档.md#185-配置和验收)。
 
 `/terms` 和 `/privacy` 从本目录读取协议正文。公开主体、联系邮箱、正式版本、生效日期、托管和邮件说明从部署环境的 `.env` 读取。确认接收方、数据流向和留存安排后，再填正式版本和日期。实际部署核对稿可以放在本目录的 `*.local.md`，由 Git 和 Docker 排除。
+
+计划使用 Cloudflare 提供分发。实际启用后，在主站 `GINKGOID_PRIVACY_DISTRIBUTION` 和 Demo `OIDC_DEMO_PRIVACY_DISTRIBUTION` 分别填写已核实的地域说明。配置核对见[技术文档 §14.3](GinkgoID-技术文档.md#143-启动初始化与恢复)。
 
 恢复业务快照时保持入口隔离，挂载最新独立处置日志和发号记录，在恢复副本上运行 `maintenance restore-backup`。命令会重放邮箱换绑和注销，并使备份中的会话和其他登录凭据失效。完整流程见[备份、恢复与密钥事件](GinkgoID-技术文档.md#备份恢复与密钥事件)。
 

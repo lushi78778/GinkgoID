@@ -23,6 +23,24 @@ import (
 	"golang.org/x/oauth2"
 )
 
+func TestDemoTerms(t *testing.T) {
+	const host = "rp.localhost:8443"
+	app := &demo{termsInfo: demoTermsInfo{
+		Operator: "示例运营者", Contact: "rp@example.org",
+		Distribution: "境外服务商 Cloudflare 提供访问分发",
+	}}
+	w := httptest.NewRecorder()
+	app.routes(host).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://"+host+"/terms", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("协议响应状态 %d，缓存设置 %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	for _, want := range []string{"本站提供免费的统一登录演示", "local-draft", "示例运营者", "rp@example.org", "Cloudflare"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("协议缺少 %q", want)
+		}
+	}
+}
+
 func TestLoginFlowLimitReportsNextExpiry(t *testing.T) {
 	ctx := context.Background()
 	db, err := openDatabase(ctx, filepath.Join(t.TempDir(), "demo.db"))

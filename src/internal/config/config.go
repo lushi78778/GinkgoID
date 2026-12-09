@@ -46,6 +46,7 @@ type Config struct {
 	LegalEffectiveDate   string
 	PrivacyStorage       string
 	PrivacyMailDelivery  string
+	PrivacyDistribution  string
 	PrivacyKeysFile      string
 	PrivacyJournalPath   string
 	ListenAddr           string
@@ -92,6 +93,7 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		LegalEffectiveDate:   strings.TrimSpace(get("GINKGOID_LEGAL_EFFECTIVE_DATE", "")),
 		PrivacyStorage:       strings.TrimSpace(get("GINKGOID_PRIVACY_STORAGE", "")),
 		PrivacyMailDelivery:  strings.TrimSpace(get("GINKGOID_PRIVACY_MAIL_DELIVERY", "")),
+		PrivacyDistribution:  strings.TrimSpace(get("GINKGOID_PRIVACY_DISTRIBUTION", "")),
 		PrivacyKeysFile:      get("GINKGOID_PRIVACY_KEYS_FILE", ""),
 		PrivacyJournalPath:   get("GINKGOID_PRIVACY_JOURNAL_PATH", "/privacy-state/actions.log"),
 		ListenAddr:           get("GINKGOID_LISTEN_ADDR", ":8080"),

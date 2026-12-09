@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>服务协议 - GinkgoID Demo</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main class="shell py-7 sm:py-12">
+    <article class="mx-auto max-w-3xl panel space-y-5">
+      <header class="space-y-2">
+        <h1 class="page-title">GinkgoID Demo 服务协议</h1>
+        <p class="muted">当前版本 <code>{{.Version}}</code></p>
+      </header>
+      {{if eq .Version "local-draft"}}<p class="notice">演示协议草稿。</p>{{end}}
+      {{if or .Operator .Contact .Distribution}}
+      <dl class="details-grid panel-muted">
+        {{if .Operator}}<div><dt>运营者</dt><dd>{{.Operator}}</dd></div>{{end}}
+        {{if .Contact}}<div><dt>联系邮箱</dt><dd>{{.Contact}}</dd></div>{{end}}
+        {{if .Distribution}}<div><dt>访问分发</dt><dd>{{.Distribution}}</dd></div>{{end}}
+      </dl>
+      {{end}}
+      <div class="policy-body">{{.Body}}</div>
+      <a class="btn btn-secondary" href="/">返回 Demo</a>
+    </article>
+  </main>
+</body>
+</html>
