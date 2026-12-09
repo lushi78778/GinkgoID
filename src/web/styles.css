@@ -1,0 +1,134 @@
+@import "tailwindcss" source(none);
+@source "./templates";
+@source "../../demo/oidc-rp/templates";
+
+@theme {
+  --font-sans: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --color-canvas: #f2f4ef;
+  --color-ink: #172822;
+  --color-muted: #56685e;
+  --color-line: #dbe3da;
+  --color-stroke: #b6c6ba;
+  --color-soft: #edf3ed;
+  --color-brand: #205c45;
+  --color-brand-dark: #15412f;
+  --color-forest: #183c30;
+  --color-limewash: #dceacb;
+}
+
+@layer base {
+  body { @apply bg-canvas font-sans text-ink antialiased; }
+  :focus-visible { outline: 3px solid #367958; outline-offset: 3px; }
+  ::selection { @apply bg-limewash text-forest; }
+  code { @apply font-mono text-[0.9em]; overflow-wrap: anywhere; }
+  summary, button, select { @apply cursor-pointer; }
+  input[type="checkbox"] { @apply size-4 shrink-0 accent-brand; }
+  [id] { scroll-margin-top: 1rem; }
+}
+
+@layer components {
+  .shell { @apply mx-auto w-full max-w-6xl px-4 sm:px-8; }
+  .narrow { @apply mx-auto w-full max-w-xl; }
+  .page-title { @apply text-3xl font-bold leading-tight tracking-tight sm:text-4xl; overflow-wrap: anywhere; }
+  .section-title { @apply text-lg font-semibold tracking-tight sm:text-xl; overflow-wrap: anywhere; }
+  .muted { @apply text-sm leading-relaxed text-muted; }
+  .panel { @apply min-w-0 rounded-2xl border border-line bg-white p-5 sm:p-7; }
+  .panel-muted { @apply min-w-0 rounded-xl border border-line bg-soft p-4; }
+  .row-between { @apply flex flex-wrap items-center justify-between gap-3; }
+  .button-row { @apply flex flex-wrap items-center gap-3; }
+  .link { @apply font-medium text-brand underline underline-offset-4 hover:text-brand-dark; overflow-wrap: anywhere; }
+  .subnav { @apply mb-6 flex flex-wrap gap-x-5 gap-y-2 text-sm; }
+
+  .btn {
+    @apply inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg border border-transparent
+      px-4 py-2 text-center text-sm font-semibold leading-snug transition-colors motion-reduce:transition-none;
+  }
+  .btn-primary { @apply border-brand bg-brand text-white hover:border-brand-dark hover:bg-brand-dark; }
+  .btn-secondary { @apply border-stroke bg-white text-ink hover:border-brand hover:bg-soft; }
+  .btn-danger { @apply border-red-300 bg-white text-red-800 hover:bg-red-50; }
+  .btn-small { @apply min-h-9 px-3 py-1.5; }
+  .btn-quiet { @apply text-brand hover:bg-soft; }
+  form[data-submitting] .btn[type="submit"] { @apply cursor-wait opacity-65; }
+
+  .field { @apply grid min-w-0 gap-1.5 text-sm font-medium text-ink; overflow-wrap: anywhere; }
+  .field input:not([type="hidden"]), .field textarea, .field select {
+    @apply min-h-11 w-full min-w-0 rounded-lg border border-stroke bg-white px-3 py-2 text-base
+      leading-normal text-ink shadow-xs outline-none transition-colors
+      placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/25 motion-reduce:transition-none;
+  }
+  .field textarea { @apply resize-y; }
+  .field-help { @apply text-sm font-normal leading-relaxed text-muted; }
+  .field-password { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2; }
+  .form-grid { @apply grid gap-x-5 gap-y-4 sm:grid-cols-2; }
+  .check { @apply flex items-start gap-3 text-sm leading-relaxed text-ink; }
+  .check input { @apply mt-0.5; }
+
+  .notice, .error-box { @apply rounded-xl border p-4 text-sm leading-relaxed; overflow-wrap: anywhere; }
+  .notice { @apply border-stroke bg-soft text-forest; }
+  .error-box { @apply border-red-200 bg-red-50 text-red-900; }
+  .danger-panel { @apply border-red-200; }
+  .empty { @apply rounded-xl border border-dashed border-stroke bg-canvas px-4 py-6 text-sm text-muted; }
+  .rule { @apply border-t border-line pt-5; }
+
+  .status { @apply inline-flex w-fit items-center rounded-full border border-stroke bg-white px-2.5 py-1 text-xs font-semibold text-muted; }
+  .status-green { @apply border-emerald-200 bg-emerald-50 text-emerald-900; }
+  .status-amber { @apply border-amber-200 bg-amber-50 text-amber-950; }
+  .status-red { @apply border-red-200 bg-red-50 text-red-900; }
+  .details-grid { @apply grid gap-x-6 gap-y-4 sm:grid-cols-2; }
+  .details-grid dt { @apply text-sm font-medium text-muted; }
+  .details-grid dd { @apply mt-0.5 min-w-0 text-sm leading-relaxed; overflow-wrap: anywhere; }
+  .code-box { @apply min-w-0 rounded-lg border border-line bg-canvas p-3; overflow-wrap: anywhere; }
+  .copy-row { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
+  .table-scroll { @apply overflow-x-auto rounded-xl border border-line; }
+  .data-table { @apply w-full border-collapse text-sm; }
+  .data-table th { @apply bg-soft font-semibold text-muted; }
+  .data-table :is(th, td) { @apply px-4 py-3 text-left align-middle; }
+  .data-table tbody tr { @apply border-t border-line; }
+
+  .brand-mark {
+    @apply relative grid size-9 shrink-0 place-items-center rounded-xl bg-forest text-limewash;
+  }
+  .brand-mark::before {
+    content: "";
+    width: 1.1rem;
+    height: 0.85rem;
+    border-radius: 80% 80% 72% 72% / 90% 90% 48% 48%;
+    background: repeating-conic-gradient(from 110deg at 50% 100%, #e3efd5 0 11deg, #96b78c 12deg 14deg, #e3efd5 15deg 27deg);
+    transform: rotate(-16deg);
+  }
+  .brand-mark::after {
+    content: "";
+    position: absolute;
+    bottom: 0.53rem;
+    left: 1.125rem;
+    width: 1px;
+    height: 0.26rem;
+    background: currentColor;
+    transform: rotate(-16deg);
+  }
+  .hero {
+    @apply overflow-hidden rounded-3xl border border-line bg-white;
+    box-shadow: 0 12px 48px #203b2510;
+  }
+  .hero-aside {
+    @apply relative isolate overflow-hidden bg-forest text-white;
+    background-image: radial-gradient(ellipse at 92% 0%, #416f4b 0%, transparent 68%);
+  }
+  .hero-aside::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    opacity: 0.32;
+    background: repeating-linear-gradient(135deg, transparent 0 20px, #cfe4bc24 21px 22px);
+    mask-image: linear-gradient(135deg, transparent 10%, black);
+  }
+  .hero-link {
+    @apply flex min-w-0 flex-col gap-1 rounded-xl border border-white/25 bg-forest/70 p-4
+      text-white transition-colors hover:border-limewash hover:bg-brand-dark motion-reduce:transition-none;
+  }
+  .hero-link:focus-visible { outline-color: #dceacb; }
+  .hero-link span { @apply text-sm text-limewash; }
+  .step { @apply flex items-center gap-2 border-b-2 border-line px-1 pb-2 text-sm text-muted; }
+  .step[aria-current="step"] { @apply border-brand font-semibold text-brand; }
+}

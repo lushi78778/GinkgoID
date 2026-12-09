@@ -1,0 +1,536 @@
+// Command ginkgoid 是 GinkgoID 统一身份服务的服务端与本地运维 CLI 入口，见技术文档 §14.3。
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rsa"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/handler"
+	"github.com/lushi78778/GinkgoID/src/internal/journal"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/router"
+	"github.com/lushi78778/GinkgoID/src/internal/service"
+	"github.com/lushi78778/GinkgoID/src/internal/store"
+	"github.com/lushi78778/GinkgoID/src/web"
+)
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.LookupEnv, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "ginkgoid: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("缺少子命令（支持 serve、admin、user、maintenance）")
+	}
+	switch args[0] {
+	case "serve":
+		return runServe(ctx, lookup)
+	case "admin":
+		return runAdminCLI(ctx, args[1:], lookup, stdin, stdout)
+	case "user":
+		return runUserCLI(ctx, args[1:], lookup, stdin, stdout)
+	case "maintenance":
+		return runMaintenanceCLI(ctx, args[1:], lookup, stdout)
+	default:
+		return fmt.Errorf("未知子命令 %q", args[0])
+	}
+}
+
+func runServe(parentCtx context.Context, lookup func(string) (string, bool)) error {
+	cfg, err := config.Load(lookup, true)
+	if err != nil {
+		return fmt.Errorf("加载配置: %w", err)
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+
+	privacyKeys, err := config.LoadPrivacyKeyRing(cfg.PrivacyKeysFile)
+	if err != nil {
+		return err
+	}
+	signingKey, jwks, err := loadSigningKeys(cfg.SigningKeyFile, cfg.JWKSExtraDir)
+	if err != nil {
+		return err
+	}
+	smtpPass, err := config.LoadSecretKeyFile(cfg.SMTPPasswordFile, 1)
+	if err != nil {
+		return fmt.Errorf("加载 SMTP 密码: %w", err)
+	}
+	emailHMACKey, err := config.LoadSecretKeyFile(cfg.EmailHMACKeyFile, 32)
+	if err != nil {
+		return fmt.Errorf("加载邮箱验证码 HMAC 密钥: %w", err)
+	}
+	smtpMailer, err := mailer.New(mailer.Config{
+		Addr:     cfg.SMTPAddr,
+		Username: cfg.SMTPUser,
+		Password: string(smtpPass),
+		From:     cfg.SMTPFrom,
+	})
+	if err != nil {
+		return fmt.Errorf("初始化 SMTP 客户端: %w", err)
+	}
+	privJournal, err := journal.Open(cfg.PrivacyJournalPath)
+	if err != nil {
+		return err
+	}
+
+	st, err := store.Open(parentCtx, cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = st.Close(context.Background())
+	}()
+
+	sqliteVer, err := st.SQLiteVersion(parentCtx)
+	if err != nil {
+		return err
+	}
+	logger.Info("已连接 SQLite WAL 数据库", "sqlite_version", sqliteVer)
+
+	if err := st.Migrate(parentCtx, time.Now().UTC().Unix()); err != nil {
+		return err
+	}
+
+	svcs, err := service.NewServices(parentCtx, st, service.Options{
+		Issuer:               cfg.Issuer,
+		TermsVersion:         cfg.TermsVersion,
+		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+		AllowRegistration:    cfg.AllowRegistration,
+		EnableOfflineAccess:  cfg.EnableOfflineAccess,
+		RequireNonce:         true,
+		BcryptCost:           cfg.BcryptCost,
+		BcryptMaxConcurrency: cfg.BcryptMaxConcurrency,
+		RegisterLimit:        cfg.RegisterLimit,
+		RegisterWindowSec:    cfg.RegisterWindowSec,
+		LoginLimit:           cfg.LoginLimit,
+		LoginWindowSec:       cfg.LoginWindowSec,
+		EmailMode:            cfg.EmailMode,
+		AllowedEmailDomains:  cfg.AllowedEmailDomains,
+		RPRedirectHosts:      cfg.RPRedirectHosts,
+		SigningKey:           signingKey,
+		PrivacyKeys:          privacyKeys,
+		EmailHMACKey:         emailHMACKey,
+		Journal:              privJournal,
+		SendMail:             smtpMailer.Send,
+		Logger:               logger,
+	})
+	if err != nil {
+		return err
+	}
+	if err := svcs.Maintenance.RunStartupChecks(parentCtx); err != nil {
+		return err
+	}
+
+	h, err := handler.New(handler.Config{
+		Issuer:               cfg.Issuer,
+		ICPRecordNumber:      cfg.ICPRecordNumber,
+		PSBRecordNumber:      cfg.PSBRecordNumber,
+		TermsVersion:         cfg.TermsVersion,
+		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+		PrivacyController:    cfg.PrivacyController,
+		PrivacyContactEmail:  cfg.PrivacyContactEmail,
+		AllowRegistration:    cfg.AllowRegistration,
+		EnableOfflineAccess:  cfg.EnableOfflineAccess,
+		TrustedProxyCIDRs:    cfg.TrustedProxyCIDRs,
+		JWKS:                 jwks,
+		Services:             svcs,
+		WebFS:                web.FS,
+		Logger:               logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           router.New(h),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+
+	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// 每 10 分钟执行一次过期凭据与墓碑清理，见技术文档 §8。
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		ticker := time.NewTicker(10 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				if err := svcs.Maintenance.RunCleanup(cctx); err != nil {
+					logger.Error("周期清理失败", "err", err)
+				}
+				cancel()
+			}
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("GinkgoID 开始监听", "addr", cfg.ListenAddr, "issuer", cfg.Issuer)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		stop()
+		<-cleanupDone
+		return err
+	case <-ctx.Done():
+		logger.Info("收到退出信号，开始优雅停机")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		shutErr := srv.Shutdown(shutCtx)
+		<-cleanupDone
+		return shutErr
+	}
+}
+
+func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*store.Store, *service.Services, error) {
+	cfg, err := config.Load(lookup, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("加载 CLI 配置: %w", err)
+	}
+	privacyKeys, err := config.LoadPrivacyKeyRing(cfg.PrivacyKeysFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	privJournal, err := journal.Open(cfg.PrivacyJournalPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := store.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := st.Migrate(ctx, time.Now().UTC().Unix()); err != nil {
+		_ = st.Close(context.Background())
+		return nil, nil, err
+	}
+	svcs, err := service.NewServices(ctx, st, service.Options{
+		TermsVersion:         cfg.TermsVersion,
+		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+		BcryptCost:           cfg.BcryptCost,
+		BcryptMaxConcurrency: cfg.BcryptMaxConcurrency,
+		EmailMode:            cfg.EmailMode,
+		AllowedEmailDomains:  cfg.AllowedEmailDomains,
+		PrivacyKeys:          privacyKeys,
+		Journal:              privJournal,
+	})
+	if err != nil {
+		_ = st.Close(context.Background())
+		return nil, nil, err
+	}
+	return st, svcs, nil
+}
+
+func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("admin 需要子命令（bootstrap 或 transfer）")
+	}
+	st, svcs, err := openCLIServices(ctx, lookup)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close(context.Background()) }()
+
+	switch args[0] {
+	case "bootstrap":
+		fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)
+		username := fs.String("username", "", "初始管理员用户名")
+		pwStdin := fs.Bool("password-stdin", false, "从 stdin 读取密码")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !*pwStdin {
+			return errors.New("必须指定 --password-stdin 以避免密码进入命令参数")
+		}
+		pw, err := readPasswordStdin(stdin)
+		if err != nil {
+			return err
+		}
+		if err := svcs.Account.BootstrapAdmin(ctx, service.BootstrapInput{Username: *username, Password: pw}); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "管理员初始化成功，请通过浏览器完成邮箱验证后再登录管理端。")
+		return nil
+
+	case "transfer":
+		fs := flag.NewFlagSet("admin transfer", flag.ContinueOnError)
+		fromSub := fs.String("from-subject", "", "原管理员公开 subject")
+		toSub := fs.String("to-subject", "", "新管理员公开 subject")
+		actionID := fs.String("action-id", "", "本次交接操作编号")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if err := svcs.Account.TransferAdmin(ctx, service.TransferAdminInput{
+			FromSubject: *fromSub,
+			ToSubject:   *toSub,
+			ActionID:    *actionID,
+		}); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "管理员权限交接完成，双方旧会话及派生凭据已撤销。")
+		return nil
+
+	default:
+		return fmt.Errorf("未知 admin 子命令 %q", args[0])
+	}
+}
+
+func runUserCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("user 需要子命令（create、reset-password、revoke-sessions、disable、revoke-rp 或 delete）")
+	}
+	st, svcs, err := openCLIServices(ctx, lookup)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close(context.Background()) }()
+
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("user create", flag.ContinueOnError)
+		username := fs.String("username", "", "用户名")
+		pwStdin := fs.Bool("password-stdin", false, "从 stdin 读取密码")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !*pwStdin {
+			return errors.New("必须指定 --password-stdin")
+		}
+		pw, err := readPasswordStdin(stdin)
+		if err != nil {
+			return err
+		}
+		sub, err := svcs.Account.CreateUser(ctx, service.CreateUserInput{Username: *username, Password: pw})
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "账户创建成功，subject=%s（用户须验证邮箱后正式使用）。\n", sub)
+		return nil
+
+	case "reset-password":
+		fs := flag.NewFlagSet("user reset-password", flag.ContinueOnError)
+		username := fs.String("username", "", "用户名")
+		pwStdin := fs.Bool("password-stdin", false, "从 stdin 读取新密码")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !*pwStdin {
+			return errors.New("必须指定 --password-stdin")
+		}
+		pw, err := readPasswordStdin(stdin)
+		if err != nil {
+			return err
+		}
+		if err := svcs.Account.ResetPassword(ctx, *username, pw); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "密码已重置，全部会话及派生凭据已撤销。")
+		return nil
+
+	case "revoke-sessions":
+		fs := flag.NewFlagSet("user revoke-sessions", flag.ContinueOnError)
+		username := fs.String("username", "", "用户名")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if err := svcs.Account.RevokeUserSessions(ctx, *username); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "已撤销该用户全部会话及派生凭据。")
+		return nil
+
+	case "disable":
+		fs := flag.NewFlagSet("user disable", flag.ContinueOnError)
+		username := fs.String("username", "", "用户名")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if err := svcs.Account.DisableUser(ctx, *username); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "已停用该账户并撤销全部凭据。")
+		return nil
+
+	case "revoke-rp":
+		fs := flag.NewFlagSet("user revoke-rp", flag.ContinueOnError)
+		subject := fs.String("subject", "", "用户公开 subject")
+		clientID := fs.String("client-id", "", "目标 RP client_id")
+		reqID := fs.String("request-id", "", "人工办理编号")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *subject == "" || *clientID == "" || *reqID == "" {
+			return errors.New("必须同时提供 --subject、--client-id 与 --request-id")
+		}
+		if err := svcs.Authorization.RevokeClientConsent(ctx, service.RevokeConsentInput{
+			Subject:   *subject,
+			ClientID:  *clientID,
+			RequestID: *reqID,
+		}); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "已撤回指定 RP 授权并记录撤回证据。")
+		return nil
+
+	case "delete":
+		fs := flag.NewFlagSet("user delete", flag.ContinueOnError)
+		subject := fs.String("subject", "", "用户公开 subject")
+		reqID := fs.String("request-id", "", "注销办理编号")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if err := svcs.Account.DeleteUser(ctx, service.DeleteUserInput{
+			Subject:   *subject,
+			RequestID: *reqID,
+		}); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "账户注销清理已完成并写入处置日志。")
+		return nil
+
+	default:
+		return fmt.Errorf("未知 user 子命令 %q", args[0])
+	}
+}
+
+func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("maintenance 需要子命令")
+	}
+	switch args[0] {
+	case "restore-backup", "invalidate-credentials", "migrate-test-subject", "reset-rate-limits":
+	default:
+		return fmt.Errorf("未知 maintenance 子命令 %q", args[0])
+	}
+	var username string
+	if args[0] == "migrate-test-subject" {
+		fs := flag.NewFlagSet("maintenance migrate-test-subject", flag.ContinueOnError)
+		fs.StringVar(&username, "username", "", "待迁移的既有测试账号用户名")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if username == "" || fs.NArg() != 0 {
+			return errors.New("请用 --username 指定一个已有测试账号")
+		}
+	} else if len(args) != 1 {
+		return fmt.Errorf("%s 不接收参数", args[0])
+	}
+	st, svcs, err := openCLIServices(ctx, lookup)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close(context.Background()) }()
+	if args[0] == "reset-rate-limits" {
+		n, err := svcs.Maintenance.ResetRateLimits(ctx)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "已清除 %d 条应用限流计数。\n", n)
+		return nil
+	}
+	if args[0] == "restore-backup" {
+		if err := svcs.Maintenance.RestoreBackup(ctx); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "备份完整性检查、隐私处置重放和全量凭据失效已完成。")
+		return nil
+	}
+	if args[0] == "migrate-test-subject" {
+		subject, err := svcs.Account.MigrateTestSubject(ctx, username)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "测试账号当前 subject=%s。\n", subject)
+		return nil
+	}
+
+	if err := svcs.Maintenance.InvalidateCredentials(ctx); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "已完成全量会话、授权码、令牌及在线同意失效处置。")
+	return nil
+}
+
+func readPasswordStdin(r io.Reader) (string, error) {
+	lr := io.LimitReader(r, 256)
+	line, err := bufio.NewReader(lr).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("读取 stdin 密码: %w", err)
+	}
+	line = strings.TrimSuffix(line, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	if line == "" {
+		return "", errors.New("stdin 密码不能为空")
+	}
+	return line, nil
+}
+
+func loadSigningKeys(privPath, extraDir string) (*rsa.PrivateKey, oidc.JWKS, error) {
+	privData, err := os.ReadFile(privPath)
+	if err != nil {
+		return nil, oidc.JWKS{}, fmt.Errorf("读取签名私钥: %w", err)
+	}
+	privKey, err := oidc.ParseRSAPrivateKey(privData)
+	if err != nil {
+		return nil, oidc.JWKS{}, fmt.Errorf("解析签名私钥: %w", err)
+	}
+	var extras []*rsa.PublicKey
+	if extraDir != "" {
+		entries, err := os.ReadDir(extraDir)
+		if err != nil {
+			return nil, oidc.JWKS{}, fmt.Errorf("读取额外公钥目录: %w", err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".pem") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(extraDir, e.Name()))
+			if err != nil {
+				return nil, oidc.JWKS{}, fmt.Errorf("读取额外公钥 %s: %w", e.Name(), err)
+			}
+			pub, err := oidc.ParseRSAPublicKey(raw)
+			if err != nil {
+				return nil, oidc.JWKS{}, fmt.Errorf("解析额外公钥 %s: %w", e.Name(), err)
+			}
+			extras = append(extras, pub)
+		}
+	}
+	jwks, err := oidc.BuildJWKS(&privKey.PublicKey, extras)
+	if err != nil {
+		return nil, oidc.JWKS{}, err
+	}
+	return privKey, jwks, nil
+}

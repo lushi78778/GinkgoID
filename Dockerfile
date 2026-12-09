@@ -3,11 +3,9 @@ FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY cmd ./cmd
-COPY internal ./internal
-COPY web ./web
+COPY src ./src
 # SQLite 使用纯 Go driver，构建不需要 CGO。
-RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./cmd/ginkgoid
+RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
 
 FROM debian:bookworm-slim
 RUN install -d -o 10001 -g 10001 -m 0700 /data /privacy-state /run/ginkgoid

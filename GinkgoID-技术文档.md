@@ -95,22 +95,29 @@ Go 列表中的无函数体声明用于描述签名，不能直接作为实现�
 
 ```text
 GinkgoID/
-├── cmd/ginkgoid/main.go
-├── internal/
-│   ├── config/
-│   ├── model/
-│   ├── store/
-│   │   └── migrations/001_init.sql
-│   ├── journal/
-│   ├── service/
-│   ├── oidc/
-│   ├── mailer/
-│   ├── handler/
-│   └── router/
-├── web/
-│   ├── templates/
-│   ├── static/
-│   └── embed.go
+├── src/
+│   ├── cmd/ginkgoid/
+│   ├── internal/
+│   │   ├── config/
+│   │   ├── model/
+│   │   ├── store/migrations/
+│   │   ├── journal/
+│   │   ├── service/
+│   │   ├── oidc/
+│   │   ├── mailer/
+│   │   ├── handler/
+│   │   └── router/
+│   └── web/
+│       ├── templates/
+│       ├── static/
+│       └── embed.go
+├── test/
+│   ├── main.go
+│   └── testdata/
+│       ├── src/
+│       └── demo/oidc-rp/
+├── demo/oidc-rp/
+├── deploy/nginx/
 ├── go.mod
 ├── Dockerfile
 └── compose.yaml
@@ -118,21 +125,21 @@ GinkgoID/
 
 | 包 | 职责与边界 |
 |---|---|
-| `cmd/ginkgoid` | 加载配置与密钥，初始化日志、数据库、迁移、处置日志、模板和服务，注册路由，管理启动、维护任务及退出。 |
-| `internal/config` | 环境变量转成受校验的 `Config`，不接触 HTTP 请求和数据库。 |
-| `internal/model` | 领域值、实体、持久化入参结构，仅用 Go 标准类型。JSON/HTML 表现模型由边界层决定。 |
-| `internal/store` | SQLite、SQL、DDL、迁移、事务与清理。只有具体 `*Store`，提供带谓词的数据操作。业务授权与错误映射由调用方决定。 |
-| `internal/journal` | 独立处置日志 `/privacy-state/actions.log` 的跨进程 `flock` 互斥、追加式 JSONL 写入、`fsync` 及待重放记录读取，不接触 HTTP 或 SQL。 |
-| `internal/service` | 注册登录、会话、客户端管理、授权、令牌及同意策略。调事务与处置日志端口，能看到领域类型与协议原语，不使用 SQL、HTTP Writer 或 HTTP 状态码。 |
-| `internal/oidc` | PKCE、JWS 签名、JWK 数据转换和标准编码。输入包含密钥与命名声明，无全局可变状态、数据库与 I/O。 |
-| `internal/mailer` | 为 §18.4 的必需邮箱验证提供标准库隐式 TLS SMTP 传输，由 `main.go` 注入发送函数。 |
-| `internal/handler` | 解析和限长、Cookie、CSRF 检查、短期内存一次性凭据缓存、必要的 Admin 中间件、模板/静态资源和响应映射。调用 Service，使用 `oidc.JWK` 表示公钥响应，不持有签名私钥。 |
-| `internal/router` | `http.ServeMux` 方法与 URL 映射的唯一注册点，挂载中间件并把同一套路由反向地址注入 Handler。 |
-| `web` | 通过 `embed.FS` 提供模板、同源静态样式及浏览器关联初始化脚本，Handler 用 `html/template` 解析模板。 |
+| `src/cmd/ginkgoid` | 加载配置与密钥，初始化日志、数据库、迁移、处置日志、模板和服务，注册路由，管理启动、维护任务及退出。 |
+| `src/internal/config` | 环境变量转成受校验的 `Config`，不接触 HTTP 请求和数据库。 |
+| `src/internal/model` | 领域值、实体、持久化入参结构，仅用 Go 标准类型。JSON/HTML 表现模型由边界层决定。 |
+| `src/internal/store` | SQLite、SQL、DDL、迁移、事务与清理。只有具体 `*Store`，提供带谓词的数据操作。业务授权与错误映射由调用方决定。 |
+| `src/internal/journal` | 独立处置日志 `/privacy-state/actions.log` 的跨进程 `flock` 互斥、追加式 JSONL 写入、`fsync` 及待重放记录读取，不接触 HTTP 或 SQL。 |
+| `src/internal/service` | 注册登录、会话、客户端管理、授权、令牌及同意策略。调事务与处置日志端口，能看到领域类型与协议原语，不使用 SQL、HTTP Writer 或 HTTP 状态码。 |
+| `src/internal/oidc` | PKCE、JWS 签名、JWK 数据转换和标准编码。输入包含密钥与命名声明，无全局可变状态、数据库与 I/O。 |
+| `src/internal/mailer` | 为 §18.4 的必需邮箱验证提供标准库隐式 TLS SMTP 传输，由 `main.go` 注入发送函数。 |
+| `src/internal/handler` | 解析和限长、Cookie、CSRF 检查、短期内存一次性凭据缓存、必要的 Admin 中间件、模板/静态资源和响应映射。调用 Service，使用 `oidc.JWK` 表示公钥响应，不持有签名私钥。 |
+| `src/internal/router` | `http.ServeMux` 方法与 URL 映射的唯一注册点，挂载中间件并把同一套路由反向地址注入 Handler。 |
+| `src/web` | 通过 `embed.FS` 提供模板、同源静态样式及浏览器关联初始化脚本，Handler 用 `html/template` 解析模板。 |
 
 ```mermaid
 flowchart LR
-    cmd["cmd/ginkgoid"]
+    cmd["src/cmd/ginkgoid"]
     cfg["config"]
     router["router"]
     handler["handler"]
@@ -142,7 +149,7 @@ flowchart LR
     mailer["mailer"]
     model["model"]
     oidc["oidc"]
-    web["web/templates+static"]
+    web["src/web/templates+static"]
     cmd --> router --> handler --> service --> store --> model
     service --> journal --> model
     cmd --> cfg
@@ -565,7 +572,7 @@ X-CSRF-Token: example-api-csrf
 
 ## 7. 数据模型
 
-DDL 位于 `internal/store/migrations/001_init.sql`。表使用 SQLite STRICT，时间统一 INTEGER Unix 秒，空值表示未发生。生成随机凭据后计算 SHA-256，将 32 字节摘要绑定为 BLOB。URI 列保存完整字符串数组，Service 在写入前逐项验证，Store 解码失败视为数据错误。scope 保存按固定顺序输出的集合，时间比较统一采用 `expires_at > now`。
+DDL 位于 `src/internal/store/migrations/001_init.sql`。表使用 SQLite STRICT，时间统一 INTEGER Unix 秒，空值表示未发生。生成随机凭据后计算 SHA-256，将 32 字节摘要绑定为 BLOB。URI 列保存完整字符串数组，Service 在写入前逐项验证，Store 解码失败视为数据错误。scope 保存按固定顺序输出的集合，时间比较统一采用 `expires_at > now`。
 
 ```sql
 -- 记录已提交的迁移版本，迁移执行器在应用编号脚本前创建该表。
@@ -1308,8 +1315,8 @@ package service
 import (
 	"context"
 
-	"github.com/lushi78778/GinkgoID/internal/model"
-	"github.com/lushi78778/GinkgoID/internal/store"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 type userStore interface {
@@ -1809,7 +1816,7 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 | `GINKGOID_PRIVACY_CONTROLLER_NAME` | 空 | `/privacy` 公示的个人信息处理者姓名或名称，通过部署环境配置。 |
 | `GINKGOID_PRIVACY_CONTACT_EMAIL` | 空 | `/privacy` 公示的个人信息事务联系邮箱。填写单个邮件地址，通过部署环境配置。 |
 | `GINKGOID_PRIVACY_KEYS_FILE` | 必填 | 只读版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
-| `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
+| `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `src/internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
 | `GINKGOID_LISTEN_ADDR` | `:8080` | 容器内 HTTP 监听地址。生产 TLS 由可信入口提供。 |
 | `GINKGOID_DB_PATH` | `/data/ginkgoid.db` | 本地磁盘绝对路径，目录须可写。 |
 | `GINKGOID_SIGNING_KEY_FILE` | 必填 | PEM PKCS#8 RSA 私钥绝对路径，至少 2048 位。 |
@@ -1835,11 +1842,9 @@ FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY cmd ./cmd
-COPY internal ./internal
-COPY web ./web
+COPY src ./src
 # SQLite 使用纯 Go driver，构建不需要 CGO。
-RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./cmd/ginkgoid
+RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
 
 FROM debian:bookworm-slim
 RUN install -d -o 10001 -g 10001 -m 0700 /data /privacy-state /run/ginkgoid
@@ -1903,18 +1908,20 @@ volumes:
   ginkgoid-privacy-state:
 ```
 
-根目录作为构建上下文时，用 `.dockerignore` 在发送上下文前排除运行数据和秘密。`.gitignore` 也排除相同的本地秘密和数据路径。示例只列运行文件与版本控制目录，按实际部署位置补充并在构建验收检查。
+主站和 Demo 都从仓库根目录构建。用 `.dockerignore` 排除各级目录的运行文件、秘密和独立测试目录。`.gitignore` 也排除本地秘密和运行数据。
 
 ```text
 .git
-.env
-.env.*
-secrets/
-data/
-privacy-state/
-backups/
-*.db
-*.db-*
+**/.env
+**/.env.*
+**/secrets
+**/data
+**/privacy-state
+**/backups
+**/*.db
+**/*.db-*
+node_modules/
+test/
 ```
 
 锁定 `modernc.org/sqlite` 后，以候选二进制在验收库执行 `SELECT sqlite_version()` 并记录结果。使用已修复 WAL-reset 的内核，例如 SQLite 3.51.3 或更新版本，或已核实回移修复的版本。对外分发时明确项目许可并检查实际 Go 依赖及基础镜像的许可证、声明和分发义务。发布记录包含 Go 工具链、依赖锁和基础镜像摘要。 [SQLite WAL-reset 说明](https://www.sqlite.org/wal.html#the_wal_reset_bug) · [Docker 构建上下文](https://docs.docker.com/build/concepts/context/#dockerignore-files)
@@ -1954,7 +1961,7 @@ backups/
 3. 保持入口隔离，在恢复副本上运行 `maintenance restore-backup`。命令读取最新独立处置日志，在一次写事务中检查 SQLite 完整性与外键，重放已办结和待办理的邮箱换绑与注销，并撤销全部 OP 会话和 Access/Refresh Token。保留已消费码、轮换历史及未到期的同意证据，标记全部未消费码失效，清理待办授权、在线同意和邮箱挑战，并递增浏览器登录代数。日志缺失、不可解析或密钥不齐时停止恢复。确认从未生成任何处置记录的部署可以准备空日志文件。命令支持重试，普通启动仍只处理待执行处置。恢复后的浏览器重新登录、RP 重新授权，已签发 JWT 与 RP 本地会话由各 RP 按事件范围处理。
 4. 核对 issuer、当前签名密钥、JWKS 和回调清单。恢复验收同时验证快照中的旧 Cookie、未消费码、Access Token、Refresh Token 和已轮换的 RP secret 均不可用，并确认新登录、换码、UserInfo 正常，再恢复入口。若怀疑签名私钥泄漏，先隔离公开入口，从 JWKS 移除受影响公钥，用独立新密钥恢复签名；逐个 RP 清理旧公钥缓存及受影响的本地会话，确认拒绝旧 `kid` 后再恢复接入。常规轮换的旧公钥保留期仅适用于可信密钥。
 
-邮箱换绑或依法移除邮箱时，核验请求及原绑定后，先由 `internal/journal` 获取 `/privacy-state/actions.log` 的排他 `flock`，追加一条单行 JSON `pending` 记录并执行文件与目录 `fsync`，再提交 SQLite 变更，成功后追加同 `action_id` 的 `completed` 记录并 `fsync`。记录包含操作编号、带版本的 subject MAC、失效的 `binding_id`、动作、时间和状态。验证码和当前绑定通过写事务内的复核后，才将待执行记录刷盘。提交后才反馈成功，完成状态写入失败时留下可重放记录。待执行记录在服务启动前核对，运行中发现的异常交由受控重试处理，受影响的旧绑定在处理完成前暂停用于准入。重放先调用 `ListUserIdentities` 扫描匹配 `subject_mac` 解析 `:user_id`，再按不可变的 `binding_id` 移除快照中的旧绑定及有关挑战；其他新绑定继续有效。若业务快照没有已经重新验证的新绑定，账号回到仅可验证邮箱的状态。已经失效的绑定和已注销账号可以重复重放。全量凭据失效仍会更新浏览器代数。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
+邮箱换绑或依法移除邮箱时，核验请求及原绑定后，先由 `src/internal/journal` 获取 `/privacy-state/actions.log` 的排他 `flock`，追加一条单行 JSON `pending` 记录并执行文件与目录 `fsync`，再提交 SQLite 变更，成功后追加同 `action_id` 的 `completed` 记录并 `fsync`。记录包含操作编号、带版本的 subject MAC、失效的 `binding_id`、动作、时间和状态。验证码和当前绑定通过写事务内的复核后，才将待执行记录刷盘。提交后才反馈成功，完成状态写入失败时留下可重放记录。待执行记录在服务启动前核对，运行中发现的异常交由受控重试处理，受影响的旧绑定在处理完成前暂停用于准入。重放先调用 `ListUserIdentities` 扫描匹配 `subject_mac` 解析 `:user_id`，再按不可变的 `binding_id` 移除快照中的旧绑定及有关挑战；其他新绑定继续有效。若业务快照没有已经重新验证的新绑定，账号回到仅可验证邮箱的状态。已经失效的绑定和已注销账号可以重复重放。全量凭据失效仍会更新浏览器代数。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 ```sql
 -- 解析 subject 后仅清理待处置的旧绑定和基于该绑定申请的挑战。
@@ -2087,10 +2094,10 @@ func TestVerifyS256_RFCVector(t *testing.T) {
 
 ```text
 # 在已完成的模块根目录执行质量检查，gofmt 输出须为空。
-gofmt -l cmd internal web
+gofmt -l src test demo
 go vet ./...
-go test ./...
-go test -race ./...
+go -C demo/oidc-rp vet ./...
+go run ./test -race -count=1
 revive -set_exit_status -config revive.toml ./...
 docker compose -f compose.yaml -f compose.email.yaml config --quiet
 ```
@@ -2170,12 +2177,12 @@ docker compose -f compose.yaml -f compose.email.yaml config --quiet
 
 | 要查的行为 | 入口 |
 |---|---|
-| 启动、迁移与管理员引导 | `cmd/ginkgoid/`、`internal/config/` |
-| URL、参数及错误响应 | `internal/router/`、`internal/handler/` |
-| 页面、模板与同源样式 | `web/templates/`、`web/static/` |
-| 会话、授权与处置重放 | `internal/service/`、`internal/journal/`、`internal/model/` |
-| 表、原子写入和清理 | `internal/store/`、`internal/store/migrations/` |
-| JWKS、RS256、PKCE 与发信 | `internal/oidc/`、`internal/mailer/` |
+| 启动、迁移与管理员引导 | `src/cmd/ginkgoid/`、`src/internal/config/` |
+| URL、参数及错误响应 | `src/internal/router/`、`src/internal/handler/` |
+| 页面、模板与同源样式 | `src/web/templates/`、`src/web/static/` |
+| 会话、授权与处置重放 | `src/internal/service/`、`src/internal/journal/`、`src/internal/model/` |
+| 表、原子写入和清理 | `src/internal/store/`、`src/internal/store/migrations/` |
+| JWKS、RS256、PKCE 与发信 | `src/internal/oidc/`、`src/internal/mailer/` |
 
 ### 17.5 推荐 lint 配置
 
@@ -2320,7 +2327,7 @@ UPDATE authorization_codes SET invalidated_at = :now
 WHERE client_id = :client_id AND used_at IS NULL AND invalidated_at IS NULL;
 ```
 
-Service 内用 `EmailVerificationService` 编排发送与确认，复用基础版的账户停用和码失效规则。消费端定义每个至多 5 个方法的接口，将创建、查询和消费挑战与绑定邮箱分开声明。Store 做 SQL 和清理。策略查询读取受控邮箱域与 RP 规则，和授权决策保持同一快照。按邮箱计数使用独立 HMAC 用途标签生成索引键，原地址不进入限流 key。Handler 负责表单。带 `tx` 时使用专属流程 Cookie，独立注册使用专属表单 Cookie，邮箱管理使用当前账号会话；换绑时清除这些表单和流程的相关 Cookie。`internal/mailer` 做标准库 TLS SMTP 传输，`main.go` 将发送函数注入 Service，外部发信走事务之外。没有额外的运行容器或运行时 Go 依赖。测试用 fake 邮件发送器捕获验证码。
+Service 内用 `EmailVerificationService` 编排发送与确认，复用基础版的账户停用和码失效规则。消费端定义每个至多 5 个方法的接口，将创建、查询和消费挑战与绑定邮箱分开声明。Store 做 SQL 和清理。策略查询读取受控邮箱域与 RP 规则，和授权决策保持同一快照。按邮箱计数使用独立 HMAC 用途标签生成索引键，原地址不进入限流 key。Handler 负责表单。带 `tx` 时使用专属流程 Cookie，独立注册使用专属表单 Cookie，邮箱管理使用当前账号会话；换绑时清除这些表单和流程的相关 Cookie。`src/internal/mailer` 做标准库 TLS SMTP 传输，`main.go` 将发送函数注入 Service，外部发信走事务之外。没有额外的运行容器或运行时 Go 依赖。测试用 fake 邮件发送器捕获验证码。
 
 ### 18.5 配置和验收
 

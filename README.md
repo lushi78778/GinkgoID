@@ -19,18 +19,30 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 2. 填写完整域名、名称、负责人、备案与信息处理资料、公开联系渠道、HTTPS 回调和授权范围。每份申请对应一个精确域名，子域名单独申请。添加页面提供的 DNS TXT 后点击「验证 DNS」，通过即自动批准。
 3. 申请人启用客户端并领取一次性凭据。可修改本站回调的路径，协议、域名、端口和查询参数沿用登记值。申请人可暂停、恢复自己暂停的应用或删除自己的应用；管理员可暂停、恢复和删除所有 RP。暂停或删除立即撤销该 RP 的授权。恢复后用户需重新授权。
 
-仓库提供 [Go 统一登录体验站](examples/oidc-rp/README.md)。体验站共用前端样式，通过独立 SQLite 数据库保存本站账户，支持本机运行和 Docker 部署。
+仓库提供 [Go 统一登录体验站](demo/oidc-rp/README.md)。体验站共用前端样式，通过独立 SQLite 数据库保存本站账户，支持本机运行和 Docker 部署。
+
+## 项目目录
+
+| 路径 | 内容 |
+|---|---|
+| `src/` | 主站 Go 源码、数据库迁移、网页模板与静态资源 |
+| `test/` | 测试入口和主站、Demo 的 Go 测试文件 |
+| `demo/oidc-rp/` | 独立 Go OIDC 接入示例及 Docker 配置 |
+| `deploy/` | Nginx 部署参考配置 |
 
 ## 质量检查与构建
 
-修改网页或 Tailwind 样式后，使用 `npm ci` 和 `npm run build:css` 更新 `web/static/app.css`。该样式文件由 Go 内嵌，运行和部署时无需 Node.js 或 CDN。
+修改网页或 Tailwind 样式后，使用 `npm ci` 和 `npm run build:css` 更新 `src/web/static/app.css`。该样式文件由 Go 内嵌，运行和部署时无需 Node.js 或 CDN。
 
 ```sh
-gofmt -l cmd internal web
+gofmt -l src test demo
+go run ./test -race -count=1
 go vet ./...
-go test -race -count=1 ./...
-CGO_ENABLED=0 go build -trimpath -o ginkgoid ./cmd/ginkgoid
+go -C demo/oidc-rp vet ./...
+CGO_ENABLED=0 go build -trimpath -o ginkgoid ./src/cmd/ginkgoid
 ```
+
+从仓库根目录执行 `go run ./test` 会运行两套测试，参数 `op` 或 `demo` 可只执行其中一套，其后的参数传给 `go test`。在 `test/testdata/` 中按包目录放置 `*_test.go`。测试入口使用 Go 的 `-overlay` 将测试放回对应包执行。
 
 ## 部署参考
 

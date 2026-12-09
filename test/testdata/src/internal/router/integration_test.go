@@ -1,0 +1,616 @@
+package router
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/handler"
+	"github.com/lushi78778/GinkgoID/src/internal/journal"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/service"
+	"github.com/lushi78778/GinkgoID/src/internal/store"
+	"github.com/lushi78778/GinkgoID/src/web"
+)
+
+type cookieJar map[string]*http.Cookie
+
+func (j cookieJar) absorb(resp *http.Response) {
+	for _, c := range resp.Cookies() {
+		if c.MaxAge < 0 {
+			delete(j, c.Name)
+		} else {
+			j[c.Name] = c
+		}
+	}
+}
+
+func (j cookieJar) attach(req *http.Request) {
+	for _, c := range j {
+		req.AddCookie(c)
+	}
+}
+
+func extractInputValue(t *testing.T, html, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `"\s+value="([^"]*)"`)
+	m := re.FindStringSubmatch(html)
+	if len(m) != 2 {
+		t.Fatalf("未在 HTML 中找到隐藏字段 %q", name)
+	}
+	return m[1]
+}
+
+// TestRouter_FullOIDCCodeFlowAndRefreshReuse 验证完整 HTTP 端到端授权码流程、PKCE、JWKS 验签、UserInfo、刷新轮换与重用检测，见技术文档 §15。
+func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(dir, "e2e.db"))
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close(context.Background()) })
+
+	now := time.Unix(1700000000, 0).UTC()
+	if err := st.Migrate(ctx, now.Unix()); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("生成 RSA 密钥失败: %v", err)
+	}
+	jwks, err := oidc.BuildJWKS(&privKey.PublicKey, nil)
+	if err != nil {
+		t.Fatalf("构建 JWKS 失败: %v", err)
+	}
+	j, err := journal.Open(filepath.Join(dir, "actions.log"))
+	if err != nil {
+		t.Fatalf("打开处置日志失败: %v", err)
+	}
+
+	var mailMu sync.Mutex
+	var lastMail mailer.Message
+	dnsRecords := map[string][]string{}
+	svcs, err := service.NewServices(ctx, st, service.Options{
+		LookupTXT: func(_ context.Context, name string) ([]string, error) {
+			return dnsRecords[name], nil
+		},
+		Issuer:               "https://id.example.org",
+		TermsVersion:         "2026-v1",
+		PrivacyPolicyVersion: "2026-p1",
+		AllowRegistration:    true,
+		EnableOfflineAccess:  true,
+		RequireNonce:         true,
+		BcryptCost:           4,
+		BcryptMaxConcurrency: 4,
+		EmailMode:            config.EmailModeVerified,
+		SigningKey:           privKey,
+		PrivacyKeys:          config.PrivacyKeyRing{Active: "v1", Keys: map[string][]byte{"v1": make([]byte, 32)}},
+		EmailHMACKey:         make([]byte, 32),
+		Journal:              j,
+		SendMail: func(_ context.Context, msg mailer.Message) error {
+			mailMu.Lock()
+			defer mailMu.Unlock()
+			lastMail = msg
+			return nil
+		},
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("初始化 Services 失败: %v", err)
+	}
+
+	h, err := handler.New(handler.Config{
+		Issuer:               "https://id.example.org",
+		TermsVersion:         "2026-v1",
+		PrivacyPolicyVersion: "2026-p1",
+		AllowRegistration:    true,
+		EnableOfflineAccess:  true,
+		TrustedProxyCIDRs:    []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+		JWKS:                 jwks,
+		Services:             svcs,
+		WebFS:                web.FS,
+		Clock:                func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("初始化 Handler 失败: %v", err)
+	}
+	app := New(h)
+
+	remoteAddr := "198.51.100.10:12345"
+	doReq := func(req *http.Request, jar cookieJar) *httptest.ResponseRecorder {
+		req.RemoteAddr = remoteAddr
+		if jar != nil {
+			jar.attach(req)
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if jar != nil {
+			jar.absorb(rec.Result())
+		}
+		return rec
+	}
+
+	// 1. 验证 Discovery 忽略伪造 Host 头，并声明 offline_access 与 refresh_token。
+	reqDisc := httptest.NewRequest(http.MethodGet, "https://evil.example.net/.well-known/openid-configuration", nil)
+	recDisc := doReq(reqDisc, nil)
+	if recDisc.Code != http.StatusOK {
+		t.Fatalf("Discovery 状态码=%d", recDisc.Code)
+	}
+	var disc map[string]any
+	if err := json.Unmarshal(recDisc.Body.Bytes(), &disc); err != nil {
+		t.Fatalf("解析 Discovery JSON 失败: %v", err)
+	}
+	if disc["issuer"] != "https://id.example.org" {
+		t.Fatalf("Discovery issuer 受到 Host 污染: %v", disc["issuer"])
+	}
+
+	// 2. HEAD 不启动流程，POST 必须提供表单。
+	if rec := doReq(httptest.NewRequest(http.MethodHead, "/authorize", nil), nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("HEAD /authorize 应返回 405，实际 %d", rec.Code)
+	}
+	if rec := doReq(httptest.NewRequest(http.MethodPost, "/authorize", nil), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("无表单的 POST /authorize 应返回 400，实际 %d", rec.Code)
+	}
+
+	// 3. CLI 引导管理员、完成邮箱验证并在后台登记 RP。
+	if err := svcs.Account.BootstrapAdmin(ctx, service.BootstrapInput{Username: "owner", Password: "owner-password-123"}); err != nil {
+		t.Fatalf("BootstrapAdmin 失败: %v", err)
+	}
+	jar := cookieJar{}
+	initReq := httptest.NewRequest(http.MethodPost, "https://id.example.org/browser/init", nil)
+	initReq.Header.Set("Origin", "https://id.example.org")
+	initReq.Header.Set("X-Ginkgo-Browser-Init", "1")
+	if rec := doReq(initReq, jar); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST /browser/init 状态码=%d", rec.Code)
+	}
+
+	// 登录获取 setup_only 会话 -> 发送并确认邮箱验证码 -> 重新完整登录。
+	recLoginGet := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+	if got := recLoginGet.Header().Get("Referrer-Policy"); got != "strict-origin" {
+		t.Fatalf("登录表单必须保留浏览器的同源信息，Referrer-Policy=%q", got)
+	}
+	loginCSRF := extractInputValue(t, recLoginGet.Body.String(), "csrf")
+	loginForm := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {loginCSRF}}
+	reqLoginPost := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm.Encode()))
+	reqLoginPost.Header.Set("Origin", "https://id.example.org")
+	reqLoginPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recLoginPost := doReq(reqLoginPost, jar)
+	if recLoginPost.Code != http.StatusSeeOther || recLoginPost.Header().Get("Location") != "/account/email" {
+		t.Fatalf("未验证邮箱管理员登录应跳转 /account/email: code=%d loc=%q", recLoginPost.Code, recLoginPost.Header().Get("Location"))
+	}
+
+	recEmailGet := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/email", nil), jar)
+	sendForm := url.Values{"action": {"send"}, "email": {"owner@example.org"}, "current_password": {"owner-password-123"}, "csrf": {extractInputValue(t, recEmailGet.Body.String(), "csrf")}}
+	reqSend := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/email", strings.NewReader(sendForm.Encode()))
+	reqSend.Header.Set("Origin", "https://id.example.org")
+	reqSend.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recSend := doReq(reqSend, jar)
+	if recSend.Code != http.StatusSeeOther {
+		t.Fatalf("发送邮箱验证码失败: code=%d body=%s", recSend.Code, recSend.Body.String())
+	}
+	uSend, _ := url.Parse(recSend.Header().Get("Location"))
+	chHandle := uSend.Query().Get("ch")
+	recEmailConfirm := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org"+uSend.String(), nil), jar)
+	mailMu.Lock()
+	codeMatch := regexp.MustCompile(`验证码：(\d{8})`).FindStringSubmatch(lastMail.Body)
+	mailMu.Unlock()
+	if len(codeMatch) != 2 {
+		t.Fatalf("未收到 8 位验证码邮件")
+	}
+
+	confirmForm := url.Values{"action": {"confirm"}, "email_challenge": {chHandle}, "email_code": {codeMatch[1]}, "csrf": {extractInputValue(t, recEmailConfirm.Body.String(), "csrf")}}
+	reqConfirm := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/email", strings.NewReader(confirmForm.Encode()))
+	reqConfirm.Header.Set("Origin", "https://id.example.org")
+	reqConfirm.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if rec := doReq(reqConfirm, jar); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("确认邮箱失败: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// 重新完整登录获得管理员正式会话。
+	recLogin2 := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+	loginForm2 := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {extractInputValue(t, recLogin2.Body.String(), "csrf")}}
+	reqLoginPost2 := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm2.Encode()))
+	reqLoginPost2.Header.Set("Origin", "https://id.example.org")
+	reqLoginPost2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLoginPost2.Header.Set("X-Real-IP", "203.0.113.55")
+	if rec := doReq(reqLoginPost2, jar); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
+		t.Fatalf("验证后登录失败: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	accountURL := "https://id.example.org/account"
+	recAccount := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||
+		!strings.Contains(body, `id="account-subject">066001</code>`) || !strings.Contains(body, "198.51.100.10") ||
+		strings.Contains(body, "203.0.113.55") || !strings.Contains(body, "暂无记录") {
+		t.Fatalf("首次正式登录应显示用户 ID、直连 IP 和上次登录空状态: code=%d", recAccount.Code)
+	}
+
+	now = now.Add(time.Minute)
+	remoteAddr = "192.0.2.8:12345"
+	for _, password := range []string{"wrong-password", "owner-password-123"} {
+		recLogin := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+		form := url.Values{"username": {"owner"}, "password": {password}, "csrf": {extractInputValue(t, recLogin.Body.String(), "csrf")}}
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Real-IP", "2001:db8::1")
+		wantStatus := http.StatusSeeOther
+		if password == "wrong-password" {
+			req.Header.Set("X-Real-IP", "2001:db8::2")
+			wantStatus = http.StatusUnauthorized
+		}
+		if rec := doReq(req, jar); rec.Code != wantStatus {
+			t.Fatalf("再次登录状态码 = %d, 期望 %d", rec.Code, wantStatus)
+		}
+	}
+	remoteAddr = "198.51.100.10:12345"
+	recAccount = doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||
+		!strings.Contains(body, "198.51.100.10") || !strings.Contains(body, "2001:db8::1") ||
+		strings.Contains(body, "2001:db8::2") || strings.Contains(body, "暂无记录") {
+		t.Fatalf("两次成功登录应保留完整 IP，排除认证失败的请求: code=%d", recAccount.Code)
+	}
+
+	// 通过管理页面读取 API CSRF，验证重复键 JSON 被拒绝，并创建 RP。
+	recAdminPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/admin/clients", nil), jar)
+	apiCSRFMatch := regexp.MustCompile(`id="admin-api-csrf">([^<]+)</code>`).FindStringSubmatch(recAdminPage.Body.String())
+	if len(apiCSRFMatch) != 2 {
+		t.Fatalf("管理页未输出 API CSRF")
+	}
+	apiCSRF := apiCSRFMatch[1]
+
+	dupJSON := `{"name":"A","name":"B","redirect_uris":["https://app.example.org/cb"]}`
+	reqDup := httptest.NewRequest(http.MethodPost, "https://id.example.org/admin/api/clients", strings.NewReader(dupJSON))
+	reqDup.Header.Set("Origin", "https://id.example.org")
+	reqDup.Header.Set("Content-Type", "application/json")
+	reqDup.Header.Set("X-CSRF-Token", apiCSRF)
+	if rec := doReq(reqDup, jar); rec.Code != http.StatusBadRequest {
+		t.Fatalf("重复 JSON 键应返回 400，实际 %d", rec.Code)
+	}
+
+	createJSON := `{"name":"Demo RP","redirect_uris":["https://app.example.org/callback"],"purpose":"登录演示"}`
+	reqCreate := httptest.NewRequest(http.MethodPost, "https://id.example.org/admin/api/clients", strings.NewReader(createJSON))
+	reqCreate.Header.Set("Origin", "https://id.example.org")
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("X-CSRF-Token", apiCSRF)
+	recCreate := doReq(reqCreate, jar)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("创建 RP 失败: code=%d body=%s", recCreate.Code, recCreate.Body.String())
+	}
+	var rpResp struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &rpResp); err != nil {
+		t.Fatalf("解析创建 RP 响应失败: %v", err)
+	}
+
+	// 4. 发起 GET /authorize（带 PKCE S256 + offline_access + prompt=consent）-> 同意页 -> 回调拿到 code。
+	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	challenge := oidc.ComputeS256Challenge(verifier)
+	authQuery := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {rpResp.ClientID},
+		"redirect_uri":          {"https://app.example.org/callback"},
+		"scope":                 {"openid profile offline_access"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {"rp-state-1"},
+		"nonce":                 {"rp-nonce-1"},
+		"prompt":                {"consent"},
+	}
+	recAuth := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/authorize?"+authQuery.Encode(), nil), jar)
+	if recAuth.Code != http.StatusSeeOther || !strings.HasPrefix(recAuth.Header().Get("Location"), "/consent?tx=") {
+		t.Fatalf("已登录请求应跳转同意页: code=%d loc=%q", recAuth.Code, recAuth.Header().Get("Location"))
+	}
+	recConsentGet := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org"+recAuth.Header().Get("Location"), nil), jar)
+	if strings.Contains(recConsentGet.Header().Get("Content-Security-Policy"), "form-action") {
+		t.Error("同意页 CSP 必须省略 form-action 以允许跨源 303 跳转至 RP 回调")
+	}
+	cHTML := recConsentGet.Body.String()
+	consentForm := url.Values{
+		"csrf":                    {extractInputValue(t, cHTML, "csrf")},
+		"tx":                      {extractInputValue(t, cHTML, "tx")},
+		"snapshot_notice_version": {extractInputValue(t, cHTML, "snapshot_notice_version")},
+		"snapshot_policy_version": {extractInputValue(t, cHTML, "snapshot_policy_version")},
+		"snapshot_revision":       {extractInputValue(t, cHTML, "snapshot_revision")},
+		"snapshot_scope":          {extractInputValue(t, cHTML, "snapshot_scope")},
+		"decision":                {"allow"},
+		"offline_decision":        {"allow"},
+	}
+	reqConsentPost := httptest.NewRequest(http.MethodPost, "https://id.example.org/consent", strings.NewReader(consentForm.Encode()))
+	reqConsentPost.Header.Set("Origin", "https://id.example.org")
+	reqConsentPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recConsentPost := doReq(reqConsentPost, jar)
+	if recConsentPost.Code != http.StatusSeeOther {
+		t.Fatalf("提交同意失败: code=%d body=%s", recConsentPost.Code, recConsentPost.Body.String())
+	}
+	cbURL, err := url.Parse(recConsentPost.Header().Get("Location"))
+	if err != nil || cbURL.Host != "app.example.org" || cbURL.Query().Get("state") != "rp-state-1" || cbURL.Query().Get("code") == "" {
+		t.Fatalf("回调 Location 异常: %q", recConsentPost.Header().Get("Location"))
+	}
+	authCode := cbURL.Query().Get("code")
+
+	// 5. RP 后端调用 POST /token 换码，验证 no-store 头并用 /jwks.json 公钥验签 RS256 ID Token。
+	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(rpResp.ClientID)+":"+url.QueryEscape(rpResp.ClientSecret)))
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {authCode},
+		"redirect_uri":  {"https://app.example.org/callback"},
+		"code_verifier": {verifier},
+	}
+	reqTok := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(tokForm.Encode()))
+	reqTok.Header.Set("Authorization", basicAuth)
+	reqTok.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recTok := doReq(reqTok, nil)
+	if recTok.Code != http.StatusOK || recTok.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("换码失败: code=%d cc=%q body=%s", recTok.Code, recTok.Header().Get("Cache-Control"), recTok.Body.String())
+	}
+	var tok1 service.TokenResult
+	if err := json.Unmarshal(recTok.Body.Bytes(), &tok1); err != nil {
+		t.Fatalf("解析 token 响应失败: %v", err)
+	}
+	verifyIDTokenViaJWKS(t, app, tok1.IDToken, rpResp.ClientID, "rp-nonce-1")
+
+	// 6. GET 与空 body POST /userinfo 均返回正确声明。
+	reqUI := httptest.NewRequest(http.MethodPost, "https://id.example.org/userinfo", nil)
+	reqUI.Header.Set("Authorization", "Bearer "+tok1.AccessToken)
+	recUI := doReq(reqUI, nil)
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), `"preferred_username":"owner"`) ||
+		!strings.Contains(recUI.Body.String(), `"sub":"066001"`) ||
+		strings.Contains(recUI.Body.String(), "2001:db8::1") || strings.Contains(recUI.Body.String(), "198.51.100.10") {
+		t.Fatalf("POST /userinfo 失败: code=%d body=%s", recUI.Code, recUI.Body.String())
+	}
+
+	// 7. 刷新轮换 + 重用检测。
+	refForm1 := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok1.RefreshToken}}
+	reqRef1 := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(refForm1.Encode()))
+	reqRef1.Header.Set("Authorization", basicAuth)
+	reqRef1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recRef1 := doReq(reqRef1, nil)
+	if recRef1.Code != http.StatusOK {
+		t.Fatalf("首次刷新失败: code=%d body=%s", recRef1.Code, recRef1.Body.String())
+	}
+	var tok2 service.TokenResult
+	_ = json.Unmarshal(recRef1.Body.Bytes(), &tok2)
+
+	// 重用已轮换的 tok1.RefreshToken -> 必须 400 invalid_grant 且撤销 tok2。
+	reqReuse := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(refForm1.Encode()))
+	reqReuse.Header.Set("Authorization", basicAuth)
+	reqReuse.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recReuse := doReq(reqReuse, nil)
+	if recReuse.Code != http.StatusBadRequest || !strings.Contains(recReuse.Body.String(), `"invalid_grant"`) {
+		t.Fatalf("重用旧刷新令牌应返回 400 invalid_grant: code=%d body=%s", recReuse.Code, recReuse.Body.String())
+	}
+
+	reqUIAfter := httptest.NewRequest(http.MethodGet, "https://id.example.org/userinfo", nil)
+	reqUIAfter.Header.Set("Authorization", "Bearer "+tok2.AccessToken)
+	if rec := doReq(reqUIAfter, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("重用触发撤销后新 Access Token 必须返回 401，实际 %d", rec.Code)
+	}
+
+	t.Run("授权表单与并行浏览器流程", func(t *testing.T) {
+		verifyAuthorizationPost(t, doReq, jar, authQuery)
+	})
+
+	t.Run("撤回后清空授权，旧令牌与静默登录失效", func(t *testing.T) {
+		params, _ := url.ParseQuery(authQuery.Encode())
+		params.Set("scope", "openid profile")
+		params.Set("prompt", "none")
+		getAuthorization := func() *url.URL {
+			t.Helper()
+			rec := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/authorize?"+params.Encode(), nil), jar)
+			location, err := rec.Result().Location()
+			if rec.Code != http.StatusSeeOther || err != nil {
+				t.Fatalf("授权响应异常: %d", rec.Code)
+			}
+			return location
+		}
+		code := getAuthorization().Query().Get("code")
+		if code == "" {
+			t.Fatal("已有同意时未发放授权码")
+		}
+		tokForm.Set("code", code)
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(tokForm.Encode()))
+		req.Header.Set("Authorization", basicAuth)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := doReq(req, nil)
+		var response service.TokenResult
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.AccessToken == "" {
+			t.Fatalf("换码失败: %d", rec.Code)
+		}
+		checkUserInfo := func() int {
+			req := httptest.NewRequest(http.MethodGet, "https://id.example.org/userinfo", nil)
+			req.Header.Set("Authorization", "Bearer "+response.AccessToken)
+			return doReq(req, nil).Code
+		}
+		if got := checkUserInfo(); got != http.StatusOK {
+			t.Fatalf("撤回前 UserInfo = %d", got)
+		}
+		revokePath := "/account/consents/" + rpResp.ClientID + "/revoke"
+		html := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar).Body.String()
+		_, form, ok := strings.Cut(html, `action="`+revokePath+`"`)
+		if !ok {
+			t.Fatal("账户页未显示撤回入口")
+		}
+		csrf := extractInputValue(t, strings.SplitN(form, "</form>", 2)[0], "csrf")
+		req = httptest.NewRequest(http.MethodPost, "https://id.example.org"+revokePath, strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if rec := doReq(req, jar); rec.Code != http.StatusSeeOther {
+			t.Fatalf("撤回请求失败: %d", rec.Code)
+		}
+		if got := checkUserInfo(); got != http.StatusUnauthorized {
+			t.Fatalf("撤回后 UserInfo = %d", got)
+		}
+		if got := getAuthorization().Query().Get("error"); got != "consent_required" {
+			t.Fatalf("静默授权结果 = %q", got)
+		}
+		params.Del("prompt")
+		if got := getAuthorization().Path; got != "/consent" {
+			t.Fatalf("重新登录应要求用户授权，实际跳转 %q", got)
+		}
+	})
+
+	t.Run("verified registration and application review", func(t *testing.T) {
+		verifyApplicationLifecycle(t, doReq, jar, dnsRecords, func() string {
+			mailMu.Lock()
+			defer mailMu.Unlock()
+			code := regexp.MustCompile(`验证码：(\d{8})`).FindStringSubmatch(lastMail.Body)
+			if len(code) != 2 {
+				t.Fatal("未收到注册验证码")
+			}
+			return code[1]
+		})
+	})
+
+	t.Run("管理员删除 RP", func(t *testing.T) {
+		clientURL := "https://id.example.org/admin/api/clients/" + rpResp.ClientID
+		req := httptest.NewRequest(http.MethodDelete, clientURL, nil)
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("X-CSRF-Token", apiCSRF)
+		if rec := doReq(req, jar); rec.Code != http.StatusNoContent {
+			t.Fatalf("管理员删除 RP = %d", rec.Code)
+		}
+		if rec := doReq(httptest.NewRequest(http.MethodGet, clientURL, nil), jar); rec.Code != http.StatusNotFound {
+			t.Fatalf("已删除 RP 仍可查询，状态 %d", rec.Code)
+		}
+	})
+}
+
+func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) *httptest.ResponseRecorder, signedIn cookieJar, base url.Values) {
+	t.Helper()
+	const issuer = "https://id.example.org"
+	post := func(path, body string, jar cookieJar) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, issuer+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://app.example.org")
+		return doReq(req, jar)
+	}
+	form, _ := url.ParseQuery(base.Encode())
+	form.Set("scope", "openid profile")
+	form.Set("prompt", "none")
+	for _, tc := range []struct{ path, form string }{
+		{path: "/authorize?state=in-query", form: form.Encode()},
+		{path: "/authorize", form: form.Encode() + "&client_id=duplicate"},
+	} {
+		rec := post(tc.path, tc.form, nil)
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+			t.Fatalf("歧义授权表单应在 OP 返回 400，实际 %d", rec.Code)
+		}
+	}
+
+	start := func(state string, jar cookieJar) string {
+		t.Helper()
+		form.Set("state", state)
+		rec := post("/authorize", form.Encode(), nil)
+		resume := rec.Header().Get("Location")
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(resume, "/authorize/resume?tx=") ||
+			rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("跨站表单应先跳转到 OP 续接页，实际 %d", rec.Code)
+		}
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, "__Host-ginkgo_flow_") ||
+			!cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+			t.Fatal("POST 应仅签发独立的短期流程 Cookie")
+		}
+		jar.absorb(rec.Result())
+		return resume
+	}
+	resume := func(path string, jar cookieJar) (int, url.Values) {
+		t.Helper()
+		rec := doReq(httptest.NewRequest(http.MethodGet, issuer+path, nil), jar)
+		next, _ := url.Parse(rec.Header().Get("Location"))
+		return rec.Code, next.Query()
+	}
+
+	// 模拟跨站 POST 无 OP Cookie，303 后恢复 Lax 会话。交错完成多个流程。
+	first := start("post-first", signedIn)
+	second := start("post-second", signedIn)
+	for _, tc := range []struct{ path, state string }{
+		{path: second, state: "post-second"},
+		{path: first, state: "post-first"},
+	} {
+		code, values := resume(tc.path, signedIn)
+		if code != http.StatusSeeOther || values.Get("state") != tc.state || values.Get("code") == "" {
+			t.Fatalf("续接应沿用登录和授权，实际 HTTP %d", code)
+		}
+		if code, _ := resume(tc.path, signedIn); code != http.StatusBadRequest {
+			t.Fatalf("已完成授权不能再次续接，实际 HTTP %d", code)
+		}
+	}
+
+	anonymous := cookieJar{}
+	path := start("anonymous", anonymous)
+	code, values := resume(path, anonymous)
+	if code != http.StatusSeeOther || values.Get("error") != "login_required" || values.Get("state") != "anonymous" {
+		t.Fatalf("无会话的 prompt=none 应直接返回协议错误，实际 HTTP %d", code)
+	}
+}
+
+func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, wantNonce string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://id.example.org/jwks.json", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("获取 /jwks.json 失败: %d", rec.Code)
+	}
+	var jwks oidc.JWKS
+	if err := json.Unmarshal(rec.Body.Bytes(), &jwks); err != nil || len(jwks.Keys) == 0 {
+		t.Fatalf("解析 JWKS 失败: %v", err)
+	}
+
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		t.Fatalf("ID Token 格式非法")
+	}
+	hdrBytes, _ := base64.RawURLEncoding.DecodeString(parts[0])
+	var hdr map[string]string
+	_ = json.Unmarshal(hdrBytes, &hdr)
+
+	var pub *rsa.PublicKey
+	for _, k := range jwks.Keys {
+		if k.KeyID == hdr["kid"] {
+			nBytes, _ := base64.RawURLEncoding.DecodeString(k.Modulus)
+			eBytes, _ := base64.RawURLEncoding.DecodeString(k.Exponent)
+			pub = &rsa.PublicKey{
+				N: new(big.Int).SetBytes(nBytes),
+				E: int(new(big.Int).SetBytes(eBytes).Int64()),
+			}
+		}
+	}
+	if pub == nil {
+		t.Fatalf("未在 JWKS 中找到 kid=%q", hdr["kid"])
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
+		t.Fatalf("ID Token RS256 验签失败: %v", err)
+	}
+
+	payloadBytes, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims oidc.IDClaims
+	_ = json.Unmarshal(payloadBytes, &claims)
+	if claims.Issuer != "https://id.example.org" || claims.Subject != "066001" || len(claims.Audience) != 1 ||
+		claims.Audience[0] != wantAud || claims.Nonce != wantNonce {
+		t.Fatalf("ID Token claims 不符: %+v", claims)
+	}
+}

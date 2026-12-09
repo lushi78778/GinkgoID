@@ -1,0 +1,125 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strings"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/store"
+)
+
+// ErrDeveloperApprovalRequired 表示普通账号需要先取得开发者认证。
+var ErrDeveloperApprovalRequired = errors.New("请先完成开发者认证")
+
+// DeveloperAccess 返回本人申请状态和是否可以管理 RP。
+func (s *ApplicationService) DeveloperAccess(ctx context.Context, session, browser string) (model.DeveloperProfile, bool, error) {
+	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, session, browser, s.rt.nowUnix(), false)
+	if err != nil {
+		return model.DeveloperProfile{}, false, err
+	}
+	profile, err := s.rt.root.DeveloperProfile(ctx, user.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		email, err := s.rt.root.UserEmailByUserID(ctx, user.ID)
+		if err != nil {
+			return model.DeveloperProfile{}, false, err
+		}
+		profile.Username, profile.Email = user.Username, email.Address
+	} else if err != nil {
+		return model.DeveloperProfile{}, false, err
+	}
+	profile.Email = model.MaskEmail(profile.Email)
+	return profile, user.IsAdmin || profile.Status == "approved", nil
+}
+
+// SubmitDeveloper 记录本人资料，联系邮箱沿用账户的已验证绑定。
+func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, browser string, p model.DeveloperProfile) error {
+	p.Name = strings.TrimSpace(p.Name)
+	p.ContactName = strings.TrimSpace(p.ContactName)
+	p.Homepage = strings.TrimSpace(p.Homepage)
+	p.Purpose = strings.TrimSpace(p.Purpose)
+	if (p.Kind != "individual" && p.Kind != "organization") ||
+		p.Name == "" || len(p.Name) > 128 || p.ContactName == "" || len(p.ContactName) > 128 ||
+		p.Purpose == "" || len(p.Purpose) > 1000 {
+		return ErrInvalidInput
+	}
+	if p.Homepage != "" {
+		u, err := url.Parse(p.Homepage)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(p.Homepage) > 2048 {
+			return ErrInvalidInput
+		}
+	}
+	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
+		if err != nil {
+			return err
+		}
+		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
+			return err
+		}
+		n, err := tx.SubmitDeveloperProfile(ctx, user.ID, p, now)
+		if err == nil && n == 0 {
+			return ErrApplicationState
+		}
+		return err
+	})
+}
+
+// ListDevelopers 供管理员读取开发者认证队列。
+func (s *ApplicationService) ListDevelopers(ctx context.Context, actor AdminActor) ([]model.DeveloperProfile, error) {
+	if _, _, err := s.rt.verifyAdminInTx(ctx, s.rt.root, actor, s.rt.nowUnix()); err != nil {
+		return nil, err
+	}
+	return s.rt.root.ListDeveloperProfiles(ctx)
+}
+
+// ReviewDeveloper 由管理员审核已验证邮箱账户的开发者资料。
+func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminActor, userID int64, decision, note string) error {
+	note = strings.TrimSpace(note)
+	if userID <= 0 || (decision != "approved" && decision != "rejected") ||
+		len(note) > 512 || (decision == "rejected" && note == "") {
+		return ErrInvalidInput
+	}
+	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		_, reviewer, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
+		if err != nil {
+			return err
+		}
+		target, err := tx.UserByID(ctx, userID)
+		if errors.Is(err, store.ErrNotFound) || target.DisabledAt != nil {
+			return ErrApplicationNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.rt.checkUserEmailForClient(ctx, tx, userID, nil); err != nil {
+			return err
+		}
+		n, err := tx.ReviewDeveloperProfile(ctx, userID, reviewer.ID, decision, note, now)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrApplicationState
+		}
+		s.rt.opts.Logger.Info("审计: 开发者认证审核", "admin_id", reviewer.ID, "user_id", userID, "decision", decision)
+		return nil
+	})
+}
+
+func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *store.Store, user model.User) error {
+	if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
+		return err
+	}
+	if user.IsAdmin {
+		return nil
+	}
+	p, err := tx.DeveloperProfile(ctx, user.ID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && p.Status != "approved") {
+		return ErrDeveloperApprovalRequired
+	}
+	return err
+}

@@ -2,8 +2,8 @@
   "name": "ginkgoid-ui",
   "private": true,
   "scripts": {
-    "build:css": "tailwindcss -i ./web/styles.css -o ./web/static/app.css --minify",
-    "watch:css": "tailwindcss -i ./web/styles.css -o ./web/static/app.css --watch"
+    "build:css": "tailwindcss -i ./src/web/styles.css -o ./src/web/static/app.css --minify",
+    "watch:css": "tailwindcss -i ./src/web/styles.css -o ./src/web/static/app.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",

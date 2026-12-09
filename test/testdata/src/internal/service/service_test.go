@@ -1,0 +1,429 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/journal"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/store"
+)
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+type testEnv struct {
+	svcs       *Services
+	st         *store.Store
+	dbPath     string
+	clock      *fakeClock
+	signingKey *rsa.PrivateKey
+	mu         sync.Mutex
+	sentMails  []mailer.Message
+}
+
+func newTestEnv(t *testing.T, enableOffline, allowReg bool) *testEnv {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = st.Close(context.Background())
+	})
+	clk := &fakeClock{now: time.Unix(1700000000, 0).UTC()}
+	if err := st.Migrate(ctx, clk.Now().Unix()); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("生成测试 RSA 密钥失败: %v", err)
+	}
+	j, err := journal.Open(filepath.Join(dir, "actions.log"))
+	if err != nil {
+		t.Fatalf("打开测试处置日志失败: %v", err)
+	}
+	env := &testEnv{st: st, dbPath: dbPath, clock: clk, signingKey: key}
+	svcs, err := NewServices(ctx, st, Options{
+		Issuer:               "https://id.example.org",
+		TermsVersion:         "v1",
+		PrivacyPolicyVersion: "p1",
+		AllowRegistration:    allowReg,
+		EnableOfflineAccess:  enableOffline,
+		RequireNonce:         true,
+		BcryptCost:           4, // 测试使用低 cost 加速。
+		BcryptMaxConcurrency: 4,
+		RegisterLimit:        5,
+		RegisterWindowSec:    3600,
+		LoginLimit:           20,
+		LoginWindowSec:       900,
+		EmailMode:            config.EmailModeVerified,
+		SigningKey:           key,
+		PrivacyKeys: config.PrivacyKeyRing{
+			Active: "v1",
+			Keys:   map[string][]byte{"v1": make([]byte, 32)},
+		},
+		EmailHMACKey: make([]byte, 32),
+		Journal:      j,
+		SendMail: func(_ context.Context, msg mailer.Message) error {
+			env.mu.Lock()
+			defer env.mu.Unlock()
+			env.sentMails = append(env.sentMails, msg)
+			return nil
+		},
+		Clock: clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("初始化 Services 失败: %v", err)
+	}
+	env.svcs = svcs
+	return env
+}
+
+var codeRegex = regexp.MustCompile(`验证码：(\d{8})`)
+
+func (e *testEnv) lastCode(t *testing.T) string {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.sentMails) == 0 {
+		t.Fatal("未收到任何邮件")
+	}
+	m := codeRegex.FindStringSubmatch(e.sentMails[len(e.sentMails)-1].Body)
+	if len(m) != 2 {
+		t.Fatalf("邮件正文中未提取到 8 位验证码: %q", e.sentMails[len(e.sentMails)-1].Body)
+	}
+	return m[1]
+}
+
+// setupVerifiedAdminAndRP 创建并验证管理员邮箱、登录并登记一个测试 RP。
+func (e *testEnv) setupVerifiedAdminAndRP(t *testing.T) (adminSess, browserCred string, rp ClientCreated) {
+	t.Helper()
+	ctx := context.Background()
+	if err := e.svcs.Account.BootstrapAdmin(ctx, BootstrapInput{Username: "owner", Password: "owner-password-123"}); err != nil {
+		t.Fatalf("BootstrapAdmin 失败: %v", err)
+	}
+	b, err := e.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatalf("EnsureBrowser 失败: %v", err)
+	}
+	// 首次登录未验证邮箱，仅获 setup_only 会话。
+	setupRes, err := e.svcs.Account.Login(ctx, LoginInput{
+		Username: "owner", Password: "owner-password-123",
+		BrowserCredential: b.NewCredential, ExpectedGen: 0, RateLimitKey: "198.51.100.1/32",
+	})
+	if err != nil || !setupRes.SetupOnly {
+		t.Fatalf("未验证邮箱管理员应获得 setup_only 会话: res=%+v err=%v", setupRes, err)
+	}
+	formCookie := "form-key-owner-0123456789012345678901234567"
+	sendRes, err := e.svcs.Email.SendBindEmail(ctx, SendEmailInput{
+		Email: "owner@example.org", FlowOrFormKey: formCookie,
+		SessionCredential: setupRes.NewCredential, BrowserCredential: b.NewCredential,
+		CurrentPassword: "owner-password-123", RateLimitKey: "198.51.100.1/32",
+	})
+	if err != nil {
+		t.Fatalf("SendBindEmail 失败: %v", err)
+	}
+	if _, err := e.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{
+		SessionCredential: setupRes.NewCredential, BrowserCredential: b.NewCredential,
+		FlowOrFormKey: formCookie, Challenge: sendRes.Challenge, Code: e.lastCode(t),
+	}); err != nil {
+		t.Fatalf("ConfirmBindEmail 失败: %v", err)
+	}
+
+	// 验证邮箱后重新完整登录获得正式管理员会话。
+	formalRes, err := e.svcs.Account.Login(ctx, LoginInput{
+		Username: "owner", Password: "owner-password-123",
+		BrowserCredential: b.NewCredential, ExpectedGen: 0, RateLimitKey: "198.51.100.1/32",
+	})
+	if err != nil || formalRes.SetupOnly || !formalRes.IsAdmin {
+		t.Fatalf("验证后登录应获得正式管理员会话: res=%+v err=%v", formalRes, err)
+	}
+
+	rp, err = e.svcs.Client.CreateClient(ctx, AdminActor{
+		SessionCredential: formalRes.NewCredential,
+		BrowserCredential: b.NewCredential,
+	}, ClientInput{
+		Name:            "Notes App",
+		RedirectURIs:    []string{"https://notes.example.org/callback"},
+		Purpose:         "个人笔记登录",
+		SeparateHandler: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateClient 失败: %v", err)
+	}
+	return formalRes.NewCredential, b.NewCredential, rp
+}
+
+// TestTokenService_FullFlowCodeReplayAndRefreshReuse 验证完整授权码、PKCE、授权码重放、刷新轮换与重用检测，见技术文档 §11.2、§15。
+func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, true, false)
+	adminSess, browserCred, rp := env.setupVerifiedAdminAndRP(t)
+
+	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	challenge := oidc.ComputeS256Challenge(verifier)
+
+	// 1. 发起带 offline_access 与 prompt=consent 的授权请求。
+	step1, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType:        "code",
+		ClientID:            rp.Client.ClientID,
+		RedirectURI:         "https://notes.example.org/callback",
+		Scope:               "openid profile offline_access",
+		CodeChallenge:       challenge,
+		CodeChallengeMethod: "S256",
+		State:               "st-1",
+		Nonce:               "nc-1",
+		Prompt:              "consent",
+		SessionCredential:   adminSess,
+		BrowserCredential:   browserCred,
+	})
+	if err != nil || step1.Kind != StepNeedConsent {
+		t.Fatalf("期望进入同意页: step=%+v err=%v", step1, err)
+	}
+
+	view, err := env.svcs.Authorization.InspectAuthorization(ctx, FlowInput{
+		Tx: step1.Tx, FlowCookie: step1.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	})
+	if err != nil || !view.OfferOffline {
+		t.Fatalf("期望同意页提供离线选项: view=%+v err=%v", view, err)
+	}
+
+	step2, err := env.svcs.Authorization.DecideConsent(ctx, ConsentInput{
+		Tx: step1.Tx, FlowCookie: step1.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+		Decision: "allow", OfflineDecision: "allow",
+		SnapshotNoticeVer: view.NoticeVersion, SnapshotPolicyVer: view.PolicyVersion,
+		SnapshotRevision: view.ConsentRevision, SnapshotScope: view.RequestedScope,
+	})
+	if err != nil || step2.Kind != StepRedirectCode || step2.Code == "" {
+		t.Fatalf("同意后应签发授权码: step=%+v err=%v", step2, err)
+	}
+
+	// 2. 使用错误 verifier 换码必须拒绝且不消费码。
+	if _, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		Code: step2.Code, RedirectURI: "https://notes.example.org/callback",
+		CodeVerifier: "aBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+	}); !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("错误 verifier 应返回 ErrInvalidGrant，实际 err=%v", err)
+	}
+
+	// 3. 使用正确 verifier 换码，取得 Access Token、ID Token 与 Refresh Token。
+	tok1, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		Code: step2.Code, RedirectURI: "https://notes.example.org/callback",
+		CodeVerifier: verifier,
+	})
+	if err != nil || tok1.AccessToken == "" || tok1.IDToken == "" || tok1.RefreshToken == "" {
+		t.Fatalf("换码失败: tok=%+v err=%v", tok1, err)
+	}
+
+	// 4. UserInfo 返回 sub 与 preferred_username；改名后 sub 不变、preferred_username 更新。
+	ui1, err := env.svcs.Token.UserInfo(ctx, tok1.AccessToken)
+	if err != nil || ui1.PreferredUsername != "owner" || ui1.Sub == "" {
+		t.Fatalf("UserInfo 失败: ui=%+v err=%v", ui1, err)
+	}
+	if err := env.svcs.Account.ChangeUsername(ctx, ChangeUsernameInput{
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+		CurrentUsername: "owner", NewUsername: "owner_new",
+		CurrentPassword: "owner-password-123", RateLimitKey: "198.51.100.1/32",
+	}); err != nil {
+		t.Fatalf("ChangeUsername 失败: %v", err)
+	}
+	ui2, err := env.svcs.Token.UserInfo(ctx, tok1.AccessToken)
+	if err != nil || ui2.Sub != ui1.Sub || ui2.PreferredUsername != "owner_new" {
+		t.Fatalf("改名后 sub 须不变且用户名须更新: ui1=%+v ui2=%+v err=%v", ui1, ui2, err)
+	}
+
+	// 5. 正常轮换 Refresh Token 并收窄 scope（去掉 profile）。
+	tok2, err := env.svcs.Token.RotateRefreshToken(ctx, RefreshInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		RefreshToken: tok1.RefreshToken, HasScope: true, Scope: "openid",
+	})
+	if err != nil || tok2.RefreshToken == "" || tok2.IDToken != "" {
+		t.Fatalf("刷新轮换失败: tok2=%+v err=%v", tok2, err)
+	}
+	uiNarrow, err := env.svcs.Token.UserInfo(ctx, tok2.AccessToken)
+	if err != nil || uiNarrow.PreferredUsername != "" {
+		t.Fatalf("收窄为 openid 后不应返回 preferred_username: ui=%+v err=%v", uiNarrow, err)
+	}
+
+	// 6. 重用已轮换的旧 Refresh Token tok1.RefreshToken：必须返回 ErrTokenReused 且提交撤销 tok2！
+	if _, err := env.svcs.Token.RotateRefreshToken(ctx, RefreshInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		RefreshToken: tok1.RefreshToken,
+	}); !errors.Is(err, ErrTokenReused) {
+		t.Fatalf("重用旧刷新令牌应返回 ErrTokenReused，实际 err=%v", err)
+	}
+	// tok2 的 Access Token 和 Refresh Token 必须已全部失效。
+	if _, err := env.svcs.Token.UserInfo(ctx, tok2.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("重用撤销后新 Access Token 必须失效，实际 err=%v", err)
+	}
+	if _, err := env.svcs.Token.RotateRefreshToken(ctx, RefreshInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		RefreshToken: tok2.RefreshToken,
+	}); !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("重用撤销后新 Refresh Token 必须失效，实际 err=%v", err)
+	}
+
+	// 7. 再次签发新授权码并验证授权码重放撤销派生凭据（RFC 6749 §4.1.2）。
+	step3, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType:        "code",
+		ClientID:            rp.Client.ClientID,
+		RedirectURI:         "https://notes.example.org/callback",
+		Scope:               "openid profile",
+		CodeChallenge:       challenge,
+		CodeChallengeMethod: "S256",
+		State:               "st-2",
+		Nonce:               "nc-2",
+		SessionCredential:   adminSess,
+		BrowserCredential:   browserCred,
+	})
+	if err != nil || step3.Kind != StepRedirectCode {
+		t.Fatalf("已有同版本在线同意时应直接签码: step=%+v err=%v", step3, err)
+	}
+	tok3, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		Code: step3.Code, RedirectURI: "https://notes.example.org/callback",
+		CodeVerifier: verifier,
+	})
+	if err != nil {
+		t.Fatalf("第二次换码失败: %v", err)
+	}
+	// 重放已消费的 step3.Code。
+	if _, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		Code: step3.Code, RedirectURI: "https://notes.example.org/callback",
+		CodeVerifier: verifier,
+	}); !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("重放已用授权码应返回 ErrInvalidGrant，实际 err=%v", err)
+	}
+	if _, err := env.svcs.Token.UserInfo(ctx, tok3.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("授权码重放后派生 Access Token 必须失效，实际 err=%v", err)
+	}
+}
+
+// TestAccountService_RateLimitAndAdminSession 验证有效管理员会话可直接管理 RP 及登录限流。
+func TestAccountService_RateLimitAndAdminSession(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	adminSess, browserCred, rp := env.setupVerifiedAdminAndRP(t)
+
+	env.clock.Advance(6 * time.Minute)
+	newName := "Notes Renamed"
+	if _, err := env.svcs.Client.UpdateClient(ctx, AdminActor{
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	}, rp.Client.ClientID, ClientPatch{Name: &newName}); err != nil {
+		t.Fatalf("有效管理员会话应可直接更新 RP，实际 %v", err)
+	}
+
+	// 验证登录限流在 20 次之后触发 ErrRateLimited。
+	b, _ := env.svcs.Session.EnsureBrowser(ctx, "")
+	for i := 0; i < 20; i++ {
+		_, err := env.svcs.Account.Login(ctx, LoginInput{
+			Username: "unknown", Password: "wrong-password-1234",
+			BrowserCredential: b.NewCredential, ExpectedGen: 0, RateLimitKey: "203.0.113.55/32",
+		})
+		if !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("第 %d 次登录应返回 ErrInvalidCredentials，实际 err=%v", i+1, err)
+		}
+	}
+	_, err := env.svcs.Account.Login(ctx, LoginInput{
+		Username: "unknown", Password: "wrong-password-1234",
+		BrowserCredential: b.NewCredential, ExpectedGen: 0, RateLimitKey: "203.0.113.55/32",
+	})
+	var rlErr *RateLimitError
+	if !errors.As(err, &rlErr) || rlErr.RetryAfterSeconds <= 0 {
+		t.Fatalf("第 21 次登录应触发 RateLimitError，实际 err=%v", err)
+	}
+}
+
+// TestSessionService_BrowserLogoutCascade 验证浏览器级登出撤销历次会话及派生令牌并隔离另一浏览器，见技术文档 §11.3。
+func TestSessionService_BrowserLogoutCascade(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	adminSess, browserA, rp := env.setupVerifiedAdminAndRP(t)
+
+	// 在浏览器 B 登录同一账户。
+	bB, err := env.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB, err := env.svcs.Account.Login(ctx, LoginInput{
+		Username: "owner", Password: "owner-password-123",
+		BrowserCredential: bB.NewCredential, ExpectedGen: 0, RateLimitKey: "198.51.100.3/32",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	challenge := oidc.ComputeS256Challenge(verifier)
+	// 在浏览器 A 签码换取 Access Token。
+	stepA1, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "s1", Nonce: "n1", SessionCredential: adminSess, BrowserCredential: browserA,
+	})
+	if err != nil || stepA1.Kind != StepNeedConsent {
+		t.Fatalf("浏览器 A 首次授权应进入同意页: step=%+v err=%v", stepA1, err)
+	}
+	vA, _ := env.svcs.Authorization.InspectAuthorization(ctx, FlowInput{
+		Tx: stepA1.Tx, FlowCookie: stepA1.FlowCookie, SessionCredential: adminSess, BrowserCredential: browserA,
+	})
+	stepA2, err := env.svcs.Authorization.DecideConsent(ctx, ConsentInput{
+		Tx: stepA1.Tx, FlowCookie: stepA1.FlowCookie, SessionCredential: adminSess, BrowserCredential: browserA,
+		Decision: "allow", SnapshotNoticeVer: vA.NoticeVersion, SnapshotPolicyVer: vA.PolicyVersion,
+		SnapshotRevision: vA.ConsentRevision, SnapshotScope: vA.RequestedScope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokA, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
+		Code: stepA2.Code, RedirectURI: "https://notes.example.org/callback", CodeVerifier: verifier,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 浏览器 A 执行显式登出。
+	if err := env.svcs.Session.Logout(ctx, LogoutInput{BrowserCredential: browserA, ExpectedGen: 0}); err != nil {
+		t.Fatalf("浏览器 A 登出失败: %v", err)
+	}
+	if _, err := env.svcs.Token.UserInfo(ctx, tokA.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("浏览器 A 登出后其派生 Access Token 必须失效，实际 err=%v", err)
+	}
+	// 浏览器 B 的会话必须仍有效。
+	if _, err := env.svcs.Session.ResolveSession(ctx, sessB.NewCredential, bB.NewCredential, false); err != nil {
+		t.Fatalf("浏览器 B 会话不应受浏览器 A 登出影响: %v", err)
+	}
+}
