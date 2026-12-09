@@ -21,22 +21,6 @@ func (h *Handler) Home(w http.ResponseWriter, _ *http.Request) {
 	h.renderPage(w, http.StatusOK, "home.html", cspSameOrigin, map[string]any{"Title": "首页"})
 }
 
-// Terms 渲染公开账号服务协议页面。
-func (h *Handler) Terms(w http.ResponseWriter, _ *http.Request) {
-	h.renderPage(w, http.StatusOK, "terms.html", cspSameOrigin, map[string]any{"Title": "账号服务协议"})
-}
-
-// Privacy 渲染公开个人信息处理规则页面。
-func (h *Handler) Privacy(w http.ResponseWriter, _ *http.Request) {
-	local, domain, _ := strings.Cut(h.cfg.PrivacyContactEmail, "@")
-	h.renderPage(w, http.StatusOK, "privacy.html", cspSameOrigin, map[string]any{
-		"Title":               "个人信息处理规则",
-		"PrivacyController":   h.cfg.PrivacyController,
-		"PrivacyContactEmail": h.cfg.PrivacyContactEmail,
-		"PrivacyContactLink":  "mailto:" + url.QueryEscape(local) + "@" + domain,
-	})
-}
-
 // Static 提供内嵌的同源样式和脚本，见技术文档 §6.5。
 func (h *Handler) Static(w http.ResponseWriter, r *http.Request) {
 	asset := r.PathValue("asset")

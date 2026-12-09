@@ -34,8 +34,9 @@
     <input type="hidden" name="action" value="send">
     {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
     <label class="field">目标邮箱
-      <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+      <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="account-email-help" required>
     </label>
+    <p id="account-email-help" class="muted">邮箱用于验证和绑定。请先查看<a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a>中的邮件投递说明。{{if .PrivacyMailDelivery}} {{.PrivacyMailDelivery}}{{end}}</p>
     <div class="field" data-password-control>
       <label for="email-password">当前密码</label>
       <div class="field-password">

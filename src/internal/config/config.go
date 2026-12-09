@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
@@ -42,6 +43,9 @@ type Config struct {
 	PrivacyPolicyVersion string
 	PrivacyController    string
 	PrivacyContactEmail  string
+	LegalEffectiveDate   string
+	PrivacyStorage       string
+	PrivacyMailDelivery  string
 	PrivacyKeysFile      string
 	PrivacyJournalPath   string
 	ListenAddr           string
@@ -85,6 +89,9 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		PrivacyPolicyVersion: get("GINKGOID_PRIVACY_POLICY_VERSION", "local-draft"),
 		PrivacyController:    strings.TrimSpace(get("GINKGOID_PRIVACY_CONTROLLER_NAME", "")),
 		PrivacyContactEmail:  strings.TrimSpace(get("GINKGOID_PRIVACY_CONTACT_EMAIL", "")),
+		LegalEffectiveDate:   strings.TrimSpace(get("GINKGOID_LEGAL_EFFECTIVE_DATE", "")),
+		PrivacyStorage:       strings.TrimSpace(get("GINKGOID_PRIVACY_STORAGE", "")),
+		PrivacyMailDelivery:  strings.TrimSpace(get("GINKGOID_PRIVACY_MAIL_DELIVERY", "")),
 		PrivacyKeysFile:      get("GINKGOID_PRIVACY_KEYS_FILE", ""),
 		PrivacyJournalPath:   get("GINKGOID_PRIVACY_JOURNAL_PATH", "/privacy-state/actions.log"),
 		ListenAddr:           get("GINKGOID_LISTEN_ADDR", ":8080"),
@@ -108,6 +115,11 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	}
 	if strings.TrimSpace(cfg.PrivacyPolicyVersion) == "" {
 		return Config{}, errors.New("GINKGOID_PRIVACY_POLICY_VERSION 不能为空")
+	}
+	if cfg.LegalEffectiveDate != "" {
+		if _, err := time.Parse(time.DateOnly, cfg.LegalEffectiveDate); err != nil {
+			return Config{}, errors.New("GINKGOID_LEGAL_EFFECTIVE_DATE 必须使用 YYYY-MM-DD 格式")
+		}
 	}
 	if !filepath.IsAbs(cfg.DBPath) {
 		return Config{}, errors.New("GINKGOID_DB_PATH 必须为绝对路径")

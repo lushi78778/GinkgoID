@@ -38,31 +38,52 @@ func TestHomeRecordLinks(t *testing.T) {
 	}
 }
 
-func TestPrivacyContact(t *testing.T) {
+func TestPublicPolicies(t *testing.T) {
 	h, err := New(Config{
-		Issuer:              "https://id.example.org",
-		PrivacyController:   "示例服务",
-		PrivacyContactEmail: "privacy+ops@example.org",
-		Services:            &service.Services{},
-		WebFS:               web.FS,
+		Issuer:               "https://id.example.org",
+		TermsVersion:         "example-terms-v1",
+		PrivacyPolicyVersion: "local-draft",
+		PrivacyController:    "示例服务",
+		PrivacyContactEmail:  "privacy+ops@example.org",
+		LegalEffectiveDate:   "2026-12-09",
+		PrivacyStorage:       "示例托管说明",
+		PrivacyMailDelivery:  "示例邮件投递说明",
+		Services:             &service.Services{},
+		WebFS:                web.FS,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	w := httptest.NewRecorder()
-	h.Privacy(w, httptest.NewRequest(http.MethodGet, "/privacy", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("隐私规则页状态码为 %d", w.Code)
-	}
-	body := html.UnescapeString(w.Body.String())
-	for _, want := range []string{
-		"<dt>个人信息处理者</dt><dd>示例服务</dd>",
-		`href="mailto:privacy%2Bops@example.org">privacy+ops@example.org</a>`,
+	for _, tc := range []struct {
+		path    string
+		handler http.HandlerFunc
+		want    []string
+	}{
+		{"/terms", h.Terms, []string{
+			"<dt>服务提供者</dt><dd>示例服务</dd>", "example-terms-v1",
+			`<time datetime="2026-12-09">`, `href="/privacy">《GinkgoID 个人信息处理规则》`,
+			"授权撤回、账号停用与注销",
+		}},
+		{"/privacy", h.Privacy, []string{
+			"<dt>个人信息处理者</dt><dd>示例服务</dd>", "示例托管说明", "示例邮件投递说明",
+			"测试部署草稿", "<table>", `href="/terms">《GinkgoID 账号服务协议》`,
+			"如何查阅、更正、删除或撤回同意",
+		}},
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("隐私规则页缺少 %s", want)
-		}
+		t.Run(tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tc.handler(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("协议页面状态为 %d，缓存响应头为 %v", w.Code, w.Header().Get("Cache-Control"))
+			}
+			body := html.UnescapeString(w.Body.String())
+			for _, want := range append(tc.want, `href="mailto:privacy%2Bops@example.org">privacy+ops@example.org</a>`) {
+				if !strings.Contains(body, want) {
+					t.Errorf("协议页面缺少 %s", want)
+				}
+			}
+		})
 	}
 }
 

@@ -11,3 +11,4 @@ backups/
 /bin/
 coverage.out
 /node_modules/
+/docs/*.local.md

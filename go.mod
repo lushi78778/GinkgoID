@@ -3,6 +3,7 @@ module github.com/lushi78778/GinkgoID
 go 1.26.0
 
 require (
+	github.com/yuin/goldmark v1.8.7
 	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.46.2
 )

@@ -58,6 +58,9 @@ type Config struct {
 	PrivacyPolicyVersion string
 	PrivacyController    string
 	PrivacyContactEmail  string
+	LegalEffectiveDate   string
+	PrivacyStorage       string
+	PrivacyMailDelivery  string
 	AllowRegistration    bool
 	EnableOfflineAccess  bool
 	TrustedProxyCIDRs    []netip.Prefix
@@ -83,6 +86,8 @@ type Handler struct {
 	clock        func() time.Time
 	logger       *slog.Logger
 	assetVersion string
+	termsHTML    template.HTML
+	privacyHTML  template.HTML
 
 	onceMu      sync.Mutex
 	onceSecrets map[string]onceSecretEntry
@@ -129,6 +134,14 @@ func New(cfg Config) (*Handler, error) {
 		}
 		_, _ = assets.Write(data)
 	}
+	terms, err := policyHTML("GinkgoID-账号服务协议.md")
+	if err != nil {
+		return nil, err
+	}
+	privacy, err := policyHTML("GinkgoID-个人信息处理规则.md")
+	if err != nil {
+		return nil, err
+	}
 	return &Handler{
 		cfg:          cfg,
 		origin:       u.Scheme + "://" + u.Host,
@@ -136,6 +149,8 @@ func New(cfg Config) (*Handler, error) {
 		clock:        cfg.Clock,
 		logger:       cfg.Logger,
 		assetVersion: fmt.Sprintf("%x", assets.Sum(nil)[:8]),
+		termsHTML:    terms,
+		privacyHTML:  privacy,
 		onceSecrets:  make(map[string]onceSecretEntry),
 	}, nil
 }
@@ -151,6 +166,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	data["TermsVersion"] = h.cfg.TermsVersion
 	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
 	data["AllowRegistration"] = h.cfg.AllowRegistration
+	data["PrivacyMailDelivery"] = h.cfg.PrivacyMailDelivery
 	data["AssetVersion"] = h.assetVersion
 	data["Page"] = strings.TrimSuffix(name, ".html")
 

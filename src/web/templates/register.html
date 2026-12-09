@@ -19,7 +19,7 @@
     <label class="field">邮箱地址
       <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="register-email-help" required>
     </label>
-    <p id="register-email-help" class="muted">验证邮件由受托邮件服务投递。邮箱用于 GinkgoID 账号验证。</p>
+    <p id="register-email-help" class="muted">邮箱用于 GinkgoID 账号验证。请先查看<a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a>中的邮件投递说明。{{if .PrivacyMailDelivery}} {{.PrivacyMailDelivery}}{{end}}</p>
     <button type="submit" class="btn {{if .EmailChallenge}}btn-secondary{{else}}btn-primary{{end}}">发送验证码</button>
   </form>
   {{if .EmailChallenge}}</details>{{end}}

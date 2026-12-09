@@ -34,6 +34,14 @@
   .muted { @apply text-sm leading-relaxed text-muted; }
   .panel { @apply min-w-0 rounded-2xl border border-line bg-white p-5 sm:p-7; }
   .panel-muted { @apply min-w-0 rounded-xl border border-line bg-soft p-4; }
+  .policy-body { @apply space-y-4 break-words leading-relaxed; }
+  .policy-body h2 { @apply mt-7 text-xl font-semibold tracking-tight; }
+  .policy-body a { @apply font-medium text-brand underline underline-offset-4; }
+  .policy-body ol { @apply list-decimal space-y-2 ps-6; }
+  .policy-body ul { @apply list-disc space-y-2 ps-6; }
+  .policy-body table { @apply block w-full overflow-x-auto border-collapse text-sm; }
+  .policy-body :is(th, td) { @apply min-w-28 border border-line p-3 text-left align-top; }
+  .policy-body th { @apply bg-soft; }
   .row-between { @apply flex flex-wrap items-center justify-between gap-3; }
   .button-row { @apply flex flex-wrap items-center gap-3; }
   .link { @apply font-medium text-brand underline underline-offset-4 hover:text-brand-dark; overflow-wrap: anywhere; }

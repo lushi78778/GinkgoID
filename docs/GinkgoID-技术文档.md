@@ -21,7 +21,7 @@ GinkgoID 是供个人多个网站共用的 OpenID Provider。用户在 OP 注册
 
 正式使用账号前必须验证邮箱，含 CLI 开通的普通账号和管理员账号。用户名是全局唯一、可修改的登录名，`sub` 始终不变。显式登出覆盖同一浏览器配置中历次会话，包括重新认证前的会话。
 
-HTTP 适配、业务事务策略、SQL 和密码学原语各有归属。使用 `net/http`、`html/template`、`database/sql` 与 Go 标准密码库，运行时代码仅直接依赖 `modernc.org/sqlite` 和 `golang.org/x/crypto/bcrypt`。首期核心链路（不含测试、模板、SQL 及 §18.4 的邮件验证模块）Go 代码参考 3000–4500 行，不为压缩行数省略 §3.2 注释或分层边界。更换数据库时先重构 `store`，确认多实例需求后再评估 Redis。
+HTTP 适配、业务事务策略、SQL 和密码学原语各有归属。使用 `net/http`、`html/template`、`database/sql` 与 Go 标准密码库，运行时代码直接依赖 `modernc.org/sqlite`、`golang.org/x/crypto/bcrypt` 和用于渲染协议的 Goldmark。首期核心链路（不含测试、模板、SQL 及 §18.4 的邮件验证模块）Go 代码参考 3000–4500 行，不为压缩行数省略 §3.2 注释或分层边界。更换数据库时先重构 `store`，确认多实例需求后再评估 Redis。
 
 先实现模型、迁移、WAL 和 PKCE/RS256 原语，再完成本地账户运维、邮箱验证、会话及管理员登记 RP。随后连通 Discovery、授权码、换码、UserInfo 和登出，用合成账号测试两家 RP 并完成恢复演练。真实用户封闭试用按 §18.6 验收后开放。邮箱验证纳入首期基础验收，离线轮换及公开注册分别按启用范围验收。每条链路合入时运行 §15 对应测试。
 
@@ -118,6 +118,7 @@ GinkgoID/
 │       └── demo/oidc-rp/
 ├── demo/oidc-rp/
 ├── deploy/nginx/
+├── docs/
 ├── go.mod
 ├── Dockerfile
 └── compose.yaml
@@ -1815,6 +1816,9 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 | `GINKGOID_PRIVACY_POLICY_VERSION` | `local-draft` | 当前生效并对用户展示的规则版本。每份正式规则使用唯一版本，真实用户环境须替换草稿值。变更时按 §9.4 处置。 |
 | `GINKGOID_PRIVACY_CONTROLLER_NAME` | 空 | `/privacy` 公示的个人信息处理者姓名或名称，通过部署环境配置。 |
 | `GINKGOID_PRIVACY_CONTACT_EMAIL` | 空 | `/privacy` 公示的个人信息事务联系邮箱。填写单个邮件地址，通过部署环境配置。 |
+| `GINKGOID_LEGAL_EFFECTIVE_DATE` | 空 | 两份协议当前发布版本的生效日期，格式为 `YYYY-MM-DD`。 |
+| `GINKGOID_PRIVACY_STORAGE` | 空 | 核实后的实际托管方、运行数据和备份存放说明。 |
+| `GINKGOID_PRIVACY_MAIL_DELIVERY` | 空 | 核实后的投递服务商、处理数据、处理地点和联系方式。在邮箱提交前和隐私页展示。 |
 | `GINKGOID_PRIVACY_KEYS_FILE` | 必填 | 只读版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
 | `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `src/internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
 | `GINKGOID_LISTEN_ADDR` | `:8080` | 容器内 HTTP 监听地址。生产 TLS 由可信入口提供。 |
@@ -1843,6 +1847,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY src ./src
+COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md ./docs/
 # SQLite 使用纯 Go driver，构建不需要 CGO。
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
 
@@ -2409,7 +2414,7 @@ services:
 </footer>
 ```
 
-[《GinkgoID 账号服务协议》](GinkgoID-账号服务协议.md)和[《GinkgoID 个人信息处理规则》](GinkgoID-个人信息处理规则.md)是面向用户的发布草稿。正式发布时填写提供者/处理者姓名或名称、受理人员或渠道、联系邮箱、正式域名、版本及生效日期、存放地区和实际接收方，核对各能力的开启状态。`/terms` 与 `/privacy` 无需账号。登录、注册及邮箱提交前提供易于访问的协议、规则和当场告知。导入或人工创建真实用户账号也须在收集前完成告知与协议确认。首期注册和人工建号核对年满 14 周岁要求，采用页面主动确认等与风险相称的方式，默认无需收集出生日期和证件。发现误收后限制处理、核实并依法删除。确需处理未满 14 周岁未成年人的个人信息时，先落实专门处理规则、监护人同意、权利受理及适用的影响评估。 [《个人信息保护法》第 17、28、31、55 条](https://www.miit.gov.cn/zwgk/zcwj/flfg/art/2022/art_04a0f1fb5df244e39688fd5372623a8d.html) · [《网络数据安全管理条例》第 21、22 条](https://app.www.gov.cn/govdata/gov/202409/30/520076/article.html)
+[《GinkgoID 账号服务协议》](GinkgoID-账号服务协议.md)和[《GinkgoID 个人信息处理规则》](GinkgoID-个人信息处理规则.md)是用户页面的同源正文。`/terms` 与 `/privacy` 无需账号。主体、联系方式、域名、版本、生效日期、托管及邮件说明从部署配置注入。正式发布前核对实际接收方、留存及已启用能力。登录、注册及邮箱提交前提供易于访问的协议、规则和当场告知。导入或人工创建真实用户账号也须在收集前完成告知与协议确认。首期注册和人工建号核对年满 14 周岁要求，采用页面主动确认等与风险相称的方式，默认无需收集出生日期和证件。发现误收后限制处理、核实并依法删除。确需处理未满 14 周岁未成年人的个人信息时，先落实专门处理规则、监护人同意、权利受理及适用的影响评估。 [《个人信息保护法》第 17、28、31、55 条](https://www.miit.gov.cn/zwgk/zcwj/flfg/art/2022/art_04a0f1fb5df244e39688fd5372623a8d.html) · [《网络数据安全管理条例》第 21、22 条](https://app.www.gov.cn/govdata/gov/202409/30/520076/article.html)
 
 #### 处理依据和对外提供
 

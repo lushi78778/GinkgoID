@@ -4,7 +4,14 @@
     <h1 class="page-title">GinkgoID 账号服务协议</h1>
     <p class="muted">当前版本 <code>{{.TermsVersion}}</code></p>
   </header>
-  <p class="rule leading-relaxed">本服务为已登记站点提供统一账号登录与授权管理。正式使用账号前须完成邮箱验证，且用户须年满 14 周岁。接入站点通过不可变标识 <code>iss + sub</code> 识别账号。</p>
+  {{if .Draft}}<p class="notice">测试部署草稿，正式生效日期待发布。</p>{{end}}
+  <dl class="details-grid panel-muted">
+    {{if .PrivacyController}}<div><dt>服务提供者</dt><dd>{{.PrivacyController}}</dd></div>{{end}}
+    <div><dt>服务地址</dt><dd>{{.ServiceAddress}}</dd></div>
+    {{if .LegalEffectiveDate}}<div><dt>生效日期</dt><dd><time datetime="{{.LegalEffectiveDate}}">{{.LegalEffectiveDate}}</time></dd></div>{{end}}
+    {{if .PrivacyContactEmail}}<div><dt>联系邮箱</dt><dd><a class="link" href="{{.PrivacyContactLink}}">{{.PrivacyContactEmail}}</a></dd></div>{{end}}
+  </dl>
+  <div class="policy-body">{{.PolicyBody}}</div>
   <a class="btn btn-secondary" href="/">返回首页</a>
 </article>
 {{end}}
