@@ -23,6 +23,26 @@ import (
 	"golang.org/x/oauth2"
 )
 
+func TestPublicDemoAccount(t *testing.T) {
+	const host = "rp.localhost:8443"
+	app := &demo{issuer: "https://id.example.org"}
+	get := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.routes(host).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://"+host+"/", nil))
+		return w
+	}
+	if rec := get(); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `id="public-account"`) {
+		t.Fatalf("空配置时演示账号区域应隐藏: %d", rec.Code)
+	}
+	app.publicAccount = demoPublicAccount{Username: "example-user", Password: "test<example>password"}
+	rec := get()
+	for _, want := range []string{`id="public-account"`, "example-user", "test&lt;example&gt;password", `href="/login"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("演示首页缺少 %q", want)
+		}
+	}
+}
+
 func TestDemoTerms(t *testing.T) {
 	const host = "rp.localhost:8443"
 	app := &demo{termsInfo: demoTermsInfo{

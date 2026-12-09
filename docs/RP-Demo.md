@@ -43,6 +43,10 @@ GinkgoID 通过浏览器重定向完成回调。Demo 只监听 `127.0.0.1`，用
 
 Demo 登录入口链接到本站 `/terms`。[协议正文](RP-Demo-服务协议.md)与网页共用内容。部署时可通过 `OIDC_DEMO_OPERATOR`、`OIDC_DEMO_CONTACT_EMAIL`、`OIDC_DEMO_TERMS_VERSION` 配置公开资料。启用 Cloudflare 后，通过 `OIDC_DEMO_PRIVACY_DISTRIBUTION` 填写分发地域说明。Compose 沿用项目名 `oidc-rp` 和原有的数据卷。
 
+## 公开演示账号
+
+如需在未登录首页展示演示账号，将已在 GinkgoID 开通、验证邮箱的普通演示账号填入 Demo 自己的 `.env`，配置 `OIDC_DEMO_PUBLIC_USERNAME` 与 `OIDC_DEMO_PUBLIC_PASSWORD`。两项都留空时隐藏该区域。页面会明文公开这两个值，只填写专门用于演示的账号。设置展示值不会创建或修改 OP 账号。
+
 ## 本地检查
 
 从仓库根目录执行。

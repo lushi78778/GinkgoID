@@ -1,18 +1,25 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"strconv"
 	"strings"
 )
 
 // demoConfig 集中管理接入信息、监听和公开说明。命令行选项沿用旧名称。
+type demoPublicAccount struct {
+	Username string
+	Password string
+}
+
 type demoConfig struct {
 	Issuer, ClientID, SecretFile string
 	PublicURL, Listen, DBPath    string
 	CertFile, KeyFile            string
 	Port                         int
 	Terms                        demoTermsInfo
+	PublicAccount                demoPublicAccount
 }
 
 func loadDemoConfig(flags *flag.FlagSet, args []string, lookup func(string) (string, bool)) (demoConfig, error) {
@@ -43,6 +50,13 @@ func loadDemoConfig(flags *flag.FlagSet, args []string, lookup func(string) (str
 		Contact:      env("OIDC_DEMO_CONTACT_EMAIL", ""),
 		Version:      env("OIDC_DEMO_TERMS_VERSION", "local-draft"),
 		Distribution: env("OIDC_DEMO_PRIVACY_DISTRIBUTION", ""),
+	}
+	cfg.PublicAccount = demoPublicAccount{
+		Username: env("OIDC_DEMO_PUBLIC_USERNAME", ""),
+		Password: env("OIDC_DEMO_PUBLIC_PASSWORD", ""),
+	}
+	if (cfg.PublicAccount.Username == "") != (cfg.PublicAccount.Password == "") {
+		return demoConfig{}, errors.New("演示账号和公开密码须一起设置")
 	}
 	return cfg, nil
 }

@@ -32,6 +32,16 @@
       {{else}}
       <h1 class="page-title">统一登录演示</h1>
       <p class="muted">登录并授权后，可查看此站点收到的账号资料。</p>
+      {{if .PublicAccount.Username}}
+      <section class="panel space-y-2" aria-labelledby="public-account">
+        <h2 class="section-title" id="public-account">演示账号</h2>
+        <dl class="details-grid">
+          <div><dt>用户名</dt><dd><code>{{.PublicAccount.Username}}</code></dd></div>
+          <div><dt>密码</dt><dd><code>{{.PublicAccount.Password}}</code></dd></div>
+        </dl>
+        <p class="muted">公共账号，仅供体验登录。请勿填写个人资料。</p>
+      </section>
+      {{end}}
       <a class="btn btn-primary" href="/login">通过 GinkgoID 登录</a>
       {{end}}
     </section>

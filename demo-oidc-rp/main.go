@@ -43,16 +43,17 @@ type loginFlow struct {
 }
 
 type demo struct {
-	provider    *oidc.Provider
-	verifier    *oidc.IDTokenVerifier
-	client      *http.Client
-	oauth       oauth2.Config
-	db          *sql.DB
-	issuer      string
-	origin      string
-	userInfoURL string
-	tokenCipher cipher.AEAD
-	termsInfo   demoTermsInfo
+	provider      *oidc.Provider
+	verifier      *oidc.IDTokenVerifier
+	client        *http.Client
+	oauth         oauth2.Config
+	db            *sql.DB
+	issuer        string
+	origin        string
+	userInfoURL   string
+	tokenCipher   cipher.AEAD
+	termsInfo     demoTermsInfo
+	publicAccount demoPublicAccount
 }
 
 type profile struct {
@@ -119,6 +120,7 @@ func main() {
 		log.Fatal(err)
 	}
 	app.termsInfo = cfg.Terms
+	app.publicAccount = cfg.PublicAccount
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           app.routes(host),
@@ -418,10 +420,11 @@ func (d *demo) render(w http.ResponseWriter, status int, user *profile, message 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	data := struct {
-		Profile *profile
-		Issuer  string
-		Message string
-	}{user, d.issuer, message}
+		Profile       *profile
+		Issuer        string
+		Message       string
+		PublicAccount demoPublicAccount
+	}{user, d.issuer, message, d.publicAccount}
 	if err := page.Execute(w, data); err != nil {
 		log.Print("渲染 Demo 页面失败")
 	}
