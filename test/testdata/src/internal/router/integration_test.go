@@ -538,6 +538,56 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			t.Fatalf("已删除 RP 仍可查询，状态 %d", rec.Code)
 		}
 	})
+	t.Run("修改密码并结束既有会话", func(t *testing.T) {
+		page := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+		for _, link := range []string{"/account/password", "/account/username", "/account/email", "/account/login-methods#passkeys", "#account-activity"} {
+			if !strings.Contains(page.Body.String(), `href="`+link+`"`) {
+				t.Fatalf("找不到账户入口 %s", link)
+			}
+		}
+		passwordURL := accountURL + "/password"
+		formPage := doReq(httptest.NewRequest(http.MethodGet, passwordURL, nil), jar)
+		if formPage.Code != http.StatusOK {
+			t.Fatalf("修改密码页状态码 %d", formPage.Code)
+		}
+		values := url.Values{
+			"csrf": {extractInputValue(t, formPage.Body.String(), "csrf")}, "current_password": {"wrong-password"},
+			"new_password": {"another-valid-password"}, "confirm_password": {"another-valid-password"},
+		}
+		post := func(origin string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, passwordURL, strings.NewReader(values.Encode()))
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			return doReq(req, jar)
+		}
+		if got := post("https://other.example.org").Code; got != http.StatusForbidden {
+			t.Fatalf("跨站修改密码未被拒绝: %d", got)
+		}
+		if got := post("https://id.example.org").Code; got != http.StatusUnauthorized {
+			t.Fatalf("错误当前密码未被拒绝: %d", got)
+		}
+		values.Set("current_password", "owner-password-123")
+		oldCookies := cookieJar{}
+		for name, cookie := range jar {
+			oldCookies[name] = cookie
+		}
+		if rec := post("https://id.example.org"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login?password_changed=1" {
+			t.Fatalf("修改密码未跳回登录页: %d", rec.Code)
+		}
+		if rec := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), oldCookies); rec.Code != http.StatusSeeOther ||
+			rec.Header().Get("Location") != "/login" {
+			t.Fatalf("改密前的会话仍能访问账户页: %d", rec.Code)
+		}
+		loginPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+		login := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {extractInputValue(t, loginPage.Body.String(), "csrf")}}
+		if rec := postLogin(login); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("旧密码仍可登录: %d", rec.Code)
+		}
+		login.Set("password", "another-valid-password")
+		if rec := postLogin(login); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
+			t.Fatalf("新密码不能登录: %d", rec.Code)
+		}
+	})
 }
 
 func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) *httptest.ResponseRecorder, signedIn cookieJar, base url.Values) {

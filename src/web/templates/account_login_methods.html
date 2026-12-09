@@ -13,7 +13,7 @@
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
   <section class="panel space-y-4">
-    <h2 class="section-title">动态验证码</h2>
+    <h2 class="section-title" id="totp">动态验证码</h2>
     {{if .Result.TOTPSecret}}
       <p>在验证器中扫描二维码，再输入当前的 6 位验证码。设置请求有效期为 5 分钟。</p>
       {{if .TOTPQR}}<img src="{{.TOTPQR}}" width="192" height="192" alt="动态验证码设置二维码">{{end}}
@@ -56,7 +56,7 @@
     {{end}}
   </section>
   <section class="panel space-y-4">
-    <h2 class="section-title">通行密钥</h2>
+    <h2 class="section-title" id="passkeys">通行密钥</h2>
     {{range .Passkeys}}
       <details class="rule">
         <summary class="method-summary">添加于 {{.Name}}</summary>
@@ -81,7 +81,7 @@
     </details>
   </section>
   <section class="panel space-y-4">
-    <h2 class="section-title">恢复码</h2>
+    <h2 class="section-title" id="recovery-codes-settings">恢复码</h2>
     {{if .Result.RecoveryCodes}}
       <p class="notice">请将这些恢复码保存在安全的地方。离开此页后无法再次查看。用其中任意一枚重置密码后，其余恢复码也会失效。</p>
       <div data-copy-group>

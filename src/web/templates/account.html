@@ -2,16 +2,29 @@
 <div class="space-y-6">
   <header class="space-y-3">
     <h1 class="page-title">我的账户</h1>
-    <div class="button-row">
-      <a class="link" href="/account/apps">接入申请</a>
-      {{if .IsAdmin}}<a class="link" href="/admin/clients">RP 管理</a>{{end}}
-    </div>
+    <p class="muted">{{.Username}}</p>
+    <nav class="button-row" aria-label="账户页面导航">
+      <a class="link" href="#account-security">账号安全</a>
+      <a class="link" href="#account-consents">已授权站点</a>
+      <a class="link" href="#account-activity">登录记录</a>
+    </nav>
   </header>
+
+  <section class="panel space-y-3" aria-labelledby="account-security">
+    <h2 class="section-title" id="account-security">账号安全</h2>
+    <div class="button-row">
+      <a class="btn btn-primary" href="/account/password">修改密码</a>
+      <a class="btn btn-secondary" href="/account/login-methods#totp">动态验证码</a>
+      <a class="btn btn-secondary" href="/account/login-methods#passkeys">通行密钥</a>
+      <a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>
+      <a class="btn btn-secondary" href="/account/email">管理邮箱</a>
+    </div>
+  </section>
 
   <section class="panel space-y-4" aria-labelledby="account-info">
     <h2 class="section-title" id="account-info">账户信息</h2>
     <dl class="details-grid">
-      <div><dt>用户名</dt><dd>{{.Username}}</dd></div>
+      <div><dt>用户名</dt><dd>{{.Username}} <a class="link" href="/account/username">修改</a></dd></div>
       <div>
         <dt>用户 ID</dt>
         <dd class="copy-row" data-copy-group>
@@ -24,43 +37,6 @@
       <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
       {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
     </dl>
-    <div class="button-row">
-      <a class="btn btn-primary" href="/account/login-methods">登录方式</a>
-      <a class="link" href="/account/email">管理邮箱</a>
-    </div>
-    <details>
-      <summary class="method-summary">修改用户名</summary>
-      <form class="method-form max-w-sm" method="post" action="/account/username">
-        <input type="hidden" name="csrf" value="{{.RenameCSRF}}">
-        <input type="hidden" name="current_username" value="{{.Username}}">
-        <label class="field">新用户名
-          <input name="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required>
-        </label>
-        <label class="field">当前密码
-          <input type="password" name="current_password" autocomplete="current-password" required>
-        </label>
-        <button type="submit" class="btn btn-primary">保存</button>
-      </form>
-    </details>
-    <details>
-      <summary class="method-summary">登录记录（北京时间）</summary>
-      <dl class="details-grid mt-3">
-        <div>
-          <dt>最近登录</dt>
-          {{if .LatestAt.Text}}
-          <dd><time datetime="{{.LatestAt.DateTime}}">{{.LatestAt.Text}}</time></dd>
-          {{if .LatestIP}}<dd><code>{{.LatestIP}}</code></dd>{{end}}
-          {{else}}<dd>暂无记录</dd>{{end}}
-        </div>
-        <div>
-          <dt>上次登录</dt>
-          {{if .PreviousAt.Text}}
-          <dd><time datetime="{{.PreviousAt.DateTime}}">{{.PreviousAt.Text}}</time></dd>
-          {{if .PreviousIP}}<dd><code>{{.PreviousIP}}</code></dd>{{end}}
-          {{else}}<dd>暂无记录</dd>{{end}}
-        </div>
-      </dl>
-    </details>
   </section>
 
   <section class="panel space-y-3" aria-labelledby="account-consents">
@@ -89,6 +65,35 @@
     {{else}}
     <p class="muted">暂无有效站点授权。</p>
     {{end}}
+  </section>
+
+  <section class="panel space-y-3" aria-labelledby="account-activity">
+    <h2 class="section-title" id="account-activity">登录记录（北京时间）</h2>
+    <dl class="details-grid">
+        <div>
+          <dt>最近登录</dt>
+          {{if .LatestAt.Text}}
+          <dd><time datetime="{{.LatestAt.DateTime}}">{{.LatestAt.Text}}</time></dd>
+          {{if .LatestIP}}<dd><code>{{.LatestIP}}</code></dd>{{end}}
+          {{else}}<dd>暂无记录</dd>{{end}}
+        </div>
+        <div>
+          <dt>上次登录</dt>
+          {{if .PreviousAt.Text}}
+          <dd><time datetime="{{.PreviousAt.DateTime}}">{{.PreviousAt.Text}}</time></dd>
+          {{if .PreviousIP}}<dd><code>{{.PreviousIP}}</code></dd>{{end}}
+          {{else}}<dd>暂无记录</dd>{{end}}
+        </div>
+    </dl>
+  </section>
+
+  <section class="panel space-y-3" aria-labelledby="account-developer">
+    <h2 class="section-title" id="account-developer">开发者</h2>
+    <div class="button-row">
+      <a class="link" href="/account/apps">接入申请</a>
+      <a class="link" href="/developers">接入文档</a>
+      {{if .IsAdmin}}<a class="link" href="/admin/clients">RP 管理</a>{{end}}
+    </div>
   </section>
 
   <section class="panel space-y-3" aria-labelledby="account-signout">

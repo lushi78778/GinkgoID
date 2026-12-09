@@ -125,11 +125,12 @@ func (h *Handler) LoginGet(w http.ResponseWriter, r *http.Request) {
 	loginCSRF := computeCSRF(formOrFlowKey, "POST", "/login", tx, string(bHash[:]), genStr)
 	logoutCSRF := computeCSRF(bCred, "POST", "/logout", genStr)
 	h.renderPage(w, http.StatusOK, "login.html", cspCrossRedirectInit, map[string]any{
-		"Title":      "登录",
-		"Tx":         tx,
-		"CSRF":       loginCSRF,
-		"LogoutCSRF": logoutCSRF,
-		"Recovered":  q["recovered"] == "1",
+		"Title":           "登录",
+		"Tx":              tx,
+		"CSRF":            loginCSRF,
+		"LogoutCSRF":      logoutCSRF,
+		"Recovered":       q["recovered"] == "1",
+		"PasswordChanged": q["password_changed"] == "1",
 	})
 }
 
@@ -696,7 +697,6 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"PreviousAt": localTime(activity.Previous.At),
 		"PreviousIP": activity.Previous.IP,
 		"Consents":   rows,
-		"RenameCSRF": computeCSRF(sessCred, "POST", "/account/username", sess.Username),
 		"LogoutCSRF": computeCSRF(bCred, "POST", "/logout", genStr),
 	})
 }
@@ -736,7 +736,7 @@ func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
 		RateLimitKey:      rlKey,
 	})
 	if err != nil {
-		if h.writeRateLimitOrBusy(w, err, false, "/account") {
+		if h.writeRateLimitOrBusy(w, err, false, "/account/username") {
 			return
 		}
 		switch {

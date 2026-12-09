@@ -419,6 +419,7 @@ Cache-Control: no-store
 | POST `/consent` | `tx,decision=allow\|deny,csrf`，可选 `offline_decision=allow`，flow 与 session Cookie | 303 RP 回调，允许返回 code，拒绝返回 `access_denied`。省略离线选择时只按在线授权签码 | 400 输入或流程，403 CSRF，409 告知或授权状态已变化。失效会话按流程恢复认证或返回 `login_required`。 |
 | GET `/account` | session Cookie | 200 当前账户、改名表单、已授权 RP 列表与一键撤回表单、邮箱管理和注销办理方式、登出表单及管理员入口 | 303 登录或邮箱验证。 |
 | GET/POST `/account/login-methods` | 正式会话，变更时验证当前密码、CSRF 和对应方式的操作参数 | 查看或设置动态验证码、通行密钥和恢复码，见 §15.4。 | 400 凭据或状态不符，403 CSRF，429 限流。 |
+| GET/POST `/account/password` | 正式会话。POST 使用 `current_password,new_password,confirm_password,csrf`。 | GET 显示改密表单。POST 在同一事务更新密码、撤销该账号全部会话及其派生凭据，再 303 回登录页。已设置的可选登录方式沿用。 | 400 密码格式或二次确认有误，401 当前密码无效，403 来源或 CSRF 不符，429 限流。 |
 | POST `/account/username` | `username,current_password,csrf` 与正式会话 Cookie | 303 `/account`，按 §8.1 修改用户名 | 400 格式错误，401 会话无效或密码错误，403 CSRF，409 `username_unavailable` 或旧表单，429 限流。 |
 | POST `/account/consents/{client_id}/revoke` | path `client_id`，`csrf` 与 session Cookie | 303 `/account`，同一写事务撤回该 RP 在线及离线授权并撤销双方派生凭据 | 401 会话无效，403 CSRF，404 `client_not_found`。 |
 | POST `/logout` | `csrf` 与已识别浏览器的关联 Cookie | 303 登录，清除会话及本次可识别的交互 Cookie | 401 缺失或未知的浏览器关联，403 CSRF，409 表单已经过期；事务失败保留凭据供重试。 |
