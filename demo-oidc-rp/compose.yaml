@@ -8,6 +8,18 @@ services:
     init: true
     restart: unless-stopped
     read_only: true
+    stop_grace_period: 20s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       OIDC_DEMO_ISSUER: "${OIDC_DEMO_ISSUER:?请设置身份服务 HTTPS 地址}"
       OIDC_DEMO_PUBLIC_URL: "${OIDC_DEMO_PUBLIC_URL:?请设置 Demo 公网 HTTPS 地址}"

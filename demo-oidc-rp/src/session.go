@@ -19,6 +19,11 @@ type demoSession struct {
 	tokenExpiresAt  int64
 }
 
+type cachedVerification struct {
+	username  string
+	expiresAt time.Time
+}
+
 func (d *demo) checkSession(ctx context.Context, key string, now time.Time) (*demoSession, error) {
 	session, err := d.loadSession(ctx, key, now)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -34,35 +39,70 @@ func (d *demo) checkSession(ctx context.Context, key string, now time.Time) (*de
 	if session.tokenExpiresAt <= now.Unix() {
 		return nil, errDemoNeedsRenewal
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.userInfoURL, nil)
+	cacheKey := string(cookieDigest(key))
+	if d.verifyCacheTTL > 0 {
+		d.verifyMu.Lock()
+		cached, ok := d.verifyCache[cacheKey]
+		d.verifyMu.Unlock()
+		if ok && now.Before(cached.expiresAt) {
+			session.Username = cached.username
+			return session, nil
+		}
+	}
+	current, err := d.fetchUserInfo(ctx, string(token))
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+string(token))
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, errDemoSessionInvalid
-	case http.StatusOK:
-	default:
-		return nil, errors.New("身份服务暂时无法核验访问权限")
-	}
-	var current struct {
-		Subject  string `json:"sub"`
-		Username string `json:"preferred_username"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&current); err != nil {
 		return nil, err
 	}
 	if current.Subject != session.Subject {
 		return nil, errDemoSessionInvalid
 	}
 	session.Username = current.Username
+	if d.verifyCacheTTL > 0 {
+		d.verifyMu.Lock()
+		if d.verifyCache == nil {
+			d.verifyCache = make(map[string]cachedVerification)
+		}
+		if len(d.verifyCache) > 1024 {
+			for k, v := range d.verifyCache {
+				if !now.Before(v.expiresAt) {
+					delete(d.verifyCache, k)
+				}
+			}
+		}
+		d.verifyCache[cacheKey] = cachedVerification{username: current.Username, expiresAt: now.Add(d.verifyCacheTTL)}
+		d.verifyMu.Unlock()
+	}
 	return session, nil
+}
+
+type userInfoPayload struct {
+	Subject  string `json:"sub"`
+	Username string `json:"preferred_username"`
+}
+
+func (d *demo) fetchUserInfo(ctx context.Context, accessToken string) (userInfoPayload, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.userInfoURL, nil)
+	if err != nil {
+		return userInfoPayload{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return userInfoPayload{}, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return userInfoPayload{}, errDemoSessionInvalid
+	case http.StatusOK:
+	default:
+		return userInfoPayload{}, errors.New("身份服务暂时无法核验访问权限")
+	}
+	var current userInfoPayload
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&current); err != nil {
+		return userInfoPayload{}, err
+	}
+	return current, nil
 }
 
 func (d *demo) sessionStatus(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +129,11 @@ func (d *demo) sessionStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *demo) removeSession(w http.ResponseWriter, r *http.Request, key string) error {
-	if _, err := d.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE cookie_digest = ?", cookieDigest(key)); err != nil {
+	digest := cookieDigest(key)
+	d.verifyMu.Lock()
+	delete(d.verifyCache, string(digest))
+	d.verifyMu.Unlock()
+	if _, err := d.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE cookie_digest = ?", digest); err != nil {
 		return err
 	}
 	setDemoCookie(w, sessionCookie, "", -1)

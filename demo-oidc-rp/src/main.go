@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"embed"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,8 +20,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -43,17 +49,20 @@ type loginFlow struct {
 }
 
 type demo struct {
-	provider      *oidc.Provider
-	verifier      *oidc.IDTokenVerifier
-	client        *http.Client
-	oauth         oauth2.Config
-	db            *sql.DB
-	issuer        string
-	origin        string
-	userInfoURL   string
-	tokenCipher   cipher.AEAD
-	termsInfo     demoTermsInfo
-	publicAccount demoPublicAccount
+	provider       *oidc.Provider
+	verifier       *oidc.IDTokenVerifier
+	client         *http.Client
+	oauth          oauth2.Config
+	db             *sql.DB
+	issuer         string
+	origin         string
+	userInfoURL    string
+	tokenCipher    cipher.AEAD
+	termsInfo      demoTermsInfo
+	publicAccount  demoPublicAccount
+	verifyCacheTTL time.Duration
+	verifyMu       sync.Mutex
+	verifyCache    map[string]cachedVerification
 }
 
 type profile struct {
@@ -121,6 +130,7 @@ func main() {
 	}
 	app.termsInfo = cfg.Terms
 	app.publicAccount = cfg.PublicAccount
+	app.verifyCacheTTL = 15 * time.Second
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           app.routes(host),
@@ -128,12 +138,39 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
-	log.Printf("打开 %s，登记的回调地址为 %s/callback", baseURL, baseURL)
-	if cfg.Listen == "" {
-		log.Fatal(server.ListenAndServeTLS(cfg.CertFile, cfg.KeyFile))
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("打开 %s，登记的回调地址为 %s/callback", baseURL, baseURL)
+		var serveErr error
+		if cfg.Listen == "" {
+			serveErr = server.ListenAndServeTLS(cfg.CertFile, cfg.KeyFile)
+		} else {
+			serveErr = server.ListenAndServe()
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
+		}
+		close(errCh)
+	}()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			log.Printf("Demo 服务异常退出：%v", err)
+			_ = db.Close()
+			os.Exit(1)
+		}
+	case <-sigCtx.Done():
+		log.Print("收到退出信号，开始优雅停机")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutCtx); err != nil {
+			log.Printf("Demo 优雅停机失败：%v", err)
+		}
 	}
-	log.Fatal(server.ListenAndServe())
 }
 
 func httpsOrigin(address string) (*url.URL, error) {
@@ -215,11 +252,18 @@ func (d *demo) routes(host string) http.Handler {
 	mux.HandleFunc("POST /logout", d.logout)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "strict-origin")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		if r.Host != host {
 			http.Error(w, "请使用已登记的 Demo HTTPS 地址", http.StatusBadRequest)
+			return
+		}
+		// 显式拦截 HEAD，避免 ServeMux 将 HEAD /login 分派给会写入 login_flows 的 GET 处理器。
+		if r.Method == http.MethodHead {
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -233,7 +277,7 @@ func (d *demo) home(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("authorization_ended") == "1" {
 			message = "授权已失效。请通过 GinkgoID 重新登录并确认授权。"
 		}
-		d.render(w, http.StatusOK, nil, message)
+		d.render(w, http.StatusOK, nil, message, "")
 		return
 	}
 	user, err := d.checkSession(r.Context(), cookie.Value, time.Now())
@@ -246,14 +290,14 @@ func (d *demo) home(w http.ResponseWriter, r *http.Request) {
 			d.databaseError(w, err)
 			return
 		}
-		d.render(w, http.StatusOK, nil, "授权已失效。请通过 GinkgoID 重新登录并确认授权。")
+		d.render(w, http.StatusOK, nil, "授权已失效。请通过 GinkgoID 重新登录并确认授权。", "")
 		return
 	}
 	if err != nil {
-		d.render(w, http.StatusServiceUnavailable, nil, "暂时无法核验登录状态，请刷新重试。")
+		d.render(w, http.StatusServiceUnavailable, nil, "暂时无法核验登录状态，请刷新重试。", "")
 		return
 	}
-	d.render(w, http.StatusOK, &user.profile, "")
+	d.render(w, http.StatusOK, &user.profile, "", demoLogoutCSRF(cookie.Value))
 }
 
 func (d *demo) login(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +322,7 @@ func (d *demo) startFlow(w http.ResponseWriter, r *http.Request, renewalSession 
 	if err := d.saveFlow(r.Context(), key, oldKey, flow, now); errors.As(err, &flowLimit) {
 		w.Header().Set("Retry-After", strconv.FormatInt(flowLimit.retryAfterSeconds, 10))
 		d.render(w, http.StatusTooManyRequests, nil,
-			fmt.Sprintf("%s。请在 %d 秒后重试。", flowLimit.Error(), flowLimit.retryAfterSeconds))
+			fmt.Sprintf("%s。请在 %d 秒后重试。", flowLimit.Error(), flowLimit.retryAfterSeconds), "")
 		return
 	} else if err != nil {
 		d.databaseError(w, err)
@@ -304,13 +348,13 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	cookie, cookieErr := r.Cookie(flowCookie)
 	if err != nil || cookieErr != nil || len(query["state"]) != 1 {
-		d.render(w, http.StatusBadRequest, nil, "登录回调无效，请重新登录。")
+		d.render(w, http.StatusBadRequest, nil, "登录回调无效，请重新登录。", "")
 		return
 	}
 
 	flow, err := d.consumeFlow(r.Context(), cookie.Value, query.Get("state"), time.Now())
 	if errors.Is(err, sql.ErrNoRows) {
-		d.render(w, http.StatusBadRequest, nil, "登录已过期或回调不匹配，请重新登录。")
+		d.render(w, http.StatusBadRequest, nil, "登录已过期或回调不匹配，请重新登录。", "")
 		return
 	}
 	if err != nil {
@@ -324,7 +368,7 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	renewing := len(flow.renewalSession) != 0
 	if renewing && !bytes.Equal(flow.renewalSession, cookieDigest(oldKey)) {
-		d.render(w, http.StatusBadRequest, nil, "续接会话已变更，请返回首页。")
+		d.render(w, http.StatusBadRequest, nil, "续接会话已变更，请返回首页。", "")
 		return
 	}
 	if query.Has("error") || len(query["code"]) != 1 || query.Get("code") == "" {
@@ -332,7 +376,7 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 			d.endRenewal(w, r, oldKey)
 			return
 		}
-		d.render(w, http.StatusBadRequest, nil, "登录或授权未完成，请重新登录。")
+		d.render(w, http.StatusBadRequest, nil, "登录或授权未完成，请重新登录。", "")
 		return
 	}
 
@@ -340,7 +384,7 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	result, err := d.userProfile(ctx, query.Get("code"), flow)
 	if err != nil {
 		log.Print(err)
-		d.render(w, http.StatusBadGateway, nil, err.Error())
+		d.render(w, http.StatusBadGateway, nil, "登录校验失败，请重新发起登录。", "")
 		return
 	}
 	if renewing {
@@ -364,11 +408,20 @@ func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != d.origin {
-		d.render(w, http.StatusForbidden, nil, "请从 Demo 页面退出。")
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 || origins[0] != d.origin {
+		d.render(w, http.StatusForbidden, nil, "请从 Demo 页面退出。", "")
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		if err := r.ParseForm(); err != nil {
+			d.render(w, http.StatusBadRequest, nil, "表单格式无效。", "")
+			return
+		}
+		if !verifyDemoLogoutCSRF(cookie.Value, r.PostFormValue("csrf")) {
+			d.render(w, http.StatusForbidden, nil, "请刷新 Demo 页面后退出。", "")
+			return
+		}
 		if err := d.removeSession(w, r, cookie.Value); err != nil {
 			d.databaseError(w, err)
 			return
@@ -377,6 +430,17 @@ func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
 		setDemoCookie(w, sessionCookie, "", -1)
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func demoLogoutCSRF(sessionValue string) string {
+	mac := hmac.New(sha256.New, []byte(sessionValue))
+	_, _ = mac.Write([]byte("POST:/logout"))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func verifyDemoLogoutCSRF(sessionValue, provided string) bool {
+	expected := demoLogoutCSRF(sessionValue)
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*authenticatedUser, error) {
@@ -389,24 +453,25 @@ func (d *demo) userProfile(ctx context.Context, code string, flow loginFlow) (*a
 	if err != nil || identity.Subject == "" || identity.Nonce != flow.nonce {
 		return nil, errors.New("ID Token 验证失败")
 	}
+	now := time.Now()
+	if identity.IssuedAt.IsZero() || identity.IssuedAt.After(now.Add(2*time.Minute)) || identity.IssuedAt.Before(now.Add(-time.Hour)) {
+		return nil, errors.New("ID Token 签发时间无效")
+	}
 	if identity.AccessTokenHash != "" && identity.VerifyAccessToken(token.AccessToken) != nil {
 		return nil, errors.New("Access Token 与 ID Token 不匹配")
 	}
-	info, err := d.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	info, err := d.fetchUserInfo(ctx, token.AccessToken)
 	if err != nil || info.Subject != identity.Subject {
 		return nil, errors.New("UserInfo 读取失败或账号标识不匹配")
-	}
-	var claims struct {
-		Username string `json:"preferred_username"`
 	}
 	var identityClaims struct {
 		AuthTime int64 `json:"auth_time"`
 	}
-	if info.Claims(&claims) != nil || identity.Claims(&identityClaims) != nil {
+	if identity.Claims(&identityClaims) != nil {
 		return nil, errors.New("读取用户信息失败")
 	}
 	return &authenticatedUser{
-		profile: profile{Username: claims.Username, Subject: identity.Subject, Issuer: identity.Issuer, authTime: identityClaims.AuthTime},
+		profile: profile{Username: info.Username, Subject: identity.Subject, Issuer: identity.Issuer, authTime: identityClaims.AuthTime},
 		token:   token,
 	}, nil
 }
@@ -416,21 +481,26 @@ var pageFS embed.FS
 
 var page = template.Must(template.ParseFS(pageFS, "templates/index.html"))
 
-func (d *demo) render(w http.ResponseWriter, status int, user *profile, message string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
+func (d *demo) render(w http.ResponseWriter, status int, user *profile, message, logoutCSRF string) {
+	var buf bytes.Buffer
 	data := struct {
 		Profile       *profile
 		Issuer        string
 		Message       string
 		PublicAccount demoPublicAccount
-	}{user, d.issuer, message, d.publicAccount}
-	if err := page.Execute(w, data); err != nil {
+		LogoutCSRF    string
+	}{user, d.issuer, message, d.publicAccount, logoutCSRF}
+	if err := page.Execute(&buf, data); err != nil {
 		log.Print("渲染 Demo 页面失败")
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (d *demo) databaseError(w http.ResponseWriter, err error) {
 	log.Printf("Demo 数据库操作失败：%v", err)
-	d.render(w, http.StatusInternalServerError, nil, "暂时无法读取资料，请稍后重试。")
+	d.render(w, http.StatusInternalServerError, nil, "暂时无法读取资料，请稍后重试。", "")
 }

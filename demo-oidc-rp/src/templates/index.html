@@ -11,7 +11,7 @@
   <header class="site-header">
     <div class="shell site-nav">
       <a class="site-name" href="/">GinkgoID Demo</a>
-      <a class="link" href="{{.Issuer}}/account">GinkgoID 账户</a>
+      <a class="link" href="{{.Issuer}}/account" rel="noopener noreferrer">GinkgoID 账户</a>
     </div>
   </header>
   <main class="shell main-content flex-1">
@@ -26,6 +26,7 @@
         {{if .Profile.AuthTime}}<div><dt>认证时间（北京时间）</dt><dd><time datetime="{{.Profile.AuthTimeRFC3339}}">{{.Profile.AuthTime}}</time></dd></div>{{end}}
       </dl>
       <form class="space-y-2" method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
         <button class="btn btn-secondary" type="submit">退出 Demo</button>
         <p class="muted">退出 Demo 后，GinkgoID 会话仍可用于再次登录。</p>
       </form>
@@ -49,7 +50,7 @@
   <footer class="site-footer">
     <div class="shell site-nav">
       <a class="link" href="/terms">本站服务协议</a>
-      <a class="link" href="{{.Issuer}}/privacy">GinkgoID 个人信息处理规则</a>
+      <a class="link" href="{{.Issuer}}/privacy" rel="noopener noreferrer">GinkgoID 个人信息处理规则</a>
     </div>
   </footer>
 </body>

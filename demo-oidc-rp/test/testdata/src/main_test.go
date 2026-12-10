@@ -191,9 +191,10 @@ func TestDemoLogin(t *testing.T) {
 			if tt.tokenNonce != "" {
 				nonce = tt.tokenNonce
 			}
+			now := time.Now()
 			idToken, err := jwt.Signed(signer).Claims(map[string]any{
 				"iss": op.URL, "sub": subject, "aud": clientID, "nonce": nonce,
-				"exp": time.Now().Add(time.Minute).Unix(), "auth_time": time.Now().Unix(),
+				"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "auth_time": now.Unix(),
 			}).Serialize()
 			if err != nil {
 				t.Fatal(err)
@@ -346,11 +347,41 @@ func verifyDemoSession(t *testing.T, app *demo, host, path string, cookies []*ht
 		}
 		return body
 	}
-	if got := request(http.MethodPost, "/logout", "https://"+host); got.Code != http.StatusSeeOther {
-		t.Fatalf("logout status = %d", got.Code)
+	if got := request(http.MethodPost, "/logout", "https://"+host); got.Code != http.StatusForbidden {
+		t.Fatalf("missing csrf logout status = %d", got.Code)
+	}
+	logoutReq := httptest.NewRequest(http.MethodPost, "https://"+host+"/logout", strings.NewReader(url.Values{"csrf": {demoLogoutCSRF(session.Value)}}.Encode()))
+	logoutReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	logoutReq.Header.Set("Origin", "https://"+host)
+	logoutReq.AddCookie(session)
+	logoutRes := httptest.NewRecorder()
+	router.ServeHTTP(logoutRes, logoutReq)
+	if logoutRes.Code != http.StatusSeeOther {
+		t.Fatalf("logout status = %d", logoutRes.Code)
 	}
 	if got := request(http.MethodGet, "/", ""); strings.Contains(got.Body.String(), subject) {
 		t.Fatal("profile remains available after logout")
 	}
 	return body
+}
+
+func TestSecurityHeadersAndHeadRejected(t *testing.T) {
+	const host = "rp.localhost:8443"
+	app := &demo{issuer: "https://id.example.org", origin: "https://" + host}
+	router := app.routes(host)
+
+	getRes := httptest.NewRecorder()
+	router.ServeHTTP(getRes, httptest.NewRequest(http.MethodGet, "https://"+host+"/", nil))
+	if getRes.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d", getRes.Code)
+	}
+	if getRes.Header().Get("X-Frame-Options") != "DENY" || getRes.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing security headers: XFO=%q RP=%q", getRes.Header().Get("X-Frame-Options"), getRes.Header().Get("Referrer-Policy"))
+	}
+
+	headRes := httptest.NewRecorder()
+	router.ServeHTTP(headRes, httptest.NewRequest(http.MethodHead, "https://"+host+"/login", nil))
+	if headRes.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("HEAD /login status = %d, want 405", headRes.Code)
+	}
 }

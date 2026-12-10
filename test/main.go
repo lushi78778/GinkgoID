@@ -49,6 +49,15 @@ func run(args []string) error {
 	}
 
 	for _, module := range modules {
+		if module == "demo-oidc-rp" {
+			cmd := exec.Command("go", append([]string{"run", "./test"}, args...)...)
+			cmd.Dir = filepath.Join(root, module)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("运行 %s 模块测试失败: %w", module, err)
+			}
+			continue
+		}
 		cmd := exec.Command("go", append([]string{"test", "-overlay", overlayPath, "./..."}, args...)...)
 		cmd.Dir = filepath.Join(root, module)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
