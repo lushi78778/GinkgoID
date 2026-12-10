@@ -741,7 +741,7 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 		if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
 			return err
 		}
-		if err := s.rt.deleteUserInTx(ctx, tx, target, now); err != nil {
+		if err := s.rt.deleteUserInTx(ctx, tx, target, now, false); err != nil {
 			return err
 		}
 		if s.rt.opts.Journal == nil {
@@ -773,8 +773,8 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 	return nil
 }
 
-func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *store.Store, target model.User, now int64) error {
-	if target.IsAdmin && target.DisabledAt == nil {
+func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *store.Store, target model.User, now int64, allowLastAdmin bool) error {
+	if !allowLastAdmin && target.IsAdmin && target.DisabledAt == nil {
 		n, err := tx.ActiveAdminCount(ctx)
 		if err != nil {
 			return err

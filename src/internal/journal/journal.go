@@ -1,7 +1,6 @@
 package journal
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,24 +88,28 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 		return nil, fmt.Errorf("获取处置日志共享锁: %w", err)
 	}
 
+	data, err := os.ReadFile(j.path)
+	if err != nil {
+		return nil, fmt.Errorf("读取处置日志内容: %w", err)
+	}
+	hasTrailingNewline := len(data) == 0 || data[len(data)-1] == '\n'
+	rawLines := strings.Split(string(data), "\n")
 	var entries []model.PrivacyJournalEntry
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		text := strings.TrimSpace(scanner.Text())
+	for idx, rawLine := range rawLines {
+		lineNo := idx + 1
+		text := strings.TrimSpace(rawLine)
 		if text == "" {
 			continue
 		}
 		var entry model.PrivacyJournalEntry
 		if err := json.Unmarshal([]byte(text), &entry); err != nil {
+			// 仅忽略文件末尾缺少换行符的不完整崩溃写入残片；完整行损坏仍直接报错。
+			if idx == len(rawLines)-1 && !hasTrailingNewline {
+				break
+			}
 			return nil, fmt.Errorf("解析处置日志第 %d 行: %w", lineNo, err)
 		}
 		entries = append(entries, entry)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("扫描处置日志: %w", err)
 	}
 	return entries, nil
 }

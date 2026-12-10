@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
@@ -86,13 +86,42 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 		actions = append(actions, entry)
 	}
 
+	seqNum, seqErr := s.rt.opts.Journal.ReadSubjectNumber(ctx)
+	if seqErr != nil && !errors.Is(seqErr, os.ErrNotExist) {
+		return seqErr
+	}
+
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		if err := tx.CheckIntegrity(ctx); err != nil {
 			return err
 		}
+		// 同步并校验独立发号记录，避免恢复旧快照后重新签发既有 OIDC subject。
+		lastInDB, err := tx.LastSubjectNumber(ctx)
+		if err != nil {
+			return err
+		}
+		if errors.Is(seqErr, os.ErrNotExist) {
+			if lastInDB > 66000 {
+				return errors.New("缺少独立发号记录，请先挂载最新的 .subject-sequence 文件")
+			}
+		} else {
+			if seqNum < lastInDB {
+				return errors.New("账号发号记录早于备份数据库，请挂载最新的独立发号记录")
+			}
+			if seqNum > lastInDB {
+				if err := tx.SetLastSubjectNumber(ctx, seqNum); err != nil {
+					return err
+				}
+			}
+		}
+
 		now := s.rt.nowUnix()
+		idx, err := s.buildSubjectIndex(ctx, tx, actions)
+		if err != nil {
+			return err
+		}
 		for _, entry := range actions {
-			if err := s.applyJournalEntry(ctx, tx, entry, now); err != nil {
+			if err := s.applyJournalEntry(ctx, tx, entry, idx, now, true); err != nil {
 				return fmt.Errorf("恢复处置 %s: %w", entry.ActionID, err)
 			}
 		}
@@ -124,7 +153,11 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 	}
 	for _, entry := range pending {
 		if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
-			return s.applyJournalEntry(ctx, tx, entry, s.rt.nowUnix())
+			idx, err := s.buildSubjectIndex(ctx, tx, []model.PrivacyJournalEntry{entry})
+			if err != nil {
+				return err
+			}
+			return s.applyJournalEntry(ctx, tx, entry, idx, s.rt.nowUnix(), false)
 		}); err != nil {
 			return err
 		}
@@ -140,28 +173,44 @@ func (s *MaintenanceService) completeJournalEntry(ctx context.Context, entry mod
 	return s.rt.opts.Journal.Append(ctx, entry)
 }
 
-func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.Store, entry model.PrivacyJournalEntry, now int64) error {
-	key, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]
-	if !ok {
-		return fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
-	}
-	wantMAC, err := hex.DecodeString(entry.SubjectMAC)
-	if err != nil || len(wantMAC) != 32 {
-		return fmt.Errorf("处置日志 subject_mac 非法: action_id=%s", entry.ActionID)
-	}
+type subjectMACIndex map[string]map[[32]byte]int64
 
+func (s *MaintenanceService) buildSubjectIndex(ctx context.Context, tx *store.Store, entries []model.PrivacyJournalEntry) (subjectMACIndex, error) {
+	versions := make(map[string][]byte)
+	for _, entry := range entries {
+		key, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]
+		if !ok {
+			return nil, fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
+		}
+		versions[entry.KeyVersion] = key
+	}
 	identities, err := tx.ListUserIdentities(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var userID int64
-	for _, identity := range identities {
-		mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identity.PrivacySubject)
-		if subtle.ConstantTimeCompare(mac[:], wantMAC) == 1 {
-			userID = identity.ID
-			break
+	idx := make(subjectMACIndex, len(versions))
+	for ver, key := range versions {
+		m := make(map[[32]byte]int64, len(identities))
+		for _, identity := range identities {
+			mac := model.DerivePrivacyMAC(key, purposeJournalSubject, identity.PrivacySubject)
+			m[mac] = identity.ID
 		}
+		idx[ver] = m
 	}
+	return idx, nil
+}
+
+func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.Store, entry model.PrivacyJournalEntry, idx subjectMACIndex, now int64, restoring bool) error {
+	if _, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]; !ok {
+		return fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
+	}
+	wantBytes, err := hex.DecodeString(entry.SubjectMAC)
+	if err != nil || len(wantBytes) != 32 {
+		return fmt.Errorf("处置日志 subject_mac 非法: action_id=%s", entry.ActionID)
+	}
+	var wantMAC [32]byte
+	copy(wantMAC[:], wantBytes)
+	userID := idx[entry.KeyVersion][wantMAC]
 
 	switch entry.Action {
 	case "email_rebind":
@@ -209,7 +258,18 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.St
 		if err != nil {
 			return err
 		}
-		return s.rt.deleteUserInTx(ctx, tx, target, now)
+		// 若账号在备份后曾改名再注销，同步保留备份库中的旧用户名防止被立即抢注冒充。
+		if until > now {
+			oldVer, oldMAC := s.rt.usernameMACActive(target.Username)
+			if err := tx.ReserveUsername(ctx, oldVer, oldMAC, until, now); err != nil {
+				return err
+			}
+		}
+		if err := s.rt.deleteUserInTx(ctx, tx, target, now, restoring); err != nil {
+			return err
+		}
+		delete(idx[entry.KeyVersion], wantMAC)
+		return nil
 
 	default:
 		return fmt.Errorf("未知处置日志动作 %q", entry.Action)

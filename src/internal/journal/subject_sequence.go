@@ -12,6 +12,32 @@ import (
 	"syscall"
 )
 
+// ReadSubjectNumber 在共享锁下读取独立发号记录，不存在时返回 (0, os.ErrNotExist)。
+func (j *Journal) ReadSubjectNumber(ctx context.Context) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	path := j.path + ".subject-sequence"
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH); err != nil {
+		return 0, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	const initialNumber = 66000
+	last, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil || last < initialNumber {
+		return 0, errors.New("账号发号记录无效")
+	}
+	return last, nil
+}
+
 // ReserveSubjectNumber persists an allocated number before SQLite can commit.
 // A gap is safe when a transaction fails. Reissuing a number after restore is not.
 func (j *Journal) ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int64, error) {

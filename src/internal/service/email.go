@@ -404,14 +404,12 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			journalEntry = &model.PrivacyJournalEntry{
 				ActionID:   "email_rebind:" + actionID,
 				Action:     "email_rebind",
-				Status:     "pending",
+				Status:     "completed",
 				KeyVersion: subVer,
 				SubjectMAC: subMAC,
 				BindingID:  hex.EncodeToString(curBindingBytes),
 				OccurredAt: txNow,
 			}
-			// 只有通过验证码与绑定复核的换绑才进入日志，并在数据库提交前刷盘。
-			return s.rt.opts.Journal.Append(ctx, *journalEntry)
 		}
 		return nil
 	})
@@ -422,9 +420,9 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		return false, ErrInvalidInput
 	}
 	if journalEntry != nil && s.rt.opts.Journal != nil {
-		journalEntry.Status = "completed"
+		// 仅在数据库换绑事务已提交后再落盘独立处置日志，避免事务回滚后启动重放误删现网仍有效的旧邮箱。
 		if err := s.rt.opts.Journal.Append(ctx, *journalEntry); err != nil {
-			s.rt.opts.Logger.Error("写入邮箱换绑完成日志失败", "action_id", journalEntry.ActionID, "err", err)
+			s.rt.opts.Logger.Error("写入邮箱换绑处置日志失败", "action_id", journalEntry.ActionID, "err", err)
 		}
 	}
 	return isRebind, nil

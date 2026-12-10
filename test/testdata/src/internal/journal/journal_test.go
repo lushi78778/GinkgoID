@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -56,5 +57,19 @@ func TestJournal_AppendAndPending(t *testing.T) {
 	}
 	if len(pending) != 1 || pending[0].ActionID != "act-2" {
 		t.Fatalf("期望仅 act-2 待重放，实际=%+v", pending)
+	}
+
+	// 模拟掉电导致的末尾半行残片（无换行符）：应被安全忽略，不阻断启动。
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"action_id":"truncated`); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if entries, err := j.ReadAll(ctx); err != nil || len(entries) != 3 {
+		t.Fatalf("末尾不完整残片不应阻断 ReadAll: len=%d err=%v", len(entries), err)
 	}
 }

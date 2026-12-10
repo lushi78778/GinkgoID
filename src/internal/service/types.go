@@ -18,6 +18,7 @@ type JournalPort interface {
 	Append(ctx context.Context, entry model.PrivacyJournalEntry) error
 	Pending(ctx context.Context) ([]model.PrivacyJournalEntry, error)
 	ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, error)
+	ReadSubjectNumber(ctx context.Context) (int64, error)
 	ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int64, error)
 }
 

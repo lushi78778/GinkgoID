@@ -360,6 +360,7 @@ func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *store.Store, 
 		c.DisabledAt = &now
 		c.DeletedAt = &now
 		c.SecretHash = [32]byte{}
+		c.Contact = ""
 	default:
 		return ErrInvalidInput
 	}
