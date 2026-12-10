@@ -279,11 +279,7 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		return interaction(StepNeedEmail, "interaction_required", "需要完成邮箱验证")
 	}
 
-	needReauth := prompts["login"] || (flow.MaxAge != nil && *flow.MaxAge == 0)
-	if needReauth && (flow.ReauthSessionID == nil || *flow.ReauthSessionID != sess.ID) {
-		return interaction(StepNeedLogin, "login_required", "需要用户重新认证")
-	}
-	if flow.MaxAge != nil && *flow.MaxAge > 0 && (now-sess.AuthTime) > *flow.MaxAge {
+	if flowNeedsReauth(flow, sess, now) {
 		return interaction(StepNeedLogin, "login_required", "需要用户重新认证")
 	}
 
@@ -449,11 +445,19 @@ func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in Flow
 	}
 
 	var revision int64
-	if in.SessionCredential != "" && in.BrowserCredential != "" {
-		if _, user, _, sErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false); sErr == nil {
-			if c, cErr := s.rt.root.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
-				revision = c.Revision
-			}
+	if in.SessionCredential != "" || in.BrowserCredential != "" {
+		sess, user, browser, sErr := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
+		if sErr != nil {
+			return FlowView{}, sErr
+		}
+		if flow.BrowserID == nil || *flow.BrowserID != browser.ID {
+			return FlowView{}, ErrFlowUnavailable
+		}
+		if flowNeedsReauth(flow, sess, now) {
+			return FlowView{}, ErrUnauthenticated
+		}
+		if c, cErr := s.rt.root.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
+			revision = c.Revision
 		}
 	}
 
@@ -466,6 +470,7 @@ func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in Flow
 		ClientPurpose:    client.Purpose,
 		ClientContact:    client.Contact,
 		ClientPrivacyURL: client.PrivacyPolicyURL,
+		RedirectOrigin:   redirectOrigin(flow.RedirectURI),
 		SeparateHandler:  client.SeparateHandler,
 		NoticeVersion:    client.NoticeVersion,
 		PolicyVersion:    flow.PolicyVersion,
@@ -520,8 +525,11 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 		if err != nil {
 			return err
 		}
-		if flow.BrowserID != nil && *flow.BrowserID != browser.ID {
+		if flow.BrowserID == nil || *flow.BrowserID != browser.ID {
 			return ErrFlowUnavailable
+		}
+		if flowNeedsReauth(flow, sess, now) {
+			return ErrUnauthenticated
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
 			if errors.Is(err, ErrEmailNotAllowed) {
@@ -899,6 +907,23 @@ func (s *AuthorizationService) isRedirectHostAllowed(rawURI string) bool {
 		return false
 	}
 	return slices.Contains(s.rt.opts.RPRedirectHosts, u.Hostname())
+}
+
+func flowNeedsReauth(flow model.AuthorizationRequest, sess model.Session, now int64) bool {
+	prompts, _ := parsePromptTokens(flow.Prompt)
+	needReauth := prompts["login"] || (flow.MaxAge != nil && *flow.MaxAge == 0)
+	if needReauth && (flow.ReauthSessionID == nil || *flow.ReauthSessionID != sess.ID) {
+		return true
+	}
+	return flow.MaxAge != nil && *flow.MaxAge > 0 && (now-sess.AuthTime) > *flow.MaxAge
+}
+
+func redirectOrigin(rawURI string) string {
+	u, err := url.Parse(rawURI)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func localErrorStep(code, desc string) AuthorizationStep {

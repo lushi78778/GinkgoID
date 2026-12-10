@@ -403,11 +403,28 @@ func validateOptionalPrivacyURL(raw string) error {
 	if trimmed == "" {
 		return nil
 	}
-	if len(trimmed) > 2048 {
+	return validateDisplayURL(trimmed, false)
+}
+
+func validateDisplayURL(raw string, requireHTTPS bool) error {
+	if len(raw) == 0 || len(raw) > 2048 {
 		return ErrInvalidInput
 	}
-	u, err := url.Parse(trimmed)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return ErrInvalidInput
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Host == "" || u.Hostname() == "" {
+		return ErrInvalidInput
+	}
+	if requireHTTPS {
+		if u.Scheme != "https" {
+			return ErrInvalidInput
+		}
+	} else if u.Scheme != "https" && u.Scheme != "http" {
 		return ErrInvalidInput
 	}
 	return nil

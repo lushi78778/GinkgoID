@@ -18,7 +18,7 @@ import (
 
 // Home 渲染公开首页（含备案号与协议/隐私规则链接），无需登录或 Cookie，见技术文档 §6.5、§18.6。
 func (h *Handler) Home(w http.ResponseWriter, _ *http.Request) {
-	h.renderPage(w, http.StatusOK, "home.html", cspSameOrigin, map[string]any{"Title": "首页"})
+	h.renderPage(w, http.StatusOK, "home.html", cspSameOrigin, map[string]any{"Title": "首页", "DemoURL": h.cfg.DemoURL})
 }
 
 // Static 提供内嵌的同源样式和脚本，见技术文档 §6.5。
@@ -551,6 +551,10 @@ func (h *Handler) ConsentGet(w http.ResponseWriter, r *http.Request) {
 	view, err := h.cfg.Services.Authorization.InspectAuthorization(r.Context(), service.FlowInput{
 		Tx: tx, FlowCookie: flowCookie, SessionCredential: sessCred, BrowserCredential: bCred,
 	})
+	if errors.Is(err, service.ErrUnauthenticated) {
+		http.Redirect(w, r, "/login?tx="+url.QueryEscape(tx), http.StatusSeeOther)
+		return
+	}
 	if errors.Is(err, service.ErrFlowUnavailable) {
 		clearHostCookie(w, cookieFlowPrefix+tx)
 		h.renderLocalError(w, http.StatusBadRequest, "flow_unavailable", "授权流程已失效")
@@ -690,6 +694,7 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"Username":   sess.Username,
 		"Subject":    sess.Subject,
 		"IsAdmin":    sess.IsAdmin,
+		"IsDemo":     sess.IsDemo,
 		"Email":      emailView,
 		"CreatedAt":  localTime(createdAt),
 		"LatestAt":   localTime(activity.Latest.At),
@@ -740,6 +745,8 @@ func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case errors.Is(err, service.ErrDemoCredentialsLocked):
+			h.renderLocalError(w, http.StatusForbidden, "demo_credentials_locked", err.Error())
 		case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
 			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
 		case errors.Is(err, service.ErrUsernameUnavailable):

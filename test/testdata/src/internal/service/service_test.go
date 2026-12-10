@@ -427,3 +427,95 @@ func TestSessionService_BrowserLogoutCascade(t *testing.T) {
 		t.Fatalf("浏览器 B 会话不应受浏览器 A 登出影响: %v", err)
 	}
 }
+
+// TestAuthorizationService_ConsentCannotBypassReauthOrBinding 验证直接访问同意页无法绕过 prompt=login、max_age 与未绑定浏览器的 POST 流程，同时展示回调来源并拒绝空主机隐私链接。
+func TestAuthorizationService_ConsentCannotBypassReauthOrBinding(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	adminSess, browserCred, rp := env.setupVerifiedAdminAndRP(t)
+	challenge := oidc.ComputeS256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+
+	// 1. prompt=login 流程未经重认证不得进入同意页或签发授权码。
+	stepLogin, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "s-reauth", Nonce: "n-reauth", Prompt: "login",
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	})
+	if err != nil || stepLogin.Kind != StepNeedLogin {
+		t.Fatalf("prompt=login 应要求重新登录: step=%+v err=%v", stepLogin, err)
+	}
+	if _, err := env.svcs.Authorization.InspectAuthorization(ctx, FlowInput{
+		Tx: stepLogin.Tx, FlowCookie: stepLogin.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("未经重认证的 InspectAuthorization 应返回 ErrUnauthenticated，实际 err=%v", err)
+	}
+	if _, err := env.svcs.Authorization.DecideConsent(ctx, ConsentInput{
+		Tx: stepLogin.Tx, FlowCookie: stepLogin.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+		Decision: "allow", SnapshotNoticeVer: 1, SnapshotPolicyVer: "2026-p1", SnapshotRevision: 0, SnapshotScope: "openid",
+	}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("未经重认证的 DecideConsent 应返回 ErrUnauthenticated，实际 err=%v", err)
+	}
+
+	// 2. max_age 超时后直接访问同意页必须被拒绝。
+	env.clock.Advance(2 * time.Minute)
+	stepAge, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "s-age", Nonce: "n-age", MaxAge: "60",
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	})
+	if err != nil || stepAge.Kind != StepNeedLogin {
+		t.Fatalf("max_age 超时应要求重新登录: step=%+v err=%v", stepAge, err)
+	}
+	if _, err := env.svcs.Authorization.InspectAuthorization(ctx, FlowInput{
+		Tx: stepAge.Tx, FlowCookie: stepAge.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("max_age 超时访问 InspectAuthorization 应返回 ErrUnauthenticated，实际 err=%v", err)
+	}
+
+	// 3. POST /authorize 产生的未绑定浏览器流程不得直接提交 DecideConsent。
+	stepPost, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "s-post", Nonce: "n-post", DeferSessionCheck: true,
+	})
+	if err != nil || stepPost.Kind != StepResume {
+		t.Fatalf("POST /authorize 应进入 StepResume: step=%+v err=%v", stepPost, err)
+	}
+	if _, err := env.svcs.Authorization.DecideConsent(ctx, ConsentInput{
+		Tx: stepPost.Tx, FlowCookie: stepPost.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+		Decision: "allow", SnapshotNoticeVer: 1, SnapshotPolicyVer: "2026-p1", SnapshotRevision: 0, SnapshotScope: "openid",
+	}); !errors.Is(err, ErrFlowUnavailable) {
+		t.Fatalf("未绑定浏览器的流程直接 DecideConsent 应返回 ErrFlowUnavailable，实际 err=%v", err)
+	}
+
+	// 4. 正常同意视图必须包含回调来源 RedirectOrigin。
+	stepNormal, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "s-ok", Nonce: "n-ok",
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	})
+	if err != nil || stepNormal.Kind != StepNeedConsent {
+		t.Fatalf("正常授权应进入同意页: step=%+v err=%v", stepNormal, err)
+	}
+	view, err := env.svcs.Authorization.InspectAuthorization(ctx, FlowInput{
+		Tx: stepNormal.Tx, FlowCookie: stepNormal.FlowCookie,
+		SessionCredential: adminSess, BrowserCredential: browserCred,
+	})
+	if err != nil || view.RedirectOrigin != "https://notes.example.org" {
+		t.Fatalf("FlowView.RedirectOrigin 不符合预期: view=%+v err=%v", view, err)
+	}
+
+	// 5. 隐私链接必须拒绝空主机名与 userinfo。
+	for _, bad := range []string{"https://:443/privacy", "https://user:pass@notes.example.org/privacy", "https://notes.example.org/a\\b"} {
+		if validateDisplayURL(bad, true) == nil {
+			t.Fatalf("非法隐私链接 %q 应被拒绝", bad)
+		}
+	}
+}

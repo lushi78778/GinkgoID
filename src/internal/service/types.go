@@ -127,6 +127,7 @@ type SessionResult struct {
 	Subject           string
 	Username          string
 	IsAdmin           bool
+	IsDemo            bool
 	SetupOnly         bool
 	AuthTime          int64
 	ExpiresAt         int64
@@ -249,6 +250,7 @@ type FlowView struct {
 	ClientPurpose    string
 	ClientContact    string
 	ClientPrivacyURL string
+	RedirectOrigin   string
 	SeparateHandler  bool
 	NoticeVersion    int64
 	PolicyVersion    string

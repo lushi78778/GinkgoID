@@ -3,6 +3,7 @@
   <header class="space-y-2">
     <h1 id="consent-title" class="page-title">授权确认</h1>
     <p class="break-words text-muted"><strong class="text-ink">{{.Flow.ClientName}}</strong> 请求使用你的 GinkgoID 账号登录。</p>
+    {{if .Flow.RedirectOrigin}}<p class="muted">授权后将返回：<code>{{.Flow.RedirectOrigin}}</code></p>{{end}}
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
   <div class="space-y-2">

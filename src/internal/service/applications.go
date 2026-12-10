@@ -108,9 +108,7 @@ func (s *ApplicationService) validateApplicationURIs(app model.ClientApplication
 	if !redirectsMatchDomain(app.RedirectURIs, app.Domain) {
 		return ErrInvalidInput
 	}
-	privacy, err := url.Parse(app.PrivacyPolicyURL)
-	if err != nil || privacy.Scheme != "https" || privacy.User != nil ||
-		validateOptionalPrivacyURL(app.PrivacyPolicyURL) != nil {
+	if validateDisplayURL(app.PrivacyPolicyURL, true) != nil {
 		return ErrInvalidInput
 	}
 	return nil
