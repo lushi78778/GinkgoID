@@ -248,6 +248,16 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 		if err != nil {
 			return err
 		}
+		if in.Action == "delete_draft" {
+			if app.Status != "pending" || app.ClientID != "" {
+				return ErrApplicationState
+			}
+			if err := tx.DeletePendingClientApplication(ctx, app.ID, user.ID); err != nil {
+				return err
+			}
+			s.rt.opts.Logger.Info("审计: 开发者删除待核验草稿", "user_id", user.ID, "application_id", app.ID, "domain", app.Domain)
+			return nil
+		}
 		if app.Status != "approved" || app.ClientDeleted || (app.ClientID == "") != (in.Action == "claim") {
 			return ErrApplicationState
 		}

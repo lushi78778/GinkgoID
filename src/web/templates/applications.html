@@ -50,7 +50,10 @@
         </dl>
         <form method="post" action="/account/apps/{{.ID}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <button class="btn btn-primary" type="submit" name="action" value="verify_dns">验证 DNS</button>
+          <div class="button-row">
+            <button class="btn btn-primary" type="submit" name="action" value="verify_dns">验证 DNS</button>
+            <button class="btn btn-danger" type="submit" name="action" value="delete_draft" data-confirm="确定删除此待核验草稿？删除后需重新填写并获取新的 TXT 记录。">删除草稿</button>
+          </div>
         </form>
       {{end}}
       {{if and $.CanManage (eq .Status "approved") (not .ClientDeleted)}}

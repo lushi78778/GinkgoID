@@ -204,6 +204,18 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		flowTxHash = txH[:]
 	}
 
+	var expectedBinding []byte
+	var currentAddr string
+	if curEmail, err := s.rt.root.UserEmailByUserID(ctx, user.ID); err == nil {
+		expectedBinding = append([]byte(nil), curEmail.BindingID[:]...)
+		currentAddr = curEmail.Address
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return SendEmailResult{}, err
+	}
+	if currentAddr == addr {
+		return SendEmailResult{}, ErrInvalidInput
+	}
+
 	occupied, err := s.rt.root.UserEmailExistsByAddress(ctx, addr)
 	if err != nil {
 		return SendEmailResult{}, err
@@ -217,13 +229,6 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 			return SendEmailResult{}, ErrMailerUnavailable
 		}
 		return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
-	}
-
-	var expectedBinding []byte
-	if curEmail, err := s.rt.root.UserEmailByUserID(ctx, user.ID); err == nil {
-		expectedBinding = append([]byte(nil), curEmail.BindingID[:]...)
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return SendEmailResult{}, err
 	}
 
 	code, err := s.rt.randEightDigits()

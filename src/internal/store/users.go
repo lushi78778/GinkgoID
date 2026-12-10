@@ -230,6 +230,9 @@ func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
 // DeleteUser 按外键顺序删除指定用户及其关联邮箱、令牌、授权码、同意和会话记录，见技术文档 §18.6。
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	stmts := []string{
+		`DELETE FROM login_challenges
+			WHERE scope_hash IN (SELECT session_hash FROM sessions WHERE user_id = :user_id)
+			   OR scope_hash IN (SELECT cookie_hash FROM browsers WHERE id IN (SELECT browser_id FROM sessions WHERE user_id = :user_id))`,
 		`DELETE FROM email_challenges
 			WHERE user_id = :user_id
 			   OR session_id IN (SELECT id FROM sessions WHERE user_id = :user_id)

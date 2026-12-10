@@ -1,6 +1,8 @@
 (() => {
   function decode(value) {
-    return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (x) => x.charCodeAt(0));
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    return Uint8Array.from(atob(padded), (x) => x.charCodeAt(0));
   }
 
   function encode(value) {
@@ -88,6 +90,7 @@
       if (button.disabled) return;
       button.disabled = true;
       form.setAttribute("aria-busy", "true");
+      let navigating = false;
       try {
         const fields = new URLSearchParams(new FormData(form));
         if (register && !registration) {
@@ -122,6 +125,7 @@
             resetRegistration();
             throw error;
           }
+          navigating = true;
           window.location.assign(form.action);
           return;
         }
@@ -137,6 +141,7 @@
         }
         form.elements.challenge.value = start.challenge;
         form.elements.response.value = JSON.stringify(credentialJSON(credential));
+        navigating = true;
         HTMLFormElement.prototype.submit.call(form);
       } catch (error) {
         const message = error instanceof DOMException ? {
@@ -147,8 +152,10 @@
         }[error.name] : error.message;
         showStatus(message || "通行密钥操作未完成，请重试。");
       } finally {
-        button.disabled = false;
-        form.removeAttribute("aria-busy");
+        if (!navigating) {
+          button.disabled = false;
+          form.removeAttribute("aria-busy");
+        }
       }
     });
   }

@@ -326,13 +326,13 @@ func LoadPrivacyKeyRing(path string) (PrivacyKeyRing, error) {
 	return PrivacyKeyRing{Active: raw.Active, Keys: keys}, nil
 }
 
-// LoadSecretKeyFile 读取并校验至少 minBytes 字节的密钥文件（自动去除首尾空白）。
+// LoadSecretKeyFile 读取并校验至少 minBytes 字节的密钥文件（仅去除末尾换行，避免截断合法首尾空白或二进制密钥）。
 func LoadSecretKeyFile(path string, minBytes int) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取密钥文件: %w", err)
 	}
-	trimmed := strings.TrimSpace(string(data))
+	trimmed := strings.TrimRight(string(data), "\r\n")
 	if len(trimmed) < minBytes {
 		return nil, fmt.Errorf("密钥长度不足 %d 字节", minBytes)
 	}

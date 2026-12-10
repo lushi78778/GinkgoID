@@ -227,6 +227,26 @@ func verifyApplicationLifecycle(t *testing.T,
 		t.Fatal("申请人页面没有显示已删除状态")
 	}
 
+	// 开发者可以删除误填的待核验草稿。
+	draftForm := url.Values{
+		"csrf": {formCSRF(get("/account/apps", owner), "/account/apps")}, "name": {"Draft To Delete"},
+		"domain": {"draft.example.org"}, "responsible_name": {"Alice"}, "icp_record_number": {"京ICP备2026000001号-2"},
+		"psb_record_number": {"京公网安备 11010502000002号"}, "processing_address": {"中国境内服务器"},
+		"redirect_uris": {"https://draft.example.org/callback"}, "purpose": {"测试草稿删除"}, "contact": {"ops@draft.example.org"},
+		"privacy_policy_url": {"https://draft.example.org/privacy"}, "scope": {"openid"},
+	}
+	expect(post("/account/apps", draftForm, owner), http.StatusSeeOther)
+	appsPage := get("/account/apps", owner)
+	draftMatch := regexp.MustCompile(`action="(/account/apps/[^"]+)"`).FindStringSubmatch(appsPage.Body.String())
+	if len(draftMatch) != 2 {
+		t.Fatal("未找到待核验草稿操作路径")
+	}
+	draftPath := draftMatch[1]
+	expect(post(draftPath, url.Values{"csrf": {formCSRF(appsPage, draftPath)}, "action": {"delete_draft"}}, owner), http.StatusSeeOther)
+	if strings.Contains(get("/account/apps", owner).Body.String(), "Draft To Delete") {
+		t.Fatal("待核验草稿删除后仍展示在列表中")
+	}
+
 	// 管理员可撤销已通过的开发者认证资格。
 	revokeCSRF := formCSRF(get("/admin/developers", admin), developerPath)
 	expect(post(developerPath, url.Values{"csrf": {revokeCSRF}, "decision": {"revoked"}, "note": {"安全复核撤销"}}, admin), http.StatusSeeOther)

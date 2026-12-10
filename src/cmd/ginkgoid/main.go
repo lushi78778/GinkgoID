@@ -174,13 +174,25 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 		MaxHeaderBytes:    16 << 10,
 	}
 
+	if len(cfg.TrustedProxyCIDRs) == 0 {
+		logger.Warn("未配置 GINKGOID_TRUSTED_PROXY_CIDRS，所有请求均按直连 IP 计算限流")
+	}
+
 	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// 每 10 分钟执行一次过期凭据与墓碑清理，见技术文档 §8。
+	// 启动后先执行一次清理，随后每 10 分钟执行一次过期凭据与墓碑清理，见技术文档 §8。
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
+		runOnce := func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := svcs.Maintenance.RunCleanup(cctx); err != nil {
+				logger.Error("周期清理失败", "err", err)
+			}
+		}
+		runOnce()
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -188,11 +200,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-				if err := svcs.Maintenance.RunCleanup(cctx); err != nil {
-					logger.Error("周期清理失败", "err", err)
-				}
-				cancel()
+				runOnce()
 			}
 		}
 	}()
@@ -251,6 +259,7 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 		AllowedEmailDomains:  cfg.AllowedEmailDomains,
 		PrivacyKeys:          privacyKeys,
 		Journal:              privJournal,
+		Logger:               slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {
 		_ = st.Close(context.Background())

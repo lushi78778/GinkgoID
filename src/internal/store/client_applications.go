@@ -124,3 +124,15 @@ func (s *Store) CountPendingClientApplications(ctx context.Context, applicantID 
 		applicantID).Scan(&count)
 	return count, err
 }
+
+// DeletePendingClientApplication 删除申请人自己的待核验草稿。
+func (s *Store) DeletePendingClientApplication(ctx context.Context, id string, applicantID int64) error {
+	res, err := s.exec.ExecContext(ctx,
+		`DELETE FROM client_applications WHERE id = ? AND applicant_id = ? AND status = 'pending' AND client_id IS NULL`,
+		id, applicantID)
+	if err != nil {
+		return err
+	}
+	_, err = expectSingleRow(res)
+	return err
+}

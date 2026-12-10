@@ -92,11 +92,13 @@
       </div>
       <a class="link" href="/account/login-methods">完成</a>
     {{else}}
-      <p class="muted">{{if .RecoveryCount}}已生成 {{.RecoveryCount}} 枚恢复码。重新生成会使旧码失效。{{else}}尚未生成。忘记密码时可用恢复码重置。{{end}}</p>
+      <p class="muted">{{if .RecoveryCount}}已生成 {{.RecoveryCount}} 枚恢复码。重新生成会使旧码失效；撤销恢复码会结束此账户在所有设备上的登录会话。{{else}}尚未生成。忘记密码时可用恢复码重置。{{end}}</p>
       <form class="space-y-4" method="post" action="/account/login-methods">
         {{template "confirm_password" .}}
-        <button class="btn btn-secondary" name="action" value="recovery-generate" type="submit">{{if .RecoveryCount}}重新生成{{else}}生成恢复码{{end}}</button>
-        {{if .RecoveryCount}}<button class="btn btn-danger" name="action" value="recovery-remove" type="submit">撤销恢复码</button>{{end}}
+        <div class="button-row">
+          <button class="btn btn-secondary" name="action" value="recovery-generate" type="submit">{{if .RecoveryCount}}重新生成{{else}}生成恢复码{{end}}</button>
+          {{if .RecoveryCount}}<button class="btn btn-danger" name="action" value="recovery-remove" type="submit" data-confirm="撤销恢复码后，此账户在所有设备上的登录会话都将结束。确定撤销？">撤销恢复码</button>{{end}}
+        </div>
       </form>
     {{end}}
   </section>

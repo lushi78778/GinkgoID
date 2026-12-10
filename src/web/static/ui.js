@@ -4,6 +4,8 @@
   for (const control of document.querySelectorAll("[data-password-control]")) {
     const field = control.querySelector("input");
     const toggle = control.querySelector("button");
+    if (!field || !toggle) continue;
+    toggle.setAttribute("aria-label", "显示密码");
     toggle.hidden = false;
     toggle.addEventListener("click", function () {
       const visible = field.type === "password";
@@ -18,7 +20,8 @@
       const source = document.getElementById(button.dataset.copy);
       if (!source) continue;
 
-      const status = button.closest("[data-copy-group]").querySelector("[role=status]");
+      const group = button.closest("[data-copy-group]");
+      const status = group?.querySelector("[role=status]");
       const label = button.textContent.trim();
       let timer;
       button.hidden = false;
@@ -30,12 +33,12 @@
         } catch {
           message = "请手动复制";
         }
-        status.textContent = message;
+        if (status) status.textContent = message;
         button.textContent = message;
         window.clearTimeout(timer);
         timer = window.setTimeout(function () {
           button.textContent = label;
-          status.textContent = "";
+          if (status) status.textContent = "";
         }, 1800);
       });
     }

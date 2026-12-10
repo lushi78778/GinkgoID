@@ -64,9 +64,13 @@
         <label class="field">恢复码
           <input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="22" required>
         </label>
-        <label class="field">新密码
-          <input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="72" required>
-        </label>
+        <div class="field" data-password-control>
+          <label for="recovery-new-password">新密码</label>
+          <div class="field-password">
+            <input id="recovery-new-password" type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="72" required>
+            <button class="btn btn-secondary" type="button" aria-label="显示密码" aria-controls="recovery-new-password" aria-pressed="false" hidden>显示</button>
+          </div>
+        </div>
         <p class="muted">密码至少 12 个字符，最多 72 字节。</p>
         <button type="submit" class="btn btn-danger">重置密码</button>
       </form>
