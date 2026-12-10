@@ -1,20 +1,46 @@
 {{define "content"}}
-<article class="mx-auto max-w-3xl panel space-y-6">
-  <header class="space-y-3">
-    <h1 class="page-title">开发者接入指南</h1>
-    <dl class="panel-muted space-y-2">
+<article class="mx-auto max-w-4xl space-y-8">
+  <header class="guide-hero space-y-5">
+    <div class="space-y-2">
+      <span class="status status-green">OIDC Authorization Code + PKCE (S256)</span>
+      <h1 class="page-title">开发者接入指南</h1>
+      <p class="muted">本页展示当前 GinkgoID 实例的真实协议端点、交互时序与安全校验规范。</p>
+    </div>
+    <dl class="guide-endpoints">
       <div class="copy-row" data-copy-group>
-        <div><dt class="muted">Issuer</dt><dd><code id="guide-issuer">{{.Issuer}}</code></dd></div>
-        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-issuer" hidden>复制 Issuer</button>
+        <div class="min-w-0">
+          <dt class="muted">Issuer</dt>
+          <dd class="mt-0.5"><code id="guide-issuer">{{.Issuer}}</code></dd>
+        </div>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-issuer" hidden>复制</button>
         <span class="sr-only" role="status"></span>
       </div>
-      <div><dt class="muted">Discovery</dt><dd><a class="link" href="{{.DiscoveryURL}}"><code>{{.DiscoveryURL}}</code></a></dd></div>
+      <div class="copy-row" data-copy-group>
+        <div class="min-w-0">
+          <dt class="muted">Discovery 元数据</dt>
+          <dd class="mt-0.5"><a class="link" href="{{.DiscoveryURL}}" target="_blank" rel="noopener noreferrer"><code id="guide-discovery">{{.DiscoveryURL}}</code></a></dd>
+        </div>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-discovery" hidden>复制</button>
+        <span class="sr-only" role="status"></span>
+      </div>
     </dl>
     <div class="button-row">
       <a class="btn btn-primary" href="/account/developer">开发者认证</a>
       <a class="btn btn-secondary" href="/account/apps">我的接入申请</a>
     </div>
   </header>
-  <div class="policy-body">{{.Guide}}</div>
+
+  {{if .GuideSections}}
+  <nav class="guide-toc" aria-label="文档目录">
+    <span class="guide-toc-label">目录</span>
+    <ul class="guide-toc-list">
+      {{range .GuideSections}}
+      <li><a class="guide-toc-link" href="#{{.ID}}">{{.Title}}</a></li>
+      {{end}}
+    </ul>
+  </nav>
+  {{end}}
+
+  <div class="policy-body guide-body">{{.Guide}}</div>
 </article>
 {{end}}

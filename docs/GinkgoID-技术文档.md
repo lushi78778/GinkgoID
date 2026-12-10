@@ -21,7 +21,7 @@ GinkgoID 是供个人多个网站共用的 OpenID Provider。用户在 OP 注册
 
 正式使用账号前必须验证邮箱，含 CLI 开通的普通账号和管理员账号。用户名是全局唯一、可修改的登录名，`sub` 始终不变。显式登出覆盖同一浏览器配置中历次会话，包括重新认证前的会话。
 
-HTTP 适配、业务事务策略、SQL 和密码学原语各有归属。使用 `net/http`、`html/template`、`database/sql` 与 Go 标准密码库，运行时代码直接依赖 `modernc.org/sqlite`、`golang.org/x/crypto/bcrypt` 和用于渲染协议的 Goldmark。首期核心链路（不含测试、模板、SQL 及 §18.4 的邮件验证模块）Go 代码参考 3000–4500 行，不为压缩行数省略 §3.2 注释或分层边界。更换数据库时先重构 `store`，确认多实例需求后再评估 Redis。
+HTTP 适配、业务事务策略、SQL 和密码学原语各有归属。使用 `net/http`、`html/template`、`database/sql` 与 Go 标准密码库，运行时代码直接依赖 `modernc.org/sqlite`、`golang.org/x/crypto/bcrypt`、`github.com/go-webauthn/webauthn`、`github.com/skip2/go-qrcode` 和用于渲染协议与接入文档的 Goldmark。首期核心链路（不含测试、模板、SQL 及 §18.4 的邮件验证模块）Go 代码参考 3000–4500 行，不为压缩行数省略 §3.2 注释或分层边界。更换数据库时先重构 `store`，确认多实例需求后再评估 Redis。
 
 先实现模型、迁移、WAL 和 PKCE/RS256 原语，再完成本地账户运维、邮箱验证、会话及管理员登记 RP。随后连通 Discovery、授权码、换码、UserInfo 和登出，用合成账号测试两家 RP 并完成恢复演练。真实用户封闭试用按 §18.6 验收后开放。邮箱验证纳入首期基础验收，离线轮换及公开注册分别按启用范围验收。每条链路合入时运行 §15 对应测试。
 
@@ -1430,14 +1430,14 @@ func (s *ClientService) GetClient(ctx context.Context, actor AdminActor, id stri
 // CreateClient 校验管理员和 URI 后登记 RP，明文 secret 只通过当次返回值交付。
 func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in ClientInput) (ClientCreated, error)
 
-// UpdateClient 在事务内复核管理员及其密码确认时间，更新 RP 配置；告知字段变化时递增 notice_version 并撤销旧同意与凭据。
+// UpdateClient 在事务内复核管理员身份与会话有效性，更新 RP 配置；告知字段变化时递增 notice_version 并撤销旧同意与凭据。
 func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id string, in ClientPatch) (ClientView, error)
 
 // RotateClientSecret 事务更新 RP 的 secret 摘要并在提交后返回新明文。
 func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor, id string) (ClientCreated, error)
 
-// DisableClient 在事务内停用 RP 并撤销该 RP 的 Access Token 和 Refresh Token。
-func (s *ClientService) DisableClient(ctx context.Context, actor AdminActor, id string) (ClientView, error)
+// SetClientLifecycle 在事务内执行 RP 的暂停（pause）、恢复（resume）或软删除（delete），暂停与删除时立即撤销该 RP 的授权与令牌。
+func (s *ClientService) SetClientLifecycle(ctx context.Context, actor AdminActor, id, action string) (ClientView, error)
 ```
 
 | 类型组 | 值语义 |
@@ -1473,9 +1473,6 @@ var ErrUnauthenticated = errors.New("会话未认证")
 
 // ErrForbidden 表示有效会话的角色不允许当前操作。
 var ErrForbidden = errors.New("权限不足")
-
-// ErrReauthRequired 表示管理员会话有效，但最近密码确认超出允许时间。
-var ErrReauthRequired = errors.New("需要重新确认密码")
 
 // ErrInvalidClient 表示客户端认证失败或 RP 无法用于当前协议请求。
 var ErrInvalidClient = errors.New("客户端无效")
@@ -2018,7 +2015,7 @@ func TestVerifyS256_RFCVector(t *testing.T) {
 
 ```text
 # 在已完成的模块根目录执行质量检查，gofmt 输出须为空。
-gofmt -l src test demo
+gofmt -l src docs test demo-oidc-rp
 go vet ./...
 go -C demo-oidc-rp vet ./...
 go run ./test -race -count=1

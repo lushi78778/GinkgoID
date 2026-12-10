@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./templates";
-@source "../../demo-oidc-rp/templates";
+@source "../../demo-oidc-rp/src/templates";
 
 @theme {
   --font-sans: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -38,15 +38,28 @@
   .panel { @apply min-w-0 border-t border-line pt-4; }
   .panel-muted { @apply min-w-0 border-l-2 border-line bg-soft px-3 py-2; }
   .policy-body { @apply space-y-4 break-words leading-relaxed; }
-  .policy-body pre { @apply overflow-x-auto whitespace-pre rounded bg-soft p-3 text-sm; }
-  .policy-body pre code { overflow-wrap: normal; }
-  .policy-body h2 { @apply mt-7 text-xl font-semibold tracking-tight; }
-  .policy-body a { @apply font-medium text-brand underline underline-offset-4; }
+  .policy-body pre { @apply overflow-x-auto whitespace-pre rounded-lg border border-line bg-soft p-4 text-[13px] leading-relaxed; }
+  .policy-body pre code { @apply bg-transparent p-0; overflow-wrap: normal; }
+  .policy-body :not(pre) > code { @apply rounded bg-soft px-1.5 py-0.5 text-[0.88em] text-forest; }
+  .policy-body h2 { @apply mt-9 border-t border-line pt-6 text-xl font-semibold tracking-tight text-ink; }
+  .policy-body h3 { @apply mt-6 text-base font-semibold text-ink; }
+  .policy-body blockquote { @apply rounded-r-lg border-l-4 border-brand bg-soft px-4 py-3 text-sm leading-relaxed text-ink; }
+  .policy-body a { @apply font-medium text-brand underline underline-offset-4 hover:text-brand-dark; }
   .policy-body ol { @apply list-decimal space-y-2 ps-6; }
   .policy-body ul { @apply list-disc space-y-2 ps-6; }
   .policy-body table { @apply block w-full overflow-x-auto border-collapse text-sm; }
-  .policy-body :is(th, td) { @apply min-w-28 border border-line p-3 text-left align-top; }
-  .policy-body th { @apply bg-soft; }
+  .policy-body :is(th, td) { @apply min-w-28 border border-line px-3.5 py-2.5 text-left align-top; }
+  .policy-body th { @apply bg-soft font-semibold text-ink; }
+
+  .guide-hero { @apply rounded-xl border border-line bg-soft/60 p-5 sm:p-6; }
+  .guide-endpoints { @apply grid gap-3 rounded-lg border border-line bg-white p-4; }
+  .guide-toc { @apply rounded-lg border border-line bg-soft/50 px-4 py-3; }
+  .guide-toc-label { @apply mb-2 block text-xs font-semibold tracking-wider text-muted uppercase; }
+  .guide-toc-list { @apply flex flex-wrap gap-2; }
+  .guide-toc-link { @apply inline-flex items-center rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-brand hover:text-brand; }
+  .diagram-card { @apply my-5 rounded-xl border border-line bg-soft/40 p-3 sm:p-4; }
+  .diagram-scroll { @apply overflow-x-auto; }
+  .diagram-svg { @apply mx-auto block h-auto max-w-full; }
   .row-between { @apply flex flex-wrap items-center justify-between gap-3; }
   .button-row { @apply flex flex-wrap items-center gap-3; }
   .link { @apply font-medium text-brand underline underline-offset-4 hover:text-brand-dark; overflow-wrap: anywhere; }

@@ -11,10 +11,12 @@ import (
 // DeveloperGuide 展示公开接入步骤和当前实例的发现地址。
 func (h *Handler) DeveloperGuide(w http.ResponseWriter, _ *http.Request) {
 	h.renderPage(w, http.StatusOK, "developer_guide.html", cspSameOrigin, map[string]any{
-		"Title":        "开发者接入指南",
-		"Issuer":       h.cfg.Issuer,
-		"DiscoveryURL": h.cfg.Issuer + "/.well-known/openid-configuration",
-		"Guide":        h.developerGuideHTML,
+		"Title":         "开发者接入指南",
+		"Page":          "developer_guide",
+		"Issuer":        h.cfg.Issuer,
+		"DiscoveryURL":  h.cfg.Issuer + "/.well-known/openid-configuration",
+		"Guide":         h.developerGuideHTML,
+		"GuideSections": h.developerGuideSections,
 	})
 }
 

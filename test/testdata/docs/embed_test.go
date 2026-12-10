@@ -1,0 +1,32 @@
+package docs
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRenderDeveloperGuideWithTOCAndSVGDiagrams(t *testing.T) {
+	rendered, sections, err := RenderDeveloperGuideWithTOC("id.ginkgo.test")
+	if err != nil {
+		t.Fatalf("RenderDeveloperGuideWithTOC failed: %v", err)
+	}
+	htmlStr := string(rendered)
+	if len(sections) < 8 {
+		t.Fatalf("expected at least 8 h2 sections, got %d: %+v", len(sections), sections)
+	}
+	if !strings.Contains(htmlStr, "https://id.ginkgo.test/.well-known/openid-configuration") {
+		t.Fatal("expected issuer host replacement in rendered guide")
+	}
+	if !strings.Contains(htmlStr, "https://id.ginkgo.test/revoke") {
+		t.Fatal("expected /revoke endpoint in rendered guide")
+	}
+	if count := strings.Count(htmlStr, `<svg class="diagram-svg"`); count != 2 {
+		t.Fatalf("expected 2 rendered SVG sequence diagrams, got %d", count)
+	}
+	if strings.Contains(htmlStr, "GINKGOID_MERMAID_DIAGRAM_") {
+		t.Fatal("unreplaced mermaid diagram placeholder found")
+	}
+	if strings.Contains(htmlStr, `style="`) {
+		t.Fatal("rendered HTML must not contain inline style attributes (strict CSP)")
+	}
+}

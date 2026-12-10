@@ -83,15 +83,16 @@ type onceSecretEntry struct {
 
 // Handler 封装全部 OIDC 协议端点、浏览器交互页与管理员页面/API 的 HTTP 处理方法。
 type Handler struct {
-	cfg                Config
-	origin             string
-	templates          map[string]*template.Template
-	clock              func() time.Time
-	logger             *slog.Logger
-	assetVersion       string
-	termsHTML          template.HTML
-	privacyHTML        template.HTML
-	developerGuideHTML template.HTML
+	cfg                    Config
+	origin                 string
+	templates              map[string]*template.Template
+	clock                  func() time.Time
+	logger                 *slog.Logger
+	assetVersion           string
+	termsHTML              template.HTML
+	privacyHTML            template.HTML
+	developerGuideHTML     template.HTML
+	developerGuideSections []docs.GuideSection
 
 	onceMu      sync.Mutex
 	onceSecrets map[string]onceSecretEntry
@@ -146,21 +147,22 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	guide, err := docs.RenderDeveloperGuide(u.Host)
+	guide, guideSections, err := docs.RenderDeveloperGuideWithTOC(u.Host)
 	if err != nil {
 		return nil, err
 	}
 	return &Handler{
-		cfg:                cfg,
-		origin:             u.Scheme + "://" + u.Host,
-		templates:          tmpls,
-		clock:              cfg.Clock,
-		logger:             cfg.Logger,
-		assetVersion:       fmt.Sprintf("%x", assets.Sum(nil)[:8]),
-		termsHTML:          terms,
-		privacyHTML:        privacy,
-		developerGuideHTML: guide,
-		onceSecrets:        make(map[string]onceSecretEntry),
+		cfg:                    cfg,
+		origin:                 u.Scheme + "://" + u.Host,
+		templates:              tmpls,
+		clock:                  cfg.Clock,
+		logger:                 cfg.Logger,
+		assetVersion:           fmt.Sprintf("%x", assets.Sum(nil)[:8]),
+		termsHTML:              terms,
+		privacyHTML:            privacy,
+		developerGuideHTML:     guide,
+		developerGuideSections: guideSections,
+		onceSecrets:            make(map[string]onceSecretEntry),
 	}, nil
 }
 

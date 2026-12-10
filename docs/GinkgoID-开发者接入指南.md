@@ -1,113 +1,127 @@
 # 开发者接入指南
 
-GinkgoID 是 OpenID Connect 身份提供方（OP）。接入网站（RP）负责发起登录、验证登录结果并建立自己的会话。RP 须有能保管 Client Secret 的后端。使用页面顶部的 Issuer 或 Discovery 地址初始化 OIDC 客户端。正文中的回调示例使用 `app.example.org`。接入时改成你自己登记的回调地址。
+GinkgoID 是面向服务器端站点的 OpenID Connect 身份提供方（OP），采用 **Authorization Code Flow + PKCE（S256）+ `client_secret_basic`**。接入网站（RP）负责在后端发起授权、校验身份凭据并建立本站会话，正文中的回调示例使用 `app.example.org`，接入时请替换为实际登记的 HTTPS 回调地址。
 
-## 1. 登记站点
+> **接入前提**：RP 必须具备可安全保存 Client Secret 的服务端后端，且所有回调与授权页均使用 HTTPS。浏览器端纯单页应用（SPA）或无法保密密钥的原生客户端不在本服务接入范围内。
 
-1. 登录并验证邮箱，在[开发者认证](/account/developer)提交个人或组织资料，等待管理员审核。
-2. 通过后进入[我的接入申请](/account/apps)。填写站点名称、完整域名、负责人、公开联系渠道、备案信息、信息处理地址、隐私规则、接入用途和所需权限。HTTPS 回调地址每行一条。
-3. 保存申请，按页面要求添加 DNS TXT。例如 `app.example.org` 对应 `_ginkgoid-verify.app.example.org`，记录值用申请页生成的值。点击「验证 DNS」，通过后自动批准。
-4. 启用应用，保存 Client ID 和一次性显示的 Client Secret。客户端密钥只存于 RP 后端的密钥文件或秘密管理系统。轮换后更新 RP 配置，并确认新发起的登录可以换码。
+## 1. 登记与启用站点
 
-每份申请对应一个精确域名，根域和各子域分别申请。授权请求、换码请求中的 `redirect_uri` 必须与登记值逐字符一致，包含协议、端口、路径、末尾斜杠与固定查询参数。回调不能预置 `code`、`state`、`error`、`error_description` 或 `error_uri` 等响应字段。开发者仅可修改已登记回调的路径。换域名须重新申请。
+1. **完成开发者认证**：登录并验证邮箱后，前往[开发者认证](/account/developer)提交个人或组织资料，等待管理员审核通过。
+2. **填写应用资料**：进入[我的接入申请](/account/apps)，填写站点名称、精确域名、负责人、公开联系渠道、备案信息、信息处理地址、个人信息处理规则链接、接入用途与权限范围，并按行填写 HTTPS 回调地址。
+3. **DNS TXT 核验**：保存申请后，按页面提示在对应域名下添加 TXT 记录（例如 `app.example.org` 对应 `_ginkgoid-verify.app.example.org`）。解析生效后点击「验证 DNS」，核验通过即自动批准；若填写有误，可在核验前直接删除草稿重填。
+4. **启用并保管凭据**：点击「启用应用并领取凭据」，将生成的 Client ID 与一次性显示的 Client Secret 写入 RP 后端的只读密钥文件或秘密管理系统。密钥轮换后需同步更新后端配置并验证换码链路。
 
-## 2. 登录时序
+> **域名与回调约束**：每份申请仅对应一个精确域名（根域与子域分别申请）。授权与换码请求中的 `redirect_uri` 必须与登记值**逐字符一致**（含协议、端口、路径、尾斜杠与固定查询参数），且不得预置 `code`、`state`、`iss`、`error`、`error_description`、`error_uri` 等响应参数。启用后开发者可自助修改已登记回调的路径；变更域名需重新申请。
 
-```text
-Browser                 RP backend                   GinkgoID OP
-   |                          |                            |
-   |--- GET /login ---------->|                            |
-   |                          | Save state, nonce, verifier|
-   |<-- 303 /authorize -------|                            |
-   |--- GET /authorize ----------------------------------->|
-   |<-- Sign-in / consent if needed -----------------------|
-   |--- Authenticate and confirm ------------------------->|
-   |<-- 303 /callback?code=...&state=... --------------------|
-   |--- GET /callback ------->|                            |
-   |                          | Validate and consume state |
-   |                          |--- POST /token ----------->|
-   |                          |<-- ID / Access Token ------|
-   |                          | Verify ID Token via JWKS   |
-   |                          |--- GET /userinfo --------->|
-   |                          |<-- sub, optional username -|
-   |                          | Match sub; create session  |
-   |<-- Set-Cookie + 303 -----|                            |
+## 2. 登录与授权时序
+
+下面的时序图展示了从用户点击登录到 RP 建立本地会话的完整链路：
+
+```mermaid
+sequenceDiagram
+    participant B as 浏览器
+    participant R as RP 后端
+    participant O as GinkgoID OP
+    B->>R: GET /login
+    R->>R: 生成 state、nonce、code_verifier 并绑定浏览器
+    R-->>B: 303 重定向至 /authorize（携带 S256 challenge）
+    B->>O: GET /authorize
+    alt 无有效 OP 会话或需要重认证 / 同意
+        O-->>B: 303 /login 或 /consent
+        B->>O: 完成认证（密码 / 动态验证码 / 通行密钥）并确认授权
+    end
+    O-->>B: 303 /callback?code=...&state=...&iss=...
+    B->>R: GET /callback
+    R->>R: 校验并一次性消费 state，核对 iss 与配置一致
+    R->>O: POST /token（Basic Auth + code + code_verifier）
+    O-->>R: 200 JSON（id_token + access_token）
+    R->>R: 通过 JWKS 验签 ID Token（RS256/iss/aud/exp/iat/nonce）
+    R->>O: GET /userinfo（Bearer access_token）
+    O-->>R: 200 JSON（sub 及可选 preferred_username）
+    R->>R: 校验 UserInfo.sub == IDToken.sub，按 iss+sub 建会话
+    R-->>B: Set-Cookie + 303 跳转至站内干净页面
 ```
 
-RP 为每次登录独立生成高熵的 `state`、`nonce` 和 `code_verifier`，把它们及发起时间、原回跳目标与本次浏览器绑定。支持多个页签时，按 `state` 分别保存待办记录。回调先验证并消费 `state`，再处理 `code` 或 `error`。未匹配、重复或过期的回调应停止处理。登录完成后，303 跳到站内干净 URL，避免授权码留在页面地址中。
-
-OP 可以复用同一浏览器中的 GinkgoID 会话。每个 RP 的授权分别确认。用户可以在 OP 选择密码、动态验证码或已设置的通行密钥。RP 使用相同的 OIDC 流程，接收签发的身份结果，无需接触登录凭据。
+- **单次流程隔离**：每次登录独立生成高熵 `state`、`nonce`、`code_verifier`，并与当前浏览器绑定。支持多标签页并行登录时，应按 `state` 独立索引待办记录，避免后打开的标签页覆盖前者。
+- **回调防重放**：收到回调后先校验并原子消费 `state`，核对 `iss`（RFC 9207）与配置 Issuer 完全一致，再处理 `code` 或 `error`。完成后立刻 303 跳转至不含授权参数的站内页面，避免授权码残留在浏览器历史或日志中。
+- **认证方式解耦**：用户可在 OP 侧使用密码、动态验证码或通行密钥登录，OP 复用同一浏览器的有效会话；RP 仅消费标准 OIDC 结果，不接触任何登录凭据。
 
 ## 3. 服务发现与签名公钥
 
-| 接口 | 请求 | 成功响应 |
+推荐在启动时从 Discovery 元数据自动加载各协议端点，避免在代码中硬编码路径。
+
+| 端点 | 本实例地址 | 说明 |
 | --- | --- | --- |
-| Discovery | `GET /.well-known/openid-configuration` | 200 JSON。读取 `issuer`、`authorization_endpoint`、`token_endpoint`、`userinfo_endpoint` 和 `jwks_uri`。 |
-| JWKS | `GET /jwks.json` | 200 JSON，`keys` 数组包含 RSA 签名公钥。用 `kid` 选择对应的 RS256 公钥。 |
+| Discovery | <https://id.example.org/.well-known/openid-configuration> | 200 JSON，返回全部端点与支持的能力清单 |
+| 授权端点 | <https://id.example.org/authorize> | 浏览器顶层 GET / 表单 POST 发起授权 |
+| 令牌端点 | <https://id.example.org/token> | RP 后端换码与刷新令牌（`client_secret_basic`） |
+| 撤销端点 | <https://id.example.org/revoke> | RP 后端主动撤销 Refresh / Access Token（RFC 7009） |
+| 用户资料 | <https://id.example.org/userinfo> | Bearer Access Token 读取 `sub` 与用户名 |
+| 签名公钥 | <https://id.example.org/jwks.json> | 200 JSON，按 `kid` 选取 RS256 公钥验签 |
 
-| 端点 | 本实例地址 |
-| --- | --- |
-| Discovery | <https://id.example.org/.well-known/openid-configuration> |
-| 授权 | <https://id.example.org/authorize> |
-| 换码与刷新 | <https://id.example.org/token> |
-| 用户资料 | <https://id.example.org/userinfo> |
-| 签名公钥 | <https://id.example.org/jwks.json> |
-
-以下是默认配置的 Discovery 核心字段。生产接入读取实际元数据，地址无需写死在代码里。
+默认配置下的 Discovery 核心响应示例：
 
 ```json
 {
   "issuer": "https://id.example.org",
   "authorization_endpoint": "https://id.example.org/authorize",
   "token_endpoint": "https://id.example.org/token",
+  "revocation_endpoint": "https://id.example.org/revoke",
   "userinfo_endpoint": "https://id.example.org/userinfo",
   "jwks_uri": "https://id.example.org/jwks.json",
   "scopes_supported": ["openid", "profile"],
   "response_types_supported": ["code"],
+  "response_modes_supported": ["query"],
   "grant_types_supported": ["authorization_code"],
   "id_token_signing_alg_values_supported": ["RS256"],
   "token_endpoint_auth_methods_supported": ["client_secret_basic"],
-  "code_challenge_methods_supported": ["S256"]
+  "code_challenge_methods_supported": ["S256"],
+  "authorization_response_iss_parameter_supported": true
 }
 ```
 
-从 RP 配置中的可信 HTTPS Issuer 获取 Discovery，要求返回的 `issuer` 与配置完全相同。缓存元数据与公钥时遵守 `Cache-Control`（当前为 300 秒）。遇到未知 `kid` 可受控刷新 JWKS 一次，仍找不到就拒绝该令牌。密钥轮换时允许新旧公钥并存。RP 应从元数据读取可用的 scope、grant 和客户端认证方法。默认只开授权码，启用离线能力时才会公布 `refresh_token` 和 `offline_access`。
+> **缓存与轮换**：仅向配置的可信 HTTPS Issuer 拉取元数据，并验证响应中的 `issuer` 与配置逐字符一致。元数据与 JWKS 缓存遵循 `Cache-Control`（默认 300 秒）；遇到未知 `kid` 时最多受控刷新 JWKS 一次，仍不匹配即拒绝该令牌。
 
-## 4. 授权接口
+## 4. 授权接口（`/authorize`）
 
-**`GET /authorize`** 使用查询参数。也可让浏览器顶层提交 **`POST /authorize`**，使用 `application/x-www-form-urlencoded`，所有参数放在表单体，URL 不带查询参数。POST 先由 OP 303 到同源续接页，再判断已有会话。RP 发起授权时使用浏览器顶层导航。
+支持浏览器顶层 **`GET /authorize`**（查询参数）或顶层表单 **`POST /authorize`**（`application/x-www-form-urlencoded`，URL 不带查询参数）。`POST /authorize` 会先由 OP 303 跳转至同源续接页，再评估已有会话。
 
-| 参数 | 规则 |
-| --- | --- |
-| `response_type` | 必填，固定为 `code`。 |
-| `client_id` | 必填，已启用站点的 Client ID。 |
-| `redirect_uri` | 必填，完整 HTTPS 回调，必须精确匹配。 |
-| `scope` | 必填，空格分隔，必须包含 `openid`。需要用户名时申请并请求 `openid profile`。识别的权限须在获批范围内，以换码响应的 `scope` 为准。 |
-| `state`、`nonce` | 各自非空，最多 512 字节。回调带回 `state`，ID Token 带回 `nonce`。 |
-| `code_challenge` | 必填。对 ASCII verifier 做 SHA-256 后采用无填充 Base64URL 编码，正好 43 个字符。 |
-| `code_challenge_method` | 必填，固定为 `S256`。 |
-| `response_mode` | 可省略，显式指定时仅支持 `query`。 |
-| `prompt` | 可省略。`login` 强制认证，`consent` 重新确认授权，可合用 `login consent`。`none` 仅用于非交互检查，必须单独使用。 |
-| `max_age` | 可选，允许距上次认证的最大秒数，非负整数。`0` 要求重新认证。 |
-| `display` | 可省略，显式指定时仅支持 `page`。 |
+| 参数 | 必填 | 规则说明 |
+| --- | --- | --- |
+| `response_type` | 是 | 固定为 `code`。 |
+| `client_id` | 是 | 已启用站点的 Client ID。 |
+| `redirect_uri` | 是 | 与登记值逐字符一致的完整 HTTPS 回调地址。 |
+| `scope` | 是 | 空格分隔，必含 `openid`；需要用户名时请求 `openid profile`（须在获批范围内）。 |
+| `state` | 是 | 高熵防 CSRF 句柄，非空且不超过 512 字节，回调原样带回。 |
+| `nonce` | 是 | 高熵防重放句柄，非空且不超过 512 字节，写入 ID Token 的 `nonce` 声明。 |
+| `code_challenge` | 是 | `BASE64URL-NOPAD(SHA256(code_verifier))`，长度固定 43 字符。 |
+| `code_challenge_method` | 是 | 固定为 `S256`。 |
+| `prompt` | 否 | `login` 强制重认证，`consent` 强制重新同意，可组合 `login consent`；`none` 仅用于静默检查且须单独使用。 |
+| `max_age` | 否 | 允许距上次认证的最大秒数（非负整数）；`0` 等价于强制重认证。 |
+| `response_mode` | 否 | 显式传入时仅支持 `query`。 |
+| `display` | 否 | 显式传入时仅支持 `page`。 |
+
+发起授权示例（其中的 challenge 与下文换码示例的 verifier 对应同一 PKCE 测试向量；生产环境每次登录须随机生成 32 字节 verifier）：
 
 ```http
 GET /authorize?response_type=code&client_id=rp1&redirect_uri=https%3A%2F%2Fapp.example.org%2Fcallback&scope=openid%20profile&state=EXAMPLE_STATE&nonce=EXAMPLE_NONCE&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256 HTTP/1.1
 Host: id.example.org
 ```
 
-示例中的 challenge 与下文 verifier 来自同一个 PKCE 测试向量。实际登录每次重新生成 verifier，可取 32 个随机字节的无填充 Base64URL 编码。
+**回调约定**：
+- 授权成功时浏览器收到 303 重定向，查询参数包含 `code`、`state` 与 `iss`（RFC 9207）。
+- 已确认客户端与回调可信时，失败会重定向回回调并携带标准 `error`、`state` 与 `iss`（回调不会回传非必要内部细节，RP 应依据标准 `error` 码分支处理）。
+- 客户端未知、回调不匹配、参数重复或无法唯一解析时，OP 直接在本地展示 400 错误页，不向未知地址重定向。
+- 回调端须拒绝重复查询参数以及同时出现 `code` 与 `error` 的异常响应。
 
-成功时浏览器收到 303，回调查询参数包含 `code` 和 `state`。已确认回调可信时，授权失败会回传 `error`，可能附 `error_description`。客户端未知、回调不匹配、请求无法唯一解析或不支持的 `response_mode` 会在 OP 返回本地 400 页。回调端拒绝重复参数及同时出现 `code` 和 `error` 的响应。
+## 5. 令牌接口（`/token`）
 
-## 5. 令牌接口
+**`POST /token`** 仅由 RP 后端调用，请求体为 `application/x-www-form-urlencoded`，URL 不得带查询参数。客户端采用 **`client_secret_basic`** 认证：将表单 URL 编码后的 `client_id` 与 `client_secret` 以 `:` 拼接并做标准 Base64 编码后置于 `Authorization: Basic ...` 请求头中，切勿在表单体内重复提交 `client_secret`。
 
-**`POST /token`** 由 RP 后端调用。请求体为 `application/x-www-form-urlencoded`，URL 不带查询参数。客户端通过 `Authorization: Basic ...` 认证。使用 OIDC 库时指定 `client_secret_basic`。自行构造时，分别对 Client ID 和 Client Secret 做表单编码，再以冒号拼接并做标准 Base64 编码。不要在表单中另送 `client_secret`。
-
-| 场景 | 表单字段 |
-| --- | --- |
-| 授权码换令牌 | `grant_type=authorization_code`、`code`、`redirect_uri`、`code_verifier` 均必填。verifier 为原始 43 至 128 字符值，不是 challenge。授权码有效期 60 秒，仅可使用一次。 |
-| 刷新令牌 | `grant_type=refresh_token`、`refresh_token` 必填。`scope` 可省略，指定时须是既有授权的非空子集。 |
+| 场景 | 表单参数 | 规则说明 |
+| --- | --- | --- |
+| 授权码换令牌 | `grant_type=authorization_code`、`code`、`redirect_uri`、`code_verifier` | `code_verifier` 为原始 43–128 字符值；授权码有效期 60 秒且仅限单次消费，重放将触发已签发令牌吊销。 |
+| 刷新令牌 | `grant_type=refresh_token`、`refresh_token`、可选 `scope` | 仅在开启离线访问并获授 `refresh_token` 时可用；`scope` 省略时沿用原授权，指定时须为原授权非空子集。 |
 
 ```http
 POST /token HTTP/1.1
@@ -128,13 +142,14 @@ grant_type=authorization_code&code=EXAMPLE_CODE&redirect_uri=https%3A%2F%2Fapp.e
 }
 ```
 
-`expires_in` 为 Access Token 的剩余有效秒数。Access Token 是不透明凭据。ID Token 用于验证本次认证，当前有效期为 5 分钟。Token 接口响应禁止缓存。授权码换码响应总有 ID Token，只有本次授予离线访问才会另返 `refresh_token`。刷新会返回新 Access Token 和新 Refresh Token，RP 应按刷新响应处理，无需依赖刷新响应包含 ID Token。
+- `access_token` 为不透明凭据，`expires_in` 为其剩余有效秒数（默认 600 秒）；响应头带 `Cache-Control: no-store`。
+- `id_token` 用于验证本次认证，有效期 5 分钟；授权码换码必返 `id_token`，刷新响应返回新的 `access_token` 与轮换后的 `refresh_token`，RP 不应假设刷新响应携带 `id_token`。
 
-## 6. 身份校验和 UserInfo
+## 6. 身份校验与 UserInfo
 
-1. 使用 OIDC 库验证 ID Token 的 JWS 签名及算法 RS256，精确匹配可信 `iss`，检查 `aud` 包含本站 Client ID，并校验 `exp`、`iat` 和原请求的 `nonce`。请求了 `max_age` 时，也要核对 `auth_time` 是否满足本次认证要求。时间字段为 Unix 秒。
-2. 通过 **`GET /userinfo`** 发送单个 `Authorization: Bearer <Access Token>`。也支持空请求体的 POST。两种方法都不接受查询参数，POST 不能带非空请求体。
-3. 比对 UserInfo 的 `sub` 与已验证 ID Token 的 `sub`，匹配后才建立 RP 本地会话。用 **`iss + sub`** 关联本站账号。将 `sub` 作为字符串保存，尤其保留前导零。改名后 `sub` 保持不变。邮箱留在 OP，RP 无法通过此接口取得邮箱、密码、验证码、通行密钥或登录 IP。
+1. **严格校验 ID Token**：使用标准 OIDC 库验证 JWS 签名与算法 `RS256`，精确比对 `iss` 与配置 Issuer，确认 `aud` 包含本站 `client_id`，核验 `exp`、`iat` 与原始 `nonce`。若请求携带了 `max_age`，必须同时核对 `auth_time`（Unix 秒）满足时效要求。
+2. **查询 UserInfo**：后端调用 **`GET /userinfo`**（或空请求体 `POST /userinfo`），携带单个 `Authorization: Bearer <access_token>` 请求头，不带查询参数。
+3. **按 `iss + sub` 关联账号**：先确认 UserInfo 返回的 `sub` 与已验签 ID Token 的 `sub` 完全一致，再建立 RP 本地会话。**必须将 `sub` 作为字符串保存（保留前导零，如 `"066001"`）**；用户改名后 `sub` 永不变更。
 
 ```http
 GET /userinfo HTTP/1.1
@@ -148,22 +163,31 @@ Cache-Control: no-store
 {"sub":"066001","preferred_username":"alice"}
 ```
 
-`sub` 始终返回，只有授予 `profile` 时才返回 `preferred_username`。用户名用于展示。已有账号如需与 GinkgoID 绑定，应由已经验证本站身份的用户显式完成。
+> **数据最小化**：`sub` 始终返回，仅在获批并授予 `profile` 时返回 `preferred_username`。邮箱、密码、动态验证码、通行密钥与登录 IP 均保留在 OP，不会暴露给 RP。已有站内账号如需关联 GinkgoID，应由用户完成本站身份验证后显式绑定。
 
-## 7. 刷新、撤回和退出
+## 7. 刷新、主动撤销与退出
 
-通常用短期 Access Token 即可。若确需离线访问，先确认 Discovery 公布相应能力且站点获准请求。在授权请求中追加 `offline_access`，同时传 `prompt=consent`，等待用户单独同意。仅在换码实收 `refresh_token` 后启用刷新。
+若业务确需离线访问，请先确认 Discovery 已公布 `refresh_token` 与 `offline_access` 且站点获批相应范围；发起授权时追加 `scope=... offline_access` 与 `prompt=consent`，并在换码实收 `refresh_token` 后启用轮换刷新。
 
-```text
-RP backend                    GinkgoID OP
-    |-- POST /token (RT1) ------->|
-    |<-- access_token + RT2 ------|
-    | Store RT2; retire RT1       |
-    |                             |
-    |-- GET /userinfo ---------->|
-    |<-- 401 after revocation ----|
-    | End affected local session |
+```mermaid
+sequenceDiagram
+    participant R as RP 后端
+    participant O as GinkgoID OP
+    R->>O: POST /token（grant_type=refresh_token, RT1）
+    O-->>R: 200 JSON（新 access_token + 轮换后的 RT2）
+    R->>R: 原子落盘 RT2 并作废 RT1
+    opt 用户在 RP 侧主动退出
+        R->>O: POST /revoke（Basic Auth + token=RT2）
+        O-->>R: 200 OK（凭据已撤销）
+    end
+    opt 用户在 OP 侧撤回授权或管理员暂停 RP
+        R->>O: GET /userinfo（Bearer access_token）
+        O-->>R: 401 Unauthorized
+        R->>R: 立即结束受影响的本站会话
+    end
 ```
+
+### 7.1 刷新令牌轮换
 
 ```http
 POST /token HTTP/1.1
@@ -174,25 +198,41 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=EXAMPLE_REFRESH_TOKEN&scope=openid%20profile
 ```
 
-省略 `scope` 时沿用原授权范围，显式空值会收到 `invalid_scope`。刷新令牌每次的闲置上限为 30 天，同一次离线授权从首次签发起总上限为 90 天。到期后需要用户重新授权。
+- 刷新令牌单次闲置上限 30 天，同一次离线授权自首次签发起最长 90 天；到期后须引导用户重新授权。
+- 对同一授权必须**串行刷新**并原子替换本地保存的 Refresh Token；重用已轮换的旧 Refresh Token 将触发整条授权链路的派生令牌撤销。
 
-对同一授权串行刷新，成功后原子替换保存在服务端的 Refresh Token。旧值被再次使用可能触发该次授权派生凭据撤销。换码或刷新超时而结果不明时，引导用户重新发起授权。不要盲目重试同一授权码或旧刷新令牌。用户在线撤回某站点的授权后，旧 Access Token 无法再访问 UserInfo。RP 应在访问受保护资料前复核，按需求设定本地会话的最大复核间隔。
+### 7.2 主动撤销令牌（RFC 7009 `/revoke`）
 
-退出本站由 RP 清除本站 Cookie、会话和服务端保存的令牌。退出 GinkgoID 则撤销当前浏览器关联的 OP 会话和派生凭据，其他浏览器仍可用。OP 暂未公布标准 `end_session_endpoint` 或后台登出通知。OP 已签出的 ID Token 无法被撤回。本站会话应按 UserInfo 的失效结果及时结束。
+当用户在 RP 主动退出或解绑账号时，RP 后端可调用 **`POST /revoke`** 立即吊销已持有的 Refresh Token 或 Access Token（同样使用 `client_secret_basic` 认证）：
 
-## 8. 错误处理和上线核对
+```http
+POST /revoke HTTP/1.1
+Host: id.example.org
+Authorization: Basic cnAxOnNlY3JldA==
+Content-Type: application/x-www-form-urlencoded
 
-| 错误或现象 | RP 处理 |
+token=EXAMPLE_REFRESH_TOKEN&token_type_hint=refresh_token
+```
+
+- `token_type_hint` 可选（`refresh_token` 或 `access_token`）；无论令牌是否已过期或不存在，只要客户端认证通过均返回 `200 OK`（符合 RFC 7009 §2.2）。
+- 退出本站时，RP 应清除本地 Cookie、会话及服务端存储的令牌，并按需调用 `/revoke`。OP 暂未公布 `end_session_endpoint` 或后台登出通知；用户在 OP 撤回授权后，旧 Access Token 访问 `/userinfo` 会立即返回 `401`，RP 应据此及时结束本地会话。
+
+## 8. 错误处理与上线核对
+
+| 错误或现象 | 推荐处理方式 |
 | --- | --- |
-| OP 本地 400，浏览器未回调 | 核对 Client ID、启用状态、完整回调及授权参数。 |
-| 授权回调 `login_required`、`consent_required`、`interaction_required` | 发起一次可交互的顶层授权。不要循环发送 `prompt=none`。 |
-| 授权回调 `access_denied` | 结束这次登录，允许用户主动重试。 |
-| `/token` 401 `invalid_client` | 核对当前密钥、应用状态及 Basic 认证方式。 |
-| `/token` 400 `invalid_grant` | 核对回调地址、PKCE verifier 及授权码有效期。遇到重用或响应不确定时，重新发起授权。 |
-| `invalid_request`、`invalid_scope`、`unsupported_grant_type` | 检查编码、重复字段、实际授予的 scope 与 Discovery 公布的 grant。 |
-| `/userinfo` 401 或 403 | 查看 `WWW-Authenticate`。按失效或范围不足处理，终止依赖该凭据的本地会话或引导重获权限。 |
-| 429、临时网络错误或 5xx | 尊重 `Retry-After`。对查询可以有限重试，换码与刷新按一次性凭据规则处理。 |
+| OP 本地 400（未回跳回调） | 核对 Client ID、应用启用状态、精确回调地址及必选授权参数。 |
+| 回调 `login_required` / `consent_required` / `interaction_required` | 结束静默探测并引导用户发起一次可交互顶层授权，切勿循环发送 `prompt=none`。 |
+| 回调 `access_denied` | 终止本次登录并展示友好提示，允许用户主动重新发起。 |
+| `/token` 或 `/revoke` 返回 `401 invalid_client` | 核对当前有效 Client Secret、应用状态以及 `Authorization: Basic` 编码方式。 |
+| `/token` 返回 `400 invalid_grant` | 核对回调地址、PKCE `code_verifier` 及授权码 60 秒有效期；遇到重用或超时不明时重新发起授权。 |
+| `invalid_request` / `invalid_scope` / `unsupported_grant_type` | 检查重复字段、参数编码、实际获批的 `scope` 与 Discovery 公布的 `grant_type`。 |
+| `/userinfo` 返回 `401` 或 `403` | 检查 `WWW-Authenticate`；终止依赖该令牌的本地会话或引导重新授权。 |
+| `429`、临时网络异常或 `5xx` | 遵循 `Retry-After` 退避重试；不要对 `5xx` 执行前端无限刷新，一次性授权码与旧刷新令牌切勿盲目重试。 |
 
-接入后核对首次登录、同浏览器再次登录、用户拒绝授权、`state` / `nonce` 不匹配、回调重放、签名公钥轮换和授权撤回。开启离线访问时，另核对用户拒绝离线、刷新后替换令牌以及退出后的行为。RP 日志可记内部请求号和错误类型，避免记录登录回调查询串、Basic 认证头或令牌正文。
+**上线前核对清单**：
+1. 完整走通：首次登录、同浏览器会话复用、用户拒绝授权、`state` / `nonce` / `iss` 不匹配、回调重放、JWKS 公钥轮换与用户撤回授权。
+2. 如启用离线访问：额外核对用户拒绝 `offline_access`、串行刷新替换 Refresh Token 以及退出调用 `/revoke` 的行为。
+3. **日志脱敏**：RP 访问日志与错误日志仅记录内部请求号与错误类别，严禁记录回调查询串（`code` / `state`）、`Authorization` 头或令牌正文。
 
-协议参考：[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig)、[PKCE（RFC 7636）](https://www.rfc-editor.org/rfc/rfc7636)。
+协议参考：[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) · [OIDC Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig) · [PKCE (RFC 7636)](https://www.rfc-editor.org/rfc/rfc7636) · [Authorization Server Issuer Identification (RFC 9207)](https://www.rfc-editor.org/rfc/rfc9207) · [OAuth 2.0 Token Revocation (RFC 7009)](https://www.rfc-editor.org/rfc/rfc7009)
