@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
 
+## [v1.1.0-rc.9] - 2026-12-10
+
+### 新增
+
+- 新增公开演示账号类型（`010_demo_account.sql`），锁定演示账号用户名与密码修改/恢复码，OP 首页支持配置 RP Demo 入口链接。
+- OIDC 授权回调与 Discovery 支持 RFC 9207 `iss` 参数校验。
+- 新增 RFC 7009 令牌撤销端点 `POST /revoke`（支持撤销 Refresh Token 与 Access Token）。
+- 管理员支持撤销已通过的开发者资格，并自动以管理员暂停状态停用其名下 RP。
+- 新增数据库迁移 `011_security_hardening.sql`，补齐高频查询索引、动态验证码失败计数与通行密钥克隆告警记录。
+
+### 安全与稳定性修复
+
+- 授权同意页补齐浏览器绑定、`prompt=login`、`max_age` 重认证校验及回调源域名展示，收紧 RP 展示 URL 校验。
+- 管理员账号禁用无密码动态验证码登录；普通用户动态验证码增加连续 10 次失败锁定（密码登录后解锁）并收紧时间窗口至 `{-1, 0}`。
+- 通行密钥注册与登录挑战改为在独立短事务中原子消费，新增 `CloneWarning` 审计与持久化标记。
+- 开发者域名核验增加活跃域名互斥、待审核草稿上限（10 个）与限流，并补齐自助管理审计日志、`allowed_domains` 复核及前端危险操作确认。
+- 修复灾备恢复 `maintenance restore-backup` 的截断尾行容错、发号器同步、旧用户名保留及大库索引性能问题，并在邮箱换绑提交后持久化处置日志。
+- 统一 SMTP 发信总超时（8 秒）与并发上限（8），支持 587 端口强制 STARTTLS，规范 RFC 5322/2047 邮件头，并调整换绑发信与旧挑战清理顺序。
+- 为 `/browser/init` 与 `/authorize` 增加 IP 限流，修复浏览器初始化脚本死循环，补齐 `X-Frame-Options: DENY` 与 `Sec-Fetch-Site` 检查，并引入只读事务与 `bcrypt` 短等待队列。
+- `demo-oidc-rp` 独立遵循 `src/` + `test/` 目录规范；修复 `/session` 轮询风暴（15 秒基础间隔 + 指数退避 + 服务端缓存）、新增登出 CSRF 校验、ID Token `iat` 校验、`HEAD /login` 拦截与优雅停机。
+- 加固 Nginx 429 错误页安全响应头与 JSON/IPv6 `/64` 映射，补充主站与 Demo 的 Docker Compose 权限收敛与日志轮转配置。
+
 ## [v1.1.0-rc.8] - 2026-12-09
 
 - 账户页增加修改密码，集中展示账号安全入口和最近登录记录。

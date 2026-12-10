@@ -23,6 +23,16 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 
 可在同一页面生成恢复码并离线保存。忘记密码时，输入用户名后选择「使用恢复码重置密码」。重置会结束该账号的全部会话，并清除已添加的动态验证码、通行密钥及其余恢复码。恢复后可以重新添加。未保存恢复码且忘记密码时，使用账号服务页提供的联系渠道。
 
+### 公开演示账号
+
+运维可将现有普通账号标为演示账号：
+
+```sh
+docker compose exec -T ginkgoid ginkgoid user set-type --username demo --type demo
+```
+
+演示账号不能修改用户名、修改密码或使用密码恢复码，可以像普通账号一样管理邮箱、动态验证码、通行密钥和站点授权。确需轮换演示密码时，先由运维用 `--type user` 切回普通账号，执行密码重置后再恢复演示类型。若从设置类型之前的快照恢复，也须在开放流量前重新标记。OP 首页的「体验统一登录」链接由 `GINKGOID_DEMO_URL` 指定，留空时隐藏。
+
 ## 注册与站点接入申请
 
 启用 `GINKGOID_ALLOW_REGISTRATION` 后，普通用户通过邮箱验证码完成注册。用户名和已验证邮箱各自全局唯一，仅大小写不同的写法视为同一个用户名或邮箱。
@@ -38,8 +48,8 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 | 路径 | 内容 |
 |---|---|
 | `src/` | 主站 Go 源码、数据库迁移、网页模板与静态资源 |
-| `test/` | 测试入口和主站、Demo 的 Go 测试文件 |
-| `demo-oidc-rp/` | 独立 Go OIDC 接入示例及 Docker 配置 |
+| `test/` | 主站测试入口与测试文件（并可联动执行 Demo 测试） |
+| `demo-oidc-rp/` | 独立 Go OIDC 接入示例（遵循独立的 `src/`、`test/` 目录规范及 Docker 配置） |
 | `deploy/` | Nginx 部署参考配置 |
 
 ## 质量检查与构建
@@ -47,7 +57,7 @@ GinkgoID 是面向少量服务器端站点的 OpenID Connect 统一登录服务�
 修改网页或 Tailwind 样式后，使用 `npm ci` 和 `npm run build:css` 更新 `src/web/static/app.css`。该样式文件由 Go 内嵌，运行和部署时无需 Node.js 或 CDN。
 
 ```sh
-gofmt -l src test demo
+gofmt -l src docs test demo-oidc-rp
 go run ./test -race -count=1
 go vet ./...
 go -C demo-oidc-rp vet ./...

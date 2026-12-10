@@ -5,10 +5,20 @@ services:
     init: true
     restart: unless-stopped
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
     stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
+      GINKGOID_DEMO_URL: "${GINKGOID_DEMO_URL:-}"
       GINKGOID_ISSUER: "${GINKGOID_ISSUER:?请设置外网 HTTPS issuer}"
       GINKGOID_ICP_RECORD_NUMBER: "${GINKGOID_ICP_RECORD_NUMBER:-}"
       GINKGOID_PSB_RECORD_NUMBER: "${GINKGOID_PSB_RECORD_NUMBER:-}"

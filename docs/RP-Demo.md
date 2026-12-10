@@ -2,7 +2,7 @@
 
 这个独立 Go 进程作为 OIDC 接入方（RP），与主站共用 Tailwind 样式。首页只提供登录入口，登录后可退出本站并再次登录以体验会话复用。登录后展示 UserInfo 返回的用户名、经 ID Token 验证的账号标识（`iss` 和 `sub`），以及认证时间。
 
-Demo 使用自己的 SQLite WAL 数据库，以 `iss + sub` 关联本站账户。SQLite 保存短期的授权流程和本站会话，浏览器凭据只保存摘要。授权码和 ID Token 在验证后丢弃。Access Token 用接入密钥派生的 AES-GCM 密钥加密并绑定到本站会话。每次访问账号页前向 OP 查询 UserInfo，活动的账号页每五秒复核。授权撤回、RP 暂停或删除后，OP 拒绝旧令牌，Demo 随即清除本地会话。令牌自然到期时尝试静默续接，只有会话及授权继续有效时才续期。
+Demo 使用自己的 SQLite WAL 数据库，以 `iss + sub` 关联本站账户。SQLite 保存短期的授权流程和本站会话，浏览器凭据只保存摘要。授权码和 ID Token 在验证后丢弃。Access Token 用接入密钥派生的 AES-GCM 密钥加密并绑定到本站会话。每次访问账号页前向 OP 查询 UserInfo，活动的账号页默认每 15 秒复核并在限流或上游异常时自动指数退避。授权撤回、RP 暂停或删除后，OP 拒绝旧令牌，Demo 随即清除本地会话。令牌自然到期时尝试静默续接，只有会话及授权继续有效时才续期。
 
 ## 登记接入方
 
@@ -23,7 +23,7 @@ mkcert -cert-file secrets/rp.localhost.pem -key-file secrets/rp.localhost-key.pe
 将 Client Secret 写入 `secrets/client-secret`，文件权限设为 `0600`。`secrets/` 已被 Git 忽略。然后启动 Demo。
 
 ```sh
-OIDC_DEMO_ISSUER=https://id.example.org OIDC_DEMO_CLIENT_ID='<Client ID>' go run .
+OIDC_DEMO_ISSUER=https://id.example.org OIDC_DEMO_CLIENT_ID='<Client ID>' go run ./src
 ```
 
 将 `OIDC_DEMO_ISSUER` 换成实际登录域名。用同一台电脑的浏览器访问 [本地 Demo](https://rp.localhost:8443)，点击登录，完成身份认证和授权后会跳回本机。若系统或浏览器无法解析 `rp.localhost`，在本机 hosts 文件添加 `127.0.0.1 rp.localhost`。如果设置 `OIDC_DEMO_TLS_PORT` 改端口，登记的回调地址也须同步修改。
@@ -49,7 +49,7 @@ Demo 登录入口链接到本站 `/terms`。[协议正文](RP-Demo-服务协议.
 
 ## 本地检查
 
-从仓库根目录执行。
+从仓库根目录执行（或在 `demo-oidc-rp/` 目录下直接运行 `go run ./test -race`）：
 
 ```sh
 go run ./test demo -race
