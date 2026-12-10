@@ -298,11 +298,11 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			flow = &f
 		}
 
-		// 检查是否具备已验证邮箱；未验证者仅颁发 10 分钟 setup_only 会话。
+		// 检查是否具备满足当前全局域名策略的已验证邮箱；不满足者仅颁发 10 分钟 setup_only 会话用于换绑或验证。
 		hasEmail := false
-		if _, emailErr := tx.UserEmailByUserID(ctx, fresh.ID); emailErr == nil {
+		if emailErr := s.rt.checkUserEmailForClient(ctx, tx, fresh.ID, nil); emailErr == nil {
 			hasEmail = true
-		} else if !errors.Is(emailErr, store.ErrNotFound) {
+		} else if !errors.Is(emailErr, ErrEmailRequired) && !errors.Is(emailErr, ErrEmailNotAllowed) {
 			return emailErr
 		}
 

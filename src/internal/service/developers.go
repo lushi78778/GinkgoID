@@ -30,7 +30,8 @@ func (s *ApplicationService) DeveloperAccess(ctx context.Context, session, brows
 		return model.DeveloperProfile{}, false, err
 	}
 	profile.Email = model.MaskEmail(profile.Email)
-	return profile, user.IsAdmin || profile.Status == "approved", nil
+	emailAllowed := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, nil) == nil
+	return profile, emailAllowed && (user.IsAdmin || profile.Status == "approved"), nil
 }
 
 // SubmitDeveloper 记录本人资料，联系邮箱沿用账户的已验证绑定。
@@ -63,6 +64,9 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 		if err == nil && n == 0 {
 			return ErrApplicationState
 		}
+		if err == nil {
+			s.rt.opts.Logger.Info("审计: 提交开发者认证申请", "user_id", user.ID, "kind", p.Kind)
+		}
 		return err
 	})
 }
@@ -75,11 +79,11 @@ func (s *ApplicationService) ListDevelopers(ctx context.Context, actor AdminActo
 	return s.rt.root.ListDeveloperProfiles(ctx)
 }
 
-// ReviewDeveloper 由管理员审核已验证邮箱账户的开发者资料。
+// ReviewDeveloper 由管理员审核待审开发者资料，或撤销已通过的开发者资格并联动暂停其名下 RP。
 func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminActor, userID int64, decision, note string) error {
 	note = strings.TrimSpace(note)
-	if userID <= 0 || (decision != "approved" && decision != "rejected") ||
-		len(note) > 512 || (decision == "rejected" && note == "") {
+	if userID <= 0 || (decision != "approved" && decision != "rejected" && decision != "revoked") ||
+		len(note) > 512 || ((decision == "rejected" || decision == "revoked") && note == "") {
 		return ErrInvalidInput
 	}
 	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
@@ -94,6 +98,20 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 		}
 		if err != nil {
 			return err
+		}
+		if decision == "revoked" {
+			n, err := tx.RevokeDeveloperProfile(ctx, userID, reviewer.ID, note, now)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrApplicationState
+			}
+			if err := s.rt.pauseOwnedClientsInTx(ctx, tx, userID, now); err != nil {
+				return err
+			}
+			s.rt.opts.Logger.Info("审计: 撤销开发者认证资格", "admin_id", reviewer.ID, "user_id", userID)
+			return nil
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, userID, nil); err != nil {
 			return err

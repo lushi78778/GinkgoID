@@ -357,13 +357,16 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.
 	return sess, user, browser, nil
 }
 
-// verifyAdminInTx 在写事务中复核正式会话与管理员角色，见技术文档 §12。
+// verifyAdminInTx 在写事务中复核正式会话、管理员角色与全局邮箱策略，见技术文档 §12。
 func (rt *sharedRuntime) verifyAdminInTx(ctx context.Context, tx *store.Store, actor AdminActor, now int64) (model.Session, model.User, error) {
 	sess, user, _, err := rt.verifyActiveSessionInTx(ctx, tx, actor.SessionCredential, actor.BrowserCredential, now, false)
 	if err != nil {
 		return model.Session{}, model.User{}, err
 	}
 	if !user.IsAdmin {
+		return model.Session{}, model.User{}, ErrForbidden
+	}
+	if err := rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 		return model.Session{}, model.User{}, ErrForbidden
 	}
 	return sess, user, nil

@@ -75,3 +75,15 @@ WHERE user_id = ? AND status = 'pending'
 	}
 	return singleRowConditional(res)
 }
+
+// RevokeDeveloperProfile 撤销已通过的开发者认证资格并记录原因。
+func (s *Store) RevokeDeveloperProfile(ctx context.Context, userID, reviewerID int64, note string, now int64) (int64, error) {
+	res, err := s.exec.ExecContext(ctx, `
+UPDATE developer_profiles SET status = 'rejected', review_note = ?, reviewed_at = ?, reviewer_id = ?
+WHERE user_id = ? AND status = 'approved'
+`, note, now, reviewerID, userID)
+	if err != nil {
+		return 0, err
+	}
+	return singleRowConditional(res)
+}

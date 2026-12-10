@@ -106,3 +106,21 @@ func (s *Store) LinkApplicationClient(ctx context.Context, id, clientID string) 
 	_, err = expectSingleRow(res)
 	return err
 }
+
+// ActiveDomainOccupied 检查精确域名下是否已存在未删除（含管理员暂停）的客户端。
+func (s *Store) ActiveDomainOccupied(ctx context.Context, domain string) (bool, error) {
+	var exists int
+	err := s.exec.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM clients WHERE verified_domain = ? AND deleted_at IS NULL)`,
+		domain).Scan(&exists)
+	return exists == 1, err
+}
+
+// CountPendingClientApplications 返回指定申请人当前处于待核验状态的申请数量。
+func (s *Store) CountPendingClientApplications(ctx context.Context, applicantID int64) (int, error) {
+	var count int
+	err := s.exec.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM client_applications WHERE applicant_id = ? AND status = 'pending'`,
+		applicantID).Scan(&count)
+	return count, err
+}

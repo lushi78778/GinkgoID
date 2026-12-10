@@ -206,6 +206,15 @@ func verifyApplicationLifecycle(t *testing.T,
 	expect(post(adminPath, adminAction, admin), http.StatusSeeOther)
 	expect(post(actionPath, credentials, owner), http.StatusForbidden)
 	expect(get("/authorize?"+auth.Encode(), owner), http.StatusBadRequest)
+	// 管理员暂停域名后，开发者不得重新提交同一域名的申请绕过暂停。
+	reapply := url.Values{
+		"csrf": {formCSRF(get("/account/apps", owner), "/account/apps")}, "name": {"Calendar Retry"},
+		"domain": {domain}, "responsible_name": {"Alice"}, "icp_record_number": {"京ICP备2026000001号-1"},
+		"psb_record_number": {"京公网安备 11010502000001号"}, "processing_address": {"中国境内服务器"},
+		"redirect_uris": {callback}, "purpose": {"日历同步"}, "contact": {"ops@calendar.example.org"},
+		"privacy_policy_url": {"https://calendar.example.org/privacy"}, "scope": {"openid"},
+	}
+	expect(post("/account/apps", reapply, owner), http.StatusConflict)
 	adminAction.Set("action", "resume")
 	expect(post(adminPath, adminAction, admin), http.StatusSeeOther)
 	expect(get("/authorize?"+auth.Encode(), owner), http.StatusSeeOther)
@@ -217,4 +226,9 @@ func verifyApplicationLifecycle(t *testing.T,
 	if !strings.Contains(get("/account/apps", owner).Body.String(), "已删除") {
 		t.Fatal("申请人页面没有显示已删除状态")
 	}
+
+	// 管理员可撤销已通过的开发者认证资格。
+	revokeCSRF := formCSRF(get("/admin/developers", admin), developerPath)
+	expect(post(developerPath, url.Values{"csrf": {revokeCSRF}, "decision": {"revoked"}, "note": {"安全复核撤销"}}, admin), http.StatusSeeOther)
+	expect(post("/account/apps", reapply, owner), http.StatusForbidden)
 }

@@ -35,6 +35,10 @@ func (h *Handler) ApplicationsGet(w http.ResponseWriter, r *http.Request) {
 
 // ApplicationsPost 保存一份由当前已验证账号所有的申请草稿。
 func (h *Handler) ApplicationsPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
+		return
+	}
 	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
 		return
@@ -59,6 +63,10 @@ func (h *Handler) ApplicationsPost(w http.ResponseWriter, r *http.Request) {
 
 // ApplicationCredentialsPost 允许申请人核验域名、提交审核及管理自己的 RP。
 func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
+		return
+	}
 	session, browser, sess, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
 		return

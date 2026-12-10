@@ -28,8 +28,18 @@
           <textarea name="note" rows="3" maxlength="512" data-required-on="rejected" data-required-message="拒绝认证时请写明原因。"></textarea>
         </label>
         <div class="button-row">
-          <button class="btn btn-primary" type="submit" name="decision" value="approved">通过认证</button>
+          <button class="btn btn-primary" type="submit" name="decision" value="approved" data-confirm="确认通过该账号的开发者认证？通过后其可通过 DNS 核验自助启用站点。">通过认证</button>
           <button class="btn btn-secondary" type="submit" name="decision" value="rejected">拒绝认证</button>
+        </div>
+      </form>
+      {{else if eq .Status "approved"}}
+      <form class="panel-muted space-y-4" action="/admin/developers/{{.UserID}}" method="post">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field">撤销原因（必填）
+          <textarea name="note" rows="3" maxlength="512" data-required-on="revoked" data-required-message="撤销认证时请写明原因。"></textarea>
+        </label>
+        <div class="button-row">
+          <button class="btn btn-danger" type="submit" name="decision" value="revoked" data-confirm="撤销开发者资格将同时暂停其名下全部活跃站点并撤销授权。确定撤销？">撤销开发者资格</button>
         </div>
       </form>
       {{else if .ReviewNote}}

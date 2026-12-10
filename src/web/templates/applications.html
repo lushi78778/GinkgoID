@@ -88,8 +88,8 @@
               {{if .ClientDisabled}}
                 {{if not .ClientAdminPaused}}<button class="btn btn-primary" type="submit" name="action" value="resume">恢复应用</button>{{end}}
               {{else}}
-                <button class="btn btn-secondary" type="submit" name="action" value="rotate">轮换客户端密钥</button>
-                <button class="btn btn-secondary" type="submit" name="action" value="pause">暂停应用</button>
+                <button class="btn btn-secondary" type="submit" name="action" value="rotate" data-confirm="轮换将使旧客户端密钥立即失效，站点后端需同步更新。确定轮换？">轮换客户端密钥</button>
+                <button class="btn btn-secondary" type="submit" name="action" value="pause" data-confirm="暂停将立即撤销此应用的全部用户授权与令牌。确定暂停？">暂停应用</button>
               {{end}}
               <button class="btn btn-danger" type="submit" name="action" value="delete" data-confirm="删除将永久结束此 RP 的接入并撤销授权。确定删除？">删除应用</button>
             {{else}}

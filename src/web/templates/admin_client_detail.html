@@ -61,8 +61,8 @@
         {{if .Client.DisabledAt}}
         <button type="submit" name="action" value="resume" class="btn btn-primary">恢复 RP</button>
         {{else}}
-        <button type="submit" name="action" value="pause" class="btn btn-secondary">暂停 RP</button>
-        <button type="submit" name="action" value="rotate_secret" class="btn btn-secondary">轮换 Client Secret</button>
+        <button type="submit" name="action" value="pause" data-confirm="暂停将立即撤销该 RP 的全部用户授权与令牌。确定暂停？" class="btn btn-secondary">暂停 RP</button>
+        <button type="submit" name="action" value="rotate_secret" data-confirm="轮换将使旧 Client Secret 立即失效，线上站点需同步更新密钥。确定轮换？" class="btn btn-secondary">轮换 Client Secret</button>
         {{end}}
         <button type="submit" name="action" value="delete" data-confirm="删除将永久结束此 RP 的接入并撤销授权。确定删除？" class="btn btn-danger">删除 RP</button>
       </form>

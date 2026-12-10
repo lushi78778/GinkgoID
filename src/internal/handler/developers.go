@@ -37,6 +37,10 @@ func (h *Handler) DeveloperGet(w http.ResponseWriter, r *http.Request) {
 
 // DeveloperPost 提交开发者资料。
 func (h *Handler) DeveloperPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
+		return
+	}
 	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
 		return
@@ -83,8 +87,12 @@ func (h *Handler) AdminDevelopersGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// AdminDeveloperReviewPost 记录管理员对待审核开发者的决定。
+// AdminDeveloperReviewPost 记录管理员对待审核或已通过开发者的决定。
 func (h *Handler) AdminDeveloperReviewPost(w http.ResponseWriter, r *http.Request) {
+	if !h.checkSameOrigin(r) {
+		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
+		return
+	}
 	actor, _, ok := h.requireAdmin(w, r, false)
 	if !ok {
 		return

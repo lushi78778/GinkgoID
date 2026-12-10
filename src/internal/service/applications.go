@@ -6,12 +6,15 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
+
+const maxPendingApplicationsPerUser = 10
 
 // ErrApplicationNotFound 表示申请不存在或当前账号无权查看它。
 var ErrApplicationNotFound = errors.New("应用申请不存在")
@@ -81,6 +84,13 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 	if err := s.validateApplicationURIs(app); err != nil {
 		return err
 	}
+	_, preUser, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, session, browser, s.rt.nowUnix(), false)
+	if err != nil {
+		return err
+	}
+	if err := s.rt.checkRateLimit(ctx, "application-draft", strconv.FormatInt(preUser.ID, 10), 20, 3600); err != nil {
+		return err
+	}
 	id, err := s.rt.randBase64URL(16)
 	if err != nil {
 		return err
@@ -94,10 +104,28 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
 		}
+		pendingCount, err := tx.CountPendingClientApplications(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		if pendingCount >= maxPendingApplicationsPerUser {
+			return ErrApplicationState
+		}
+		occupied, err := tx.ActiveDomainOccupied(ctx, app.Domain)
+		if err != nil {
+			return err
+		}
+		if occupied {
+			return ErrApplicationState
+		}
 		app.ID = id
 		app.ApplicantID = user.ID
 		app.CreatedAt = now
-		return tx.InsertClientApplication(ctx, app)
+		if err := tx.InsertClientApplication(ctx, app); err != nil {
+			return err
+		}
+		s.rt.opts.Logger.Info("审计: 开发者保存站点接入草稿", "user_id", user.ID, "application_id", app.ID, "domain", app.Domain)
+		return nil
 	})
 }
 
@@ -136,7 +164,7 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	if app.Status != "pending" {
 		return ErrApplicationState
 	}
-	if err := s.rt.checkRateLimit(ctx, "application-dns", id, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
+	if err := s.rt.checkRateLimit(ctx, "application-dns", strconv.FormatInt(user.ID, 10), s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
 		return err
 	}
 	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -174,10 +202,21 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 		if current.Status != "pending" || current.Domain != app.Domain {
 			return ErrApplicationState
 		}
+		occupied, err := tx.ActiveDomainOccupied(ctx, current.Domain)
+		if err != nil {
+			return err
+		}
+		if occupied {
+			return ErrApplicationState
+		}
 		if err := s.validateApplicationURIs(current); err != nil {
 			return err
 		}
-		return tx.ApproveVerifiedApplication(ctx, id, user.ID, now)
+		if err := tx.ApproveVerifiedApplication(ctx, id, user.ID, now); err != nil {
+			return err
+		}
+		s.rt.opts.Logger.Info("审计: 站点域名 DNS 核验通过并自动批准", "user_id", user.ID, "application_id", id, "domain", current.Domain)
+		return nil
 	})
 }
 
@@ -214,6 +253,9 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 		}
 		if in.Action == "claim" {
 			result, err = s.claim(ctx, tx, app, now)
+			if err == nil {
+				s.rt.opts.Logger.Info("审计: 开发者启用应用并领取凭据", "user_id", user.ID, "application_id", app.ID, "client_id", result.Client.ClientID, "domain", app.Domain)
+			}
 			return err
 		}
 		c, err := tx.ClientByID(ctx, app.ClientID)
@@ -225,10 +267,18 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 			action = "pause"
 		}
 		if action == "update_paths" {
-			return s.updateRedirectPaths(ctx, tx, &c, in.RedirectPaths, now)
+			if err := s.updateRedirectPaths(ctx, tx, &c, in.RedirectPaths, now); err != nil {
+				return err
+			}
+			s.rt.opts.Logger.Info("审计: 开发者更新应用回调路径", "user_id", user.ID, "application_id", app.ID, "client_id", c.ID)
+			return nil
 		}
 		if action != "rotate" {
-			return s.rt.transitionClient(ctx, tx, &c, action, false, now)
+			if err := s.rt.transitionClient(ctx, tx, &c, action, false, now); err != nil {
+				return err
+			}
+			s.rt.opts.Logger.Info("审计: 开发者变更应用状态", "user_id", user.ID, "application_id", app.ID, "client_id", c.ID, "action", action)
+			return nil
 		}
 		if c.DisabledAt != nil {
 			return ErrClientDisabled
@@ -241,6 +291,7 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 			return err
 		}
 		result = ClientCreated{Client: clientToView(c), ClientSecret: secret}
+		s.rt.opts.Logger.Info("审计: 开发者轮换应用密钥", "user_id", user.ID, "application_id", app.ID, "client_id", c.ID)
 		return nil
 	})
 	if err != nil {
@@ -284,6 +335,13 @@ func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app mod
 	if err := s.validateApplicationURIs(app); err != nil {
 		return ClientCreated{}, err
 	}
+	occupied, err := tx.ActiveDomainOccupied(ctx, app.Domain)
+	if err != nil {
+		return ClientCreated{}, err
+	}
+	if occupied {
+		return ClientCreated{}, ErrApplicationState
+	}
 	id, err := s.rt.randBase64URL(16)
 	if err != nil {
 		return ClientCreated{}, err
@@ -305,6 +363,26 @@ func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app mod
 		return ClientCreated{}, err
 	}
 	return ClientCreated{Client: clientToView(c), ClientSecret: secret}, nil
+}
+
+func (rt *sharedRuntime) pauseOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
+	apps, err := tx.ListClientApplications(ctx, &ownerID)
+	if err != nil {
+		return err
+	}
+	for _, app := range apps {
+		if app.ClientID == "" || app.ClientDeleted {
+			continue
+		}
+		client, err := tx.ClientByID(ctx, app.ClientID)
+		if err != nil {
+			return err
+		}
+		if err := rt.transitionClient(ctx, tx, &client, "pause", true, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (rt *sharedRuntime) deleteOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
