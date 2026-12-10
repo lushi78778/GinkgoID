@@ -141,6 +141,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 
 	h, err := handler.New(handler.Config{
 		Issuer:               cfg.Issuer,
+		DemoURL:              cfg.DemoURL,
 		ICPRecordNumber:      cfg.ICPRecordNumber,
 		PSBRecordNumber:      cfg.PSBRecordNumber,
 		TermsVersion:         cfg.TermsVersion,
@@ -314,7 +315,7 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 
 func runUserCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("user 需要子命令（create、reset-password、revoke-sessions、disable、revoke-rp 或 delete）")
+		return errors.New("user 需要子命令（create、set-type、reset-password、revoke-sessions、disable、revoke-rp 或 delete）")
 	}
 	st, svcs, err := openCLIServices(ctx, lookup)
 	if err != nil {
@@ -342,6 +343,22 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 			return err
 		}
 		_, _ = fmt.Fprintf(stdout, "账户创建成功，subject=%s（用户须验证邮箱后正式使用）。\n", sub)
+		return nil
+
+	case "set-type":
+		fs := flag.NewFlagSet("user set-type", flag.ContinueOnError)
+		username := fs.String("username", "", "要变更类型的现有用户名")
+		kind := fs.String("type", "", "账号类型：user 或 demo")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *kind != "user" && *kind != "demo" {
+			return errors.New("必须指定 --type user 或 --type demo")
+		}
+		if err := svcs.Account.SetDemoAccount(ctx, *username, *kind == "demo"); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "账号类型已设置为 %s。\n", *kind)
 		return nil
 
 	case "reset-password":

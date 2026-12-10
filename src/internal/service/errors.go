@@ -23,6 +23,9 @@ var ErrRateLimited = errors.New("请求过于频繁")
 // ErrUnauthenticated 表示会话凭据缺失、无效、过期或撤销。
 var ErrUnauthenticated = errors.New("会话未认证")
 
+// ErrDemoCredentialsLocked 表示演示账号的用户名和密码由运维管理。
+var ErrDemoCredentialsLocked = errors.New("演示账号的用户名和密码由运维管理")
+
 // ErrForbidden 表示有效会话的角色或邮箱准入状态不允许当前操作。
 var ErrForbidden = errors.New("权限不足")
 

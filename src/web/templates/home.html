@@ -4,6 +4,7 @@
   <p class="muted">使用同一个账号登录已接入的网站。</p>
   <div class="button-row">
     <a class="btn btn-primary" href="/login">登录</a>
+    {{if .DemoURL}}<a class="btn btn-secondary" href="{{.DemoURL}}">体验统一登录</a>{{end}}
     {{if .AllowRegistration}}<a class="link" href="/register">注册</a>{{end}}
   </div>
 </section>

@@ -36,6 +36,7 @@ type PrivacyKeyRing struct {
 
 // Config 保存经校验的 GinkgoID 运行时与 CLI 配置，见技术文档 §14.1 与 §18.5。
 type Config struct {
+	DemoURL              string
 	Issuer               string
 	ICPRecordNumber      string
 	PSBRecordNumber      string
@@ -84,6 +85,7 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 
 	cfg := Config{
 		Issuer:               get("GINKGOID_ISSUER", ""),
+		DemoURL:              strings.TrimSpace(get("GINKGOID_DEMO_URL", "")),
 		ICPRecordNumber:      get("GINKGOID_ICP_RECORD_NUMBER", ""),
 		PSBRecordNumber:      get("GINKGOID_PSB_RECORD_NUMBER", ""),
 		TermsVersion:         get("GINKGOID_TERMS_VERSION", "local-draft"),
@@ -112,6 +114,12 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 			return Config{}, fmt.Errorf("GINKGOID_ISSUER: %w", err)
 		}
 	}
+	if cfg.DemoURL != "" {
+		if err := ValidateIssuer(strings.TrimSuffix(cfg.DemoURL, "/")); err != nil {
+			return Config{}, fmt.Errorf("GINKGOID_DEMO_URL: %w", err)
+		}
+	}
+
 	if strings.TrimSpace(cfg.TermsVersion) == "" {
 		return Config{}, errors.New("GINKGOID_TERMS_VERSION 不能为空")
 	}
