@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
@@ -26,6 +27,7 @@ const (
 	loginMethodTTL    = 300
 	maxPasskeys       = 10
 	recoveryCodeCount = 8
+	totpMaxFailures   = 10
 )
 
 // ErrInvalidTOTPCode 表示设置挑战仍有效，但本次验证码未通过。
@@ -34,6 +36,7 @@ var ErrInvalidTOTPCode = errors.New("动态验证码无效")
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type LoginMethodSettings struct {
+	IsDemo        bool
 	TOTP          bool
 	Passkeys      []LoginPasskeyView
 	RecoveryCount int
@@ -66,6 +69,7 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 		if err != nil {
 			return err
 		}
+		view.IsDemo = user.IsDemo
 		_, err = tx.LoginTOTP(ctx, user.ID)
 		view.TOTP = err == nil
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -116,6 +120,16 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	}
 
 	scope := loginChallengeScope(in.Session, in.Browser, strconv.FormatInt(user.ID, 10))
+	// 通行密钥注册完成前先独立提交消费一次性 WebAuthn 挑战，防止验签失败回滚导致挑战被重放。
+	var passkeySession *webauthn.SessionData
+	if in.Action == "passkey-register-finish" {
+		var sessData webauthn.SessionData
+		if err := rt.consumeLoginChallenge(ctx, scope, "passkey-register", in.Challenge, rt.nowUnix(), &sessData); err != nil {
+			return LoginMethodResult{}, err
+		}
+		passkeySession = &sessData
+	}
+
 	err = rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := rt.nowUnix()
 		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, in.Session, in.Browser, now, false)
@@ -136,7 +150,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 		case "totp-begin", "totp-finish":
 			return rt.changeTOTP(ctx, tx, in, fresh, scope, now, &result)
 		case "passkey-register-begin", "passkey-register-finish":
-			return rt.registerPasskey(ctx, tx, in, fresh, scope, now, &result)
+			return rt.registerPasskey(ctx, tx, in, fresh, scope, passkeySession, now, &result)
 		case "totp-remove", "passkey-remove", "recovery-remove":
 			if err := removeLoginMethod(ctx, tx, in, fresh.ID); err != nil {
 				return err
@@ -144,6 +158,9 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 			result.SignedOut = true
 			return revokeUserCredentialsInTx(ctx, tx, fresh.ID, now)
 		case "recovery-generate":
+			if fresh.IsDemo {
+				return ErrDemoCredentialsLocked
+			}
 			if err := tx.DeleteLoginRecoveryCodes(ctx, fresh.ID); err != nil {
 				return err
 			}
@@ -202,7 +219,7 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 	}
 	return rt.root.WithTx(ctx, func(tx *store.Store) error {
 		u, err := tx.UserByUsername(ctx, userName)
-		if errors.Is(err, store.ErrNotFound) || u.DisabledAt != nil {
+		if errors.Is(err, store.ErrNotFound) || u.DisabledAt != nil || u.IsDemo {
 			return ErrInvalidCredentials
 		}
 		if err != nil {
@@ -262,33 +279,54 @@ func takeLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, pu
 	return json.Unmarshal(payload, into)
 }
 
-func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, now int64) error {
+func (rt *sharedRuntime) consumeLoginChallenge(ctx context.Context, scope [32]byte, purpose, handle string, now int64, into any) error {
+	return rt.root.WithTx(ctx, func(tx *store.Store) error {
+		return takeLoginChallenge(ctx, tx, scope, purpose, handle, now, into)
+	})
+}
+
+func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64) (bool, error) {
 	if err := rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 		if errors.Is(err, ErrEmailRequired) || errors.Is(err, ErrEmailNotAllowed) {
-			return ErrInvalidCredentials
+			return false, ErrInvalidCredentials
 		}
-		return err
+		return false, err
 	}
 
 	if in.Method == "totp" {
+		// 管理员账号禁止使用无密码单因素 TOTP 直接登录。
+		if user.IsAdmin {
+			return false, ErrInvalidCredentials
+		}
 		row, err := tx.LoginTOTP(ctx, user.ID)
 		if errors.Is(err, store.ErrNotFound) {
-			return ErrInvalidCredentials
+			return false, ErrInvalidCredentials
 		}
 		if err != nil {
-			return err
+			return false, err
+		}
+		if row.FailedAttempts >= totpMaxFailures {
+			return false, ErrInvalidCredentials
 		}
 		secret, err := rt.openTOTP(user.PrivacySubject, row)
 		if err != nil {
-			return err
+			return false, err
 		}
 		step, ok := matchingTOTPStep(secret, in.Code, now, row.LastStep)
 		if !ok {
-			return ErrInvalidCredentials
+			if incErr := tx.IncrementLoginTOTPFailure(ctx, user.ID, totpMaxFailures); incErr != nil {
+				return false, incErr
+			}
+			return true, ErrInvalidCredentials
 		}
-		return tx.UseLoginTOTPStep(ctx, user.ID, step)
+		if err := tx.UseLoginTOTPStep(ctx, user.ID, step, totpMaxFailures); errors.Is(err, store.ErrNotFound) {
+			return false, ErrInvalidCredentials
+		} else if err != nil {
+			return false, err
+		}
+		return false, nil
 	}
-	return rt.verifyPasskeyLogin(ctx, tx, user, in, now)
+	return rt.verifyPasskeyLogin(ctx, tx, user, in, passkeySession, now)
 }
 
 func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in LoginMethodInput, user model.User, scope [32]byte, now int64, result *LoginMethodResult) error {
@@ -371,7 +409,7 @@ func matchingTOTPStep(secret []byte, code string, now, lastStep int64) (int64, b
 		return 0, false
 	}
 	var match int64 = -1
-	for _, delta := range []int64{-1, 0, 1} {
+	for _, delta := range []int64{-1, 0} {
 		step := now/30 + delta
 		if subtle.ConstantTimeCompare([]byte(totpCode(secret, step)), []byte(code)) == 1 && step > lastStep && step >= 0 {
 			match = step

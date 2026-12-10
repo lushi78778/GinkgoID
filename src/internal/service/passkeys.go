@@ -57,7 +57,7 @@ func (rt *sharedRuntime) passkeyRP() (*webauthn.WebAuthn, error) {
 }
 
 func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *store.Store, in LoginMethodInput, user model.User,
-	scope [32]byte, now int64, result *LoginMethodResult) error {
+	scope [32]byte, preConsumed *webauthn.SessionData, now int64, result *LoginMethodResult) error {
 	rp, err := rt.passkeyRP()
 	if err != nil {
 		return err
@@ -82,10 +82,10 @@ func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *store.Store, i
 		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "passkey-register", session, now)
 		return err
 	}
-	var session webauthn.SessionData
-	if err := takeLoginChallenge(ctx, tx, scope, "passkey-register", in.Challenge, now, &session); err != nil {
-		return err
+	if preConsumed == nil {
+		return ErrInvalidCredentials
 	}
+	session := *preConsumed
 	parsed, err := protocol.ParseCredentialCreationResponseBytes([]byte(in.Response))
 	if err != nil {
 		return ErrInvalidCredentials
@@ -154,22 +154,22 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 	return result, err
 }
 
-func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, now int64) error {
-	var session webauthn.SessionData
-	if err := takeLoginChallenge(ctx, tx, passkeyLoginScope(in, user.Username), "passkey-login", in.Challenge, now, &session); err != nil {
-		return err
+func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, preConsumed *webauthn.SessionData, now int64) (bool, error) {
+	if preConsumed == nil {
+		return false, ErrInvalidCredentials
 	}
+	session := *preConsumed
 	account, err := loadPasskeyUser(ctx, tx, user)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rp, err := rt.passkeyRP()
 	if err != nil {
-		return err
+		return false, err
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes([]byte(in.Response))
 	if err != nil {
-		return ErrInvalidCredentials
+		return false, ErrInvalidCredentials
 	}
 	_, key, err := rp.ValidatePasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
 		if !bytes.Equal(handle, account.WebAuthnID()) {
@@ -177,12 +177,24 @@ func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *store.Store
 		}
 		return account, nil
 	}, session, parsed)
-	if err != nil || !key.Flags.UserVerified || key.Authenticator.CloneWarning {
-		return ErrInvalidCredentials
+	if err != nil || !key.Flags.UserVerified {
+		return false, ErrInvalidCredentials
+	}
+	if key.Authenticator.CloneWarning {
+		rt.opts.Logger.Warn("检测到通行密钥克隆告警，已冻结该凭据", "user_id", user.ID)
+		if markErr := tx.MarkLoginPasskeyCloned(ctx, user.ID, key.ID, now); markErr != nil {
+			return false, markErr
+		}
+		return true, ErrInvalidCredentials
 	}
 	payload, err := json.Marshal(key)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return tx.UpdateLoginPasskey(ctx, user.ID, key.ID, payload)
+	if err := tx.UpdateLoginPasskey(ctx, user.ID, key.ID, payload); errors.Is(err, store.ErrNotFound) {
+		return false, ErrInvalidCredentials
+	} else if err != nil {
+		return false, err
+	}
+	return false, nil
 }

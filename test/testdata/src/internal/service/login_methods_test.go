@@ -53,21 +53,79 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := LoginInput{Method: "totp", Username: "owner", Code: settings.Code, BrowserCredential: other.NewCredential, RateLimitKey: "test-login"}
+	// 管理员禁止使用无密码单因素 TOTP 直接登录。
+	env.clock.Advance(30 * time.Second)
+	adminTOTP := LoginInput{Method: "totp", Username: "owner", Code: totpCode(secret, env.clock.Now().Unix()/30), BrowserCredential: other.NewCredential, RateLimitKey: "test-login"}
+	if _, err := accounts.Login(ctx, adminTOTP); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("admin passwordless TOTP login must be rejected: %v", err)
+	}
+
+	// 普通已验证邮箱用户可使用 TOTP 登录，并覆盖重放、并发、10 次连续失败锁定与密码登录解锁。
+	if _, err := accounts.CreateUser(ctx, CreateUserInput{Username: "alice", Password: "alice-password-123"}); err != nil {
+		t.Fatal(err)
+	}
+	aliceBrowser, err := env.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupSess, err := accounts.Login(ctx, LoginInput{
+		Username: "alice", Password: "alice-password-123",
+		BrowserCredential: aliceBrowser.NewCredential, RateLimitKey: "alice-setup",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindCh, err := env.svcs.Email.SendBindEmail(ctx, SendEmailInput{
+		Email: "alice@example.org", FlowOrFormKey: setupSess.NewCredential,
+		SessionCredential: setupSess.NewCredential, BrowserCredential: aliceBrowser.NewCredential,
+		CurrentPassword: "alice-password-123", RateLimitKey: "alice-bind",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{
+		SessionCredential: setupSess.NewCredential, BrowserCredential: aliceBrowser.NewCredential,
+		FlowOrFormKey: setupSess.NewCredential, Challenge: bindCh.Challenge, Code: env.lastCode(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aliceSess, err := accounts.Login(ctx, LoginInput{
+		Username: "alice", Password: "alice-password-123",
+		BrowserCredential: aliceBrowser.NewCredential, RateLimitKey: "alice-login",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceSettings := LoginMethodInput{Session: aliceSess.NewCredential, Browser: aliceBrowser.NewCredential, Password: "alice-password-123", RateKey: "alice-settings", Action: "totp-begin"}
+	aliceStart, err := accounts.ChangeLoginMethod(ctx, aliceSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceSecret, err := totpEncoding.DecodeString(aliceStart.TOTPSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceSettings.Action, aliceSettings.Challenge, aliceSettings.Password = "totp-finish", aliceStart.Challenge, ""
+	aliceSettings.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
+	if _, err := accounts.ChangeLoginMethod(ctx, aliceSettings); err != nil {
+		t.Fatal(err)
+	}
+
+	in := LoginInput{Method: "totp", Username: "alice", Code: aliceSettings.Code, BrowserCredential: other.NewCredential, RateLimitKey: "alice-totp-1"}
 	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("enrollment OTP could be reused: %v", err)
 	}
 	env.clock.Advance(30 * time.Second)
-	in.Code = totpCode(secret, env.clock.Now().Unix()/30)
+	in.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
 	signedIn, err := accounts.Login(ctx, in)
-	if err != nil || signedIn.NewCredential == "" || !signedIn.IsAdmin {
+	if err != nil || signedIn.NewCredential == "" || signedIn.IsAdmin {
 		t.Fatalf("TOTP login failed: %v", err)
 	}
 	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("OTP could be replayed: %v", err)
 	}
 	env.clock.Advance(30 * time.Second)
-	in.Code = totpCode(secret, env.clock.Now().Unix()/30)
+	in.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
 	attempts := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -88,16 +146,42 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 	if successes != 1 {
 		t.Fatalf("concurrent TOTP logins succeeded %d times", successes)
 	}
-	settings.Action, settings.Password = "recovery-generate", "owner-password-123"
-	codes, err := accounts.ChangeLoginMethod(ctx, settings)
+
+	// 连续 10 次错误动态码必须锁定 TOTP 直登，密码登录后解锁。
+	for i := range totpMaxFailures {
+		env.clock.Advance(16 * time.Minute)
+		bad := LoginInput{Method: "totp", Username: "alice", Code: "000000", BrowserCredential: other.NewCredential, RateLimitKey: "alice-lock"}
+		if bad.Code == totpCode(aliceSecret, env.clock.Now().Unix()/30) {
+			bad.Code = "999999"
+		}
+		if _, err := accounts.Login(ctx, bad); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("wrong TOTP #%d should fail: %v", i+1, err)
+		}
+	}
+	env.clock.Advance(16 * time.Minute)
+	lockedValid := LoginInput{Method: "totp", Username: "alice", Code: totpCode(aliceSecret, env.clock.Now().Unix()/30), BrowserCredential: other.NewCredential, RateLimitKey: "alice-lock"}
+	if _, err := accounts.Login(ctx, lockedValid); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("locked TOTP should reject even valid code: %v", err)
+	}
+	if _, err := accounts.Login(ctx, LoginInput{Method: "password", Username: "alice", Password: "alice-password-123", BrowserCredential: other.NewCredential, RateLimitKey: "alice-unlock"}); err != nil {
+		t.Fatalf("password login to unlock TOTP failed: %v", err)
+	}
+	env.clock.Advance(30 * time.Second)
+	lockedValid.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
+	if _, err := accounts.Login(ctx, lockedValid); err != nil {
+		t.Fatalf("TOTP login should work after password unlock: %v", err)
+	}
+
+	aliceSettings.Action, aliceSettings.Password = "recovery-generate", "alice-password-123"
+	codes, err := accounts.ChangeLoginMethod(ctx, aliceSettings)
 	if err != nil || len(codes.RecoveryCodes) != recoveryCodeCount {
 		t.Fatalf("could not generate recovery codes: %v", err)
 	}
-	err = accounts.RecoverPassword(ctx, "owner", codes.RecoveryCodes[0], "recovered-password-123", "test-recovery")
+	err = accounts.RecoverPassword(ctx, "alice", codes.RecoveryCodes[0], "recovered-password-123", "test-recovery")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accounts.RecoverPassword(ctx, "owner", codes.RecoveryCodes[1], "incorrect-recovery-123", "test-recovery"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := accounts.RecoverPassword(ctx, "alice", codes.RecoveryCodes[1], "incorrect-recovery-123", "test-recovery"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("old recovery code still works: %v", err)
 	}
 	if _, err := accounts.LoginMethods(ctx, signedIn.NewCredential, other.NewCredential); !errors.Is(err, ErrUnauthenticated) {
@@ -204,6 +288,64 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("login challenge could be replayed: %v", err)
 	}
+
+	// 验证失败断言仍销毁一次性挑战（不可用同一挑战重试合法签名）。
+	failAssertion, err := accounts.BeginPasskeyLogin(ctx, LoginInput{Method: "passkey", Username: "owner", BrowserCredential: other.NewCredential, RateLimitKey: "test-login-fail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failGet := failAssertion.PublicOptions.(*protocol.CredentialAssertion).Response
+	failClient := passkeyTestClientData(t, "webauthn.get", failGet.Challenge)
+	failAuthData := passkeyTestAuthData(0x05, 2)
+	failClientHash := sha256.Sum256(failClient)
+	failDigest := sha256.Sum256(append(append([]byte{}, failAuthData...), failClientHash[:]...))
+	failSig, err := ecdsa.SignASN1(rand.Reader, key, failDigest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	badAttempt := LoginInput{
+		Method: "passkey", Username: "owner", BrowserCredential: other.NewCredential, RateLimitKey: "test-login-fail",
+		Challenge: failAssertion.Challenge,
+		Response:  passkeyTestResponse(t, credentialID, map[string][]byte{"clientDataJSON": failClient, "authenticatorData": failAuthData, "signature": []byte("bad-sig"), "userHandle": handleBytes}),
+	}
+	if _, err := accounts.Login(ctx, badAttempt); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("invalid passkey signature should fail: %v", err)
+	}
+	retryGood := badAttempt
+	retryGood.Response = passkeyTestResponse(t, credentialID, map[string][]byte{"clientDataJSON": failClient, "authenticatorData": failAuthData, "signature": failSig, "userHandle": handleBytes})
+	if _, err := accounts.Login(ctx, retryGood); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("consumed WebAuthn challenge should not be reusable after failed attempt: %v", err)
+	}
+
+	// 验证 SignCount 回退触发 CloneWarning 后持久化冻结该通行密钥。
+	cloneAssertion, err := accounts.BeginPasskeyLogin(ctx, LoginInput{Method: "passkey", Username: "owner", BrowserCredential: other.NewCredential, RateLimitKey: "test-login-clone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneGet := cloneAssertion.PublicOptions.(*protocol.CredentialAssertion).Response
+	cloneClient := passkeyTestClientData(t, "webauthn.get", cloneGet.Challenge)
+	cloneAuthData := passkeyTestAuthData(0x05, 1) // 低于已记录的 SignCount=1，触发 CloneWarning
+	cloneClientHash := sha256.Sum256(cloneClient)
+	cloneDigest := sha256.Sum256(append(append([]byte{}, cloneAuthData...), cloneClientHash[:]...))
+	cloneSig, err := ecdsa.SignASN1(rand.Reader, key, cloneDigest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Login(ctx, LoginInput{
+		Method: "passkey", Username: "owner", BrowserCredential: other.NewCredential, RateLimitKey: "test-login-clone",
+		Challenge: cloneAssertion.Challenge,
+		Response:  passkeyTestResponse(t, credentialID, map[string][]byte{"clientDataJSON": cloneClient, "authenticatorData": cloneAuthData, "signature": cloneSig, "userHandle": handleBytes}),
+	}); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("cloned passkey must be rejected: %v", err)
+	}
+	methodsAfterClone, err := accounts.LoginMethods(ctx, session, browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methodsAfterClone.Passkeys) != 0 {
+		t.Fatalf("cloned passkey should be frozen and excluded from active passkeys: %+v", methodsAfterClone.Passkeys)
+	}
+
 	settings.Action, settings.KeyID, settings.Password = "passkey-remove", base64.RawURLEncoding.EncodeToString(credentialID), "owner-password-123"
 	removed, err := accounts.ChangeLoginMethod(ctx, settings)
 	if err != nil || !removed.SignedOut {

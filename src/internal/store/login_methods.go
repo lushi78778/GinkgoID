@@ -6,32 +6,51 @@ import (
 	"errors"
 )
 
-// LoginTOTP 保存加密的动态验证码密钥及最后消费的时间格。
+// LoginTOTP 保存加密的动态验证码密钥、最后消费的时间格及连续失败次数。
 type LoginTOTP struct {
-	KeyVersion string
-	Secret     []byte
-	LastStep   int64
+	KeyVersion     string
+	Secret         []byte
+	LastStep       int64
+	FailedAttempts int
 }
 
 // LoginTOTP 读取指定账号的动态验证码配置。
 func (s *Store) LoginTOTP(ctx context.Context, userID int64) (LoginTOTP, error) {
 	var row LoginTOTP
-	err := s.exec.QueryRowContext(ctx, `SELECT key_version, secret, last_step FROM login_totp WHERE user_id = ?`, userID).
-		Scan(&row.KeyVersion, &row.Secret, &row.LastStep)
+	err := s.exec.QueryRowContext(ctx, `SELECT key_version, secret, last_step, failed_attempts FROM login_totp WHERE user_id = ?`, userID).
+		Scan(&row.KeyVersion, &row.Secret, &row.LastStep, &row.FailedAttempts)
 	return row, loginMethodNotFound(err)
 }
 
 // InsertLoginTOTP 启用动态验证码并记下登记时已经使用的时间格。
 func (s *Store) InsertLoginTOTP(ctx context.Context, userID int64, row LoginTOTP) error {
-	_, err := s.exec.ExecContext(ctx, `INSERT INTO login_totp(user_id, key_version, secret, last_step) VALUES (?, ?, ?, ?)`,
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO login_totp(user_id, key_version, secret, last_step, failed_attempts) VALUES (?, ?, ?, ?, 0)`,
 		userID, row.KeyVersion, row.Secret, row.LastStep)
 	return err
 }
 
-// UseLoginTOTPStep 仅接受比已消费时间格更新的验证码。
-func (s *Store) UseLoginTOTPStep(ctx context.Context, userID, step int64) error {
-	result, err := s.exec.ExecContext(ctx, `UPDATE login_totp SET last_step = ? WHERE user_id = ? AND last_step < ?`, step, userID, step)
+// UseLoginTOTPStep 仅接受比已消费时间格更新且未锁定的验证码，并在成功时清零连续失败次数。
+func (s *Store) UseLoginTOTPStep(ctx context.Context, userID, step int64, maxFailures int) error {
+	result, err := s.exec.ExecContext(ctx,
+		`UPDATE login_totp SET last_step = ?, failed_attempts = 0 WHERE user_id = ? AND last_step < ? AND failed_attempts < ?`,
+		step, userID, step, maxFailures)
 	return loginMethodChanged(result, err)
+}
+
+// IncrementLoginTOTPFailure 累加指定账号的动态验证码连续失败次数。
+func (s *Store) IncrementLoginTOTPFailure(ctx context.Context, userID int64, maxFailures int) error {
+	_, err := s.exec.ExecContext(ctx,
+		`UPDATE login_totp SET failed_attempts = failed_attempts + 1 WHERE user_id = ? AND failed_attempts < ?`,
+		userID, maxFailures)
+	return err
+}
+
+// ResetLoginTOTPFailures 在密码登录成功后解除动态验证码的连续失败锁定。
+func (s *Store) ResetLoginTOTPFailures(ctx context.Context, userID int64) error {
+	_, err := s.exec.ExecContext(ctx,
+		`UPDATE login_totp SET failed_attempts = 0 WHERE user_id = ? AND failed_attempts > 0`,
+		userID)
+	return err
 }
 
 // DeleteLoginTOTP 删除指定账号的动态验证码配置。
@@ -40,16 +59,17 @@ func (s *Store) DeleteLoginTOTP(ctx context.Context, userID int64) error {
 	return err
 }
 
-// LoginPasskey 保存通行密钥对应的公钥凭据和登记时间。
+// LoginPasskey 保存通行密钥对应的公钥凭据、登记时间及可选的克隆冻结时间。
 type LoginPasskey struct {
 	ID         []byte
 	Credential []byte
 	CreatedAt  int64
+	ClonedAt   *int64
 }
 
-// LoginPasskeys 列出指定账号的通行密钥。
+// LoginPasskeys 列出指定账号未被克隆冻结的通行密钥。
 func (s *Store) LoginPasskeys(ctx context.Context, userID int64) ([]LoginPasskey, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id, credential, created_at FROM login_passkeys WHERE user_id = ? ORDER BY created_at, id`, userID)
+	rows, err := s.exec.QueryContext(ctx, `SELECT id, credential, created_at, cloned_at FROM login_passkeys WHERE user_id = ? AND cloned_at IS NULL ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -57,9 +77,11 @@ func (s *Store) LoginPasskeys(ctx context.Context, userID int64) ([]LoginPasskey
 	var out []LoginPasskey
 	for rows.Next() {
 		var row LoginPasskey
-		if err := rows.Scan(&row.ID, &row.Credential, &row.CreatedAt); err != nil {
+		var cloned sql.NullInt64
+		if err := rows.Scan(&row.ID, &row.Credential, &row.CreatedAt, &cloned); err != nil {
 			return nil, err
 		}
+		row.ClonedAt = scanOptionalInt64(cloned)
 		out = append(out, row)
 	}
 	return out, rows.Err()
@@ -77,8 +99,14 @@ func (s *Store) InsertLoginPasskey(ctx context.Context, userID int64, row LoginP
 
 // UpdateLoginPasskey 刷新指定账号下通行密钥的认证状态。
 func (s *Store) UpdateLoginPasskey(ctx context.Context, userID int64, id, credential []byte) error {
-	result, err := s.exec.ExecContext(ctx, `UPDATE login_passkeys SET credential = ? WHERE id = ? AND user_id = ?`, credential, id, userID)
+	result, err := s.exec.ExecContext(ctx, `UPDATE login_passkeys SET credential = ? WHERE id = ? AND user_id = ? AND cloned_at IS NULL`, credential, id, userID)
 	return loginMethodChanged(result, err)
+}
+
+// MarkLoginPasskeyCloned 冻结触发签名计数回退告警的可疑克隆通行密钥。
+func (s *Store) MarkLoginPasskeyCloned(ctx context.Context, userID int64, id []byte, now int64) error {
+	_, err := s.exec.ExecContext(ctx, `UPDATE login_passkeys SET cloned_at = ? WHERE id = ? AND user_id = ? AND cloned_at IS NULL`, now, id, userID)
+	return err
 }
 
 // DeleteLoginPasskey 移除指定账号下的一把通行密钥。

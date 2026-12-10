@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
@@ -191,6 +192,16 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 		}
 	}
 
+	// 通行密钥登录前先独立提交消费一次性 WebAuthn 挑战，避免验签失败或用户不存在回滚导致挑战被重放。
+	var passkeySession *webauthn.SessionData
+	if in.Method == "passkey" {
+		var sessData webauthn.SessionData
+		if err := s.rt.consumeLoginChallenge(ctx, passkeyLoginScope(in, username), "passkey-login", in.Challenge, s.rt.nowUnix(), &sessData); err != nil {
+			return SessionResult{}, err
+		}
+		passkeySession = &sessData
+	}
+
 	user, err := s.rt.root.UserByUsername(ctx, username)
 	userExists := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -219,6 +230,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	}
 
 	var res SessionResult
+	var bizErr error
 	var loginIP string
 	if in.ClientIP.IsValid() {
 		loginIP = in.ClientIP.Unmap().WithZone("").String()
@@ -250,7 +262,16 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 		}
 
 		if !passwordLogin {
-			if err := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, now); err != nil {
+			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now)
+			if altErr != nil {
+				if commitReject {
+					bizErr = altErr
+					return nil
+				}
+				return altErr
+			}
+		} else {
+			if err := tx.ResetLoginTOTPFailures(ctx, fresh.ID); err != nil {
 				return err
 			}
 		}
@@ -312,6 +333,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 					Subject:           fresh.Subject,
 					Username:          fresh.Username,
 					IsAdmin:           fresh.IsAdmin,
+					IsDemo:            fresh.IsDemo,
 					SetupOnly:         false,
 					AuthTime:          existingSess.AuthTime,
 					ExpiresAt:         existingSess.ExpiresAt,
@@ -387,6 +409,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			Subject:           fresh.Subject,
 			Username:          fresh.Username,
 			IsAdmin:           fresh.IsAdmin,
+			IsDemo:            fresh.IsDemo,
 			SetupOnly:         setupOnly,
 			AuthTime:          now,
 			ExpiresAt:         expiresAt,
@@ -404,6 +427,9 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 	if err != nil {
 		return SessionResult{}, err
 	}
+	if bizErr != nil {
+		return SessionResult{}, bizErr
+	}
 	return res, nil
 }
 
@@ -417,9 +443,12 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		return ErrInvalidInput
 	}
 	now := s.rt.nowUnix()
-	sess, _, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
+	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
 	if err != nil {
 		return err
+	}
+	if user.IsDemo {
+		return ErrDemoCredentialsLocked
 	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, sess.UserID)
 	if err != nil {
@@ -441,6 +470,9 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		fresh, err := tx.UserAuthByID(ctx, txSess.UserID)
 		if err != nil || !bytes.Equal(fresh.PasswordHash, authUser.PasswordHash) {
 			return ErrInvalidCredentials
+		}
+		if fresh.IsDemo {
+			return ErrDemoCredentialsLocked
 		}
 		if fresh.Username != in.CurrentUsername {
 			return ErrConsentChanged
@@ -587,6 +619,9 @@ func (s *AccountService) ResetPassword(ctx context.Context, rawUsername, newPass
 		if err != nil {
 			return err
 		}
+		if u.IsDemo {
+			return ErrDemoCredentialsLocked
+		}
 		if _, err := tx.UpdateUserPassword(ctx, u.ID, pwHash); err != nil {
 			return err
 		}
@@ -663,7 +698,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 			return err
 		}
 		toUser, err := tx.UserBySubject(ctx, in.ToSubject)
-		if errors.Is(err, store.ErrNotFound) || toUser.IsAdmin || toUser.DisabledAt != nil {
+		if errors.Is(err, store.ErrNotFound) || toUser.IsAdmin || toUser.IsDemo || toUser.DisabledAt != nil {
 			return ErrInvalidInput
 		}
 		if err != nil {
