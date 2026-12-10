@@ -347,7 +347,7 @@ func setDemoCookie(w http.ResponseWriter, name, value string, maxAge int) {
 func (d *demo) callback(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	cookie, cookieErr := r.Cookie(flowCookie)
-	if err != nil || cookieErr != nil || len(query["state"]) != 1 {
+	if err != nil || cookieErr != nil || len(query["state"]) != 1 || len(query["iss"]) != 1 || query.Get("iss") != d.issuer {
 		d.render(w, http.StatusBadRequest, nil, "登录回调无效，请重新登录。", "")
 		return
 	}

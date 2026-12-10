@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"html"
 	"html/template"
 	"strings"
 
@@ -129,7 +130,7 @@ func extractH2Sections(renderedHTML string) []GuideSection {
 		if closeIdx < 0 {
 			break
 		}
-		title := stripHTMLTags(rest[:closeIdx])
+		title := html.UnescapeString(stripHTMLTags(rest[:closeIdx]))
 		if id != "" && title != "" {
 			sections = append(sections, GuideSection{ID: id, Title: title})
 		}

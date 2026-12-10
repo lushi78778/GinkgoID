@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
 
+## [v1.1.0-rc.10] - 2026-12-10
+
+### 新增与优化
+
+- 重写开发者接入指南并同步 RFC 9207 `iss`、RFC 7009 `POST /revoke` 与完整 Mermaid 时序图；新增纯 Go、零 CDN、符合严格 CSP 的内联 SVG 时序图渲染器与线上 `/developers` 章节目录页。
+- 支持开发者自助删除误填的待核验应用草稿；启动时立即执行一次过期清理并输出未配置可信代理告警，CLI 接入结构化日志。
+
+### 安全与细节修复
+
+- 公开演示账号（`is_demo = 1`）补充禁止换绑邮箱与提交开发者认证申请；管理员同步禁止启用不可用的 TOTP。
+- `demo-oidc-rp` 回调新增 RFC 9207 `iss` 精确校验；`docs/mermaid_svg.go` 动态计算画布宽度并增加自调用文字白色底衬，避免右侧裁切与生命线重叠。
+- 修复 `browser-init.js` 瞬时网络错误守卫、`passkeys.js` Base64URL 补齐与 bfcache 恢复、`ui.js` 无障碍标签与空值保护、`LoadSecretKeyFile` 仅去尾换行，并将 `clients_verified_domain_idx` 升为部分唯一索引。
+
 ## [v1.1.0-rc.9] - 2026-12-10
 
 ### 新增

@@ -158,5 +158,10 @@
         }
       }
     });
+
+    window.addEventListener("pageshow", () => {
+      button.disabled = false;
+      form.removeAttribute("aria-busy");
+    });
   }
 })();

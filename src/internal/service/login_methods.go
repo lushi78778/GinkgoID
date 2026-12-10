@@ -330,6 +330,9 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.St
 }
 
 func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in LoginMethodInput, user model.User, scope [32]byte, now int64, result *LoginMethodResult) error {
+	if user.IsAdmin {
+		return ErrForbidden
+	}
 	if _, err := tx.LoginTOTP(ctx, user.ID); err == nil {
 		return ErrInvalidInput
 	} else if !errors.Is(err, store.ErrNotFound) {

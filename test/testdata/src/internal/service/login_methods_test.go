@@ -30,24 +30,10 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatal("RFC TOTP value did not match")
 	}
 
+	// 管理员禁止启用无密码动态验证码。
 	settings.Action = "totp-begin"
-	start, err := accounts.ChangeLoginMethod(ctx, settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := totpEncoding.DecodeString(start.TOTPSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings.Action, settings.Challenge = "totp-finish", start.Challenge
-	settings.Password, settings.Code = "", "invalid"
-	retry, err := accounts.ChangeLoginMethod(ctx, settings)
-	if !errors.Is(err, ErrInvalidTOTPCode) || retry.Challenge != start.Challenge || retry.TOTPSecret != start.TOTPSecret {
-		t.Fatalf("invalid TOTP did not retain the same enrollment challenge: %v", err)
-	}
-	settings.Code = totpCode(secret, env.clock.Now().Unix()/30)
-	if _, err := accounts.ChangeLoginMethod(ctx, settings); err != nil {
-		t.Fatal(err)
+	if _, err := accounts.ChangeLoginMethod(ctx, settings); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("admin TOTP enrollment must be rejected: %v", err)
 	}
 	other, err := env.svcs.Session.EnsureBrowser(ctx, "")
 	if err != nil {
@@ -55,7 +41,7 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 	}
 	// 管理员禁止使用无密码单因素 TOTP 直接登录。
 	env.clock.Advance(30 * time.Second)
-	adminTOTP := LoginInput{Method: "totp", Username: "owner", Code: totpCode(secret, env.clock.Now().Unix()/30), BrowserCredential: other.NewCredential, RateLimitKey: "test-login"}
+	adminTOTP := LoginInput{Method: "totp", Username: "owner", Code: "000000", BrowserCredential: other.NewCredential, RateLimitKey: "test-login"}
 	if _, err := accounts.Login(ctx, adminTOTP); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("admin passwordless TOTP login must be rejected: %v", err)
 	}
@@ -106,6 +92,11 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliceSettings.Action, aliceSettings.Challenge, aliceSettings.Password = "totp-finish", aliceStart.Challenge, ""
+	aliceSettings.Code = "invalid"
+	retry, err := accounts.ChangeLoginMethod(ctx, aliceSettings)
+	if !errors.Is(err, ErrInvalidTOTPCode) || retry.Challenge != aliceStart.Challenge || retry.TOTPSecret != aliceStart.TOTPSecret {
+		t.Fatalf("invalid TOTP did not retain the same enrollment challenge: %v", err)
+	}
 	aliceSettings.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
 	if _, err := accounts.ChangeLoginMethod(ctx, aliceSettings); err != nil {
 		t.Fatal(err)

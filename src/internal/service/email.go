@@ -173,6 +173,9 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if err != nil {
 		return SendEmailResult{}, err
 	}
+	if user.IsDemo {
+		return SendEmailResult{}, ErrDemoCredentialsLocked
+	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, user.ID)
 	if err != nil {
 		return SendEmailResult{}, ErrUnauthenticated
@@ -302,6 +305,9 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		txSess, txUser, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
 		if err != nil {
 			return err
+		}
+		if txUser.IsDemo {
+			return ErrDemoCredentialsLocked
 		}
 		ch, err := tx.EmailChallengeByHash(ctx, chHash)
 		if errors.Is(err, store.ErrNotFound) {

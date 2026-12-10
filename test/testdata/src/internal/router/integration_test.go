@@ -24,6 +24,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/handler"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
@@ -266,14 +267,66 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		return doReq(req, jar)
 	}
 	settingsCSRF := extractInputValue(t, settings.Body.String(), "csrf")
-	setup := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-begin"}, "current_password": {"owner-password-123"}})
+	// 管理员账号禁止启用无密码动态验证码。
+	adminSetup := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-begin"}, "current_password": {"owner-password-123"}})
+	if adminSetup.Code != http.StatusForbidden {
+		t.Fatalf("管理员启用动态验证码应被拒绝，实际状态码: %d", adminSetup.Code)
+	}
+
+	// 普通账号可以正常展示动态验证码二维码并在输错验证码时保留设置流程。
+	if _, err := svcs.Account.CreateUser(ctx, service.CreateUserInput{Username: "totp-user", Password: "totp-user-password-123"}); err != nil {
+		t.Fatalf("创建普通测试用户失败: %v", err)
+	}
+	totpUser, err := st.UserByUsername(ctx, "totp-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertUserEmail(ctx, model.UserEmail{
+		UserID: totpUser.ID, BindingID: [16]byte{9}, Address: "totp-user@example.org", Domain: "example.org",
+		PolicyVersion: "policy-v1", VerifiedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	userJar := cookieJar{}
+	reqUserInit := httptest.NewRequest(http.MethodPost, "https://id.example.org/browser/init", nil)
+	reqUserInit.Header.Set("Origin", "https://id.example.org")
+	reqUserInit.Header.Set("X-Ginkgo-Browser-Init", "1")
+	if rec := doReq(reqUserInit, userJar); rec.Code != http.StatusNoContent {
+		t.Fatalf("普通用户初始化浏览器失败: %d", rec.Code)
+	}
+	userLoginPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), userJar)
+	reqUserIdent := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
+		"csrf": {extractInputValue(t, userLoginPage.Body.String(), "csrf")}, "step": {"identify"}, "username": {"totp-user"},
+	}.Encode()))
+	reqUserIdent.Header.Set("Origin", "https://id.example.org")
+	reqUserIdent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	userAuthPage := doReq(reqUserIdent, userJar)
+	reqUserLogin := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
+		"csrf": {extractInputValue(t, userAuthPage.Body.String(), "csrf")}, "step": {"authenticate"}, "method": {"password"},
+		"username": {"totp-user"}, "identity_proof": {extractInputValue(t, userAuthPage.Body.String(), "identity_proof")},
+		"password": {"totp-user-password-123"},
+	}.Encode()))
+	reqUserLogin.Header.Set("Origin", "https://id.example.org")
+	reqUserLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if rec := doReq(reqUserLogin, userJar); rec.Code != http.StatusSeeOther {
+		t.Fatalf("普通用户登录失败: %d", rec.Code)
+	}
+	userSettings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), userJar)
+	userSettingsCSRF := extractInputValue(t, userSettings.Body.String(), "csrf")
+	postUserSettings := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/login-methods", strings.NewReader(values.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return doReq(req, userJar)
+	}
+	setup := postUserSettings(url.Values{"csrf": {userSettingsCSRF}, "action": {"totp-begin"}, "current_password": {"totp-user-password-123"}})
 	if setup.Code != http.StatusOK || !strings.Contains(setup.Body.String(), `src="data:image/png;base64,`) ||
 		!strings.Contains(setup.Header().Get("Content-Security-Policy"), "img-src data:") ||
 		setup.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("二维码页未正确渲染或未禁用缓存: %d", setup.Code)
 	}
 	enrollmentChallenge := extractInputValue(t, setup.Body.String(), "challenge")
-	retry := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-finish"}, "challenge": {enrollmentChallenge}, "code": {"invalid"}})
+	retry := postUserSettings(url.Values{"csrf": {userSettingsCSRF}, "action": {"totp-finish"}, "challenge": {enrollmentChallenge}, "code": {"invalid"}})
 	if retry.Code != http.StatusBadRequest || !strings.Contains(retry.Body.String(), "验证码不匹配") ||
 		extractInputValue(t, retry.Body.String(), "challenge") != enrollmentChallenge {
 		t.Fatalf("输错验证码后未保留设置流程: %d", retry.Code)

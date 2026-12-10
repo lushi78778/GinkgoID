@@ -94,6 +94,11 @@ func (h *Handler) LoginMethodsPost(w http.ResponseWriter, r *http.Request) {
 		h.rejectDemoSettings(w, true)
 		return
 	}
+	if errors.Is(err, service.ErrForbidden) {
+		h.renderAccountLoginMethods(w, r, http.StatusForbidden, session, browser, service.LoginMethodResult{},
+			"管理员账号不支持启用动态验证码，请使用密码或通行密钥。")
+		return
+	}
 	if err != nil {
 		if h.writeRateLimitOrBusy(w, err, false, loginMethodsPath) {
 			return

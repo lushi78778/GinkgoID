@@ -16,9 +16,6 @@
         showFailure("无法写入站点 Cookie，请检查浏览器隐私设置后重试。");
         return Promise.resolve();
       }
-      if (window.sessionStorage) {
-        window.sessionStorage.setItem(guardKey, "1");
-      }
     } catch (_) {
       // sessionStorage 不可用时继续尝试单次初始化。
     }
@@ -28,6 +25,11 @@
       headers: { "X-Ginkgo-Browser-Init": "1" }
     }).then(function (resp) {
       if (resp.status === 204) {
+        try {
+          if (window.sessionStorage) {
+            window.sessionStorage.setItem(guardKey, "1");
+          }
+        } catch (_) {}
         window.location.reload();
         return;
       }

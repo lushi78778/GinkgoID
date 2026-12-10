@@ -141,7 +141,7 @@ func renderMermaidSequenceSVG(src string, diagramIndex int) (string, bool) {
 		elsePad     = 28
 	)
 
-	width := padX*2 + actorW + (len(participants)-1)*colGap
+	baseWidth := padX*2 + actorW + (len(participants)-1)*colGap
 	colX := make([]int, len(participants))
 	for i := range participants {
 		colX[i] = padX + actorW/2 + i*colGap
@@ -189,6 +189,26 @@ func renderMermaidSequenceSVG(src string, diagramIndex int) (string, bool) {
 			} else {
 				y += msgStep
 			}
+		}
+	}
+
+	// 动态计算画布右边界，防止自调用环或长箭头标签在右侧被 viewBox 裁切。
+	width := baseWidth
+	const loopW = 44
+	for _, m := range placed {
+		fx := colX[partIndex[m.ev.From]]
+		tx := colX[partIndex[m.ev.To]]
+		labelText := fmt.Sprintf("%d. %s", m.step, m.ev.Label)
+		estW := estimateTextWidth(labelText) + 16
+		var rightEdge int
+		if fx == tx {
+			rightEdge = fx + loopW + 8 + estW + padX
+		} else {
+			midX := (fx + tx) / 2
+			rightEdge = midX + estW/2 + padX
+		}
+		if rightEdge > width {
+			width = rightEdge
 		}
 	}
 
@@ -275,13 +295,15 @@ func renderMermaidSequenceSVG(src string, diagramIndex int) (string, bool) {
 		labelText := fmt.Sprintf("%d. %s", m.step, m.ev.Label)
 
 		if fx == tx {
-			// 自调用环
-			loopW := 44
+			// 自调用环（文字带白色底衬，避免与右侧生命线重叠）
 			loopH := 22
+			estW := estimateTextWidth(labelText) + 14
 			fmt.Fprintf(&b, `<path d="M %d %d L %d %d L %d %d L %d %d" fill="none" stroke="%s" stroke-width="1.6"%s marker-end="url(#%s)"/>`,
 				fx, m.y+4, fx+loopW, m.y+4, fx+loopW, m.y+4+loopH, fx+4, m.y+4+loopH, stroke, dashAttr, marker)
+			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/>`,
+				fx+loopW+4, m.y+5, estW)
 			fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#202522" font-size="12" font-family="system-ui, sans-serif">%s</text>`,
-				fx+loopW+8, m.y+19, html.EscapeString(labelText))
+				fx+loopW+10, m.y+19, html.EscapeString(labelText))
 			continue
 		}
 

@@ -205,12 +205,22 @@ func TestDemoLogin(t *testing.T) {
 				t.Fatal("invalid flow cookie")
 			}
 
-			callback := func(state string) *httptest.ResponseRecorder {
+			callbackWithIss := func(state, iss string) *httptest.ResponseRecorder {
 				response := httptest.NewRecorder()
-				request := httptest.NewRequest(http.MethodGet, redirectURI+"?code=demo-code&state="+url.QueryEscape(state), nil)
+				raw := redirectURI + "?code=demo-code&state=" + url.QueryEscape(state)
+				if iss != "" {
+					raw += "&iss=" + url.QueryEscape(iss)
+				}
+				request := httptest.NewRequest(http.MethodGet, raw, nil)
 				request.AddCookie(cookies[0])
 				router.ServeHTTP(response, request)
 				return response
+			}
+			callback := func(state string) *httptest.ResponseRecorder {
+				return callbackWithIss(state, op.URL)
+			}
+			if response := callbackWithIss(query.Get("state"), "https://evil.example.org"); response.Code != http.StatusBadRequest {
+				t.Fatalf("wrong iss status = %d", response.Code)
 			}
 			if response := callback("wrong-state"); response.Code != http.StatusBadRequest {
 				t.Fatalf("invalid state status = %d", response.Code)
@@ -287,7 +297,7 @@ func TestExpiredAccessTokenRequiresFreshConsentForRenewal(t *testing.T) {
 		t.Fatalf("expired access token should trigger a silent authorization request: %d", start.Code)
 	}
 	flow := start.Result().Cookies()[0]
-	result := request("/callback?error=consent_required&state="+url.QueryEscape(location.Query().Get("state")), flow, session)
+	result := request("/callback?error=consent_required&state="+url.QueryEscape(location.Query().Get("state"))+"&iss="+url.QueryEscape(app.issuer), flow, session)
 	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "/?authorization_ended=1" {
 		t.Fatalf("silent authorization failure should clear the session: %d", result.Code)
 	}

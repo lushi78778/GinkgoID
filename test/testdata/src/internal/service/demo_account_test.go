@@ -67,6 +67,17 @@ func TestDemoAccountLocksCredentialsButAllowsTOTP(t *testing.T) {
 	if err := accounts.RecoverPassword(ctx, username, codes.RecoveryCodes[0], "changed-demo-password", "demo-recovery"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("演示账号可使用旧恢复码: %v", err)
 	}
+	if _, err := env.svcs.Email.SendBindEmail(ctx, SendEmailInput{
+		SessionCredential: session.NewCredential, BrowserCredential: browser.NewCredential,
+		FlowOrFormKey: "demo-form", CurrentPassword: password, Email: "other@example.org", RateLimitKey: "demo-email",
+	}); !errors.Is(err, ErrDemoCredentialsLocked) {
+		t.Fatalf("演示账号换绑邮箱未被拒绝: %v", err)
+	}
+	if err := env.svcs.Application.SubmitDeveloper(ctx, session.NewCredential, browser.NewCredential, model.DeveloperProfile{
+		Kind: "individual", Name: "Demo Dev", ContactName: "Demo", Purpose: "Testing",
+	}); !errors.Is(err, ErrDemoCredentialsLocked) {
+		t.Fatalf("演示账号提交开发者认证未被拒绝: %v", err)
+	}
 	if _, err := env.st.UpdateUsername(ctx, user.ID, username, "changed-demo"); err == nil {
 		t.Fatal("数据库未锁定演示用户名")
 	}

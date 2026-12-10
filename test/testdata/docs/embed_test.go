@@ -23,6 +23,9 @@ func TestRenderDeveloperGuideWithTOCAndSVGDiagrams(t *testing.T) {
 	if count := strings.Count(htmlStr, `<svg class="diagram-svg"`); count != 2 {
 		t.Fatalf("expected 2 rendered SVG sequence diagrams, got %d", count)
 	}
+	if strings.Contains(htmlStr, `viewBox="0 0 708 `) {
+		t.Fatal("expected Diagram 1 SVG width to expand dynamically beyond 708px to prevent right-edge text clipping")
+	}
 	if strings.Contains(htmlStr, "GINKGOID_MERMAID_DIAGRAM_") {
 		t.Fatal("unreplaced mermaid diagram placeholder found")
 	}

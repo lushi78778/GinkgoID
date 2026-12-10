@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -46,8 +45,7 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 		return ErrInvalidInput
 	}
 	if p.Homepage != "" {
-		u, err := url.Parse(p.Homepage)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(p.Homepage) > 2048 {
+		if err := validateDisplayURL(p.Homepage, true); err != nil {
 			return ErrInvalidInput
 		}
 	}
@@ -56,6 +54,9 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
 			return err
+		}
+		if user.IsDemo {
+			return ErrDemoCredentialsLocked
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 			return err
