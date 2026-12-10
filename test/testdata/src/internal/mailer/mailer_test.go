@@ -55,8 +55,10 @@ func TestSMTPMailer_ImplicitTLS(t *testing.T) {
 	}
 
 	got := <-received
-	if !strings.Contains(got, "12345678") || !strings.Contains(got, "To: alice@example.org") {
-		t.Errorf("收到邮件内容不符合预期: %q", got)
+	if !strings.Contains(got, "12345678") || !strings.Contains(got, "To: alice@example.org") ||
+		!strings.Contains(got, "Date: ") || !strings.Contains(got, "Message-ID: <") ||
+		!strings.Contains(got, "Subject: =?utf-8?") || !strings.Contains(got, "Content-Transfer-Encoding: 8bit") {
+		t.Errorf("收到邮件内容不符合 RFC 5322/2047 预期: %q", got)
 	}
 }
 

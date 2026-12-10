@@ -116,6 +116,10 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	browserHash := model.HashCredential(in.FlowOrFormKey)
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeRegister, addr, code)
 
+	if err := s.sendVerificationCode(ctx, addr, code, "注册账号"); err != nil {
+		return SendEmailResult{}, ErrMailerUnavailable
+	}
+
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
 		if err := tx.DeletePendingChallengesForTarget(ctx, browserHash, model.EmailPurposeRegister, addr); err != nil {
@@ -135,10 +139,6 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 		})
 	}); err != nil {
 		return SendEmailResult{}, err
-	}
-
-	if err := s.sendVerificationCode(ctx, addr, code, "注册账号"); err != nil {
-		return SendEmailResult{}, ErrMailerUnavailable
 	}
 	return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 }
@@ -234,6 +234,10 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	browserHash := model.HashCredential(in.FlowOrFormKey)
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeBind, addr, code)
 
+	if err := s.sendVerificationCode(ctx, addr, code, "绑定或更换邮箱"); err != nil {
+		return SendEmailResult{}, ErrMailerUnavailable
+	}
+
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
 		if err := tx.DeletePendingChallengesForTarget(ctx, browserHash, model.EmailPurposeBind, addr); err != nil {
@@ -258,10 +262,6 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		})
 	}); err != nil {
 		return SendEmailResult{}, err
-	}
-
-	if err := s.sendVerificationCode(ctx, addr, code, "绑定或更换邮箱"); err != nil {
-		return SendEmailResult{}, ErrMailerUnavailable
 	}
 	return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 }
