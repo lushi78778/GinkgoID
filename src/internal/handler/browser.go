@@ -58,8 +58,12 @@ func (h *Handler) BrowserInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	existing, _ := singleCookieValue(r, cookieBrowser)
-	res, err := h.cfg.Services.Session.EnsureBrowser(r.Context(), existing)
+	rlKey, _ := h.extractRateLimitKey(r)
+	res, err := h.cfg.Services.Session.EnsureBrowserWithRateLimit(r.Context(), existing, rlKey)
 	if err != nil {
+		if h.writeRateLimitOrBusy(w, err, true, "") {
+			return
+		}
 		h.logger.Error("初始化浏览器关联失败", "err", err)
 		http.Error(w, "temporarily_unavailable", http.StatusServiceUnavailable)
 		return

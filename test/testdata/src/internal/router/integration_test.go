@@ -644,8 +644,8 @@ func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) 
 		{path: first, state: "post-first"},
 	} {
 		code, values := resume(tc.path, signedIn)
-		if code != http.StatusSeeOther || values.Get("state") != tc.state || values.Get("code") == "" {
-			t.Fatalf("续接应沿用登录和授权，实际 HTTP %d", code)
+		if code != http.StatusSeeOther || values.Get("state") != tc.state || values.Get("code") == "" || values.Get("iss") != issuer {
+			t.Fatalf("续接应沿用登录和授权并携带 RFC 9207 iss，实际 HTTP %d values=%v", code, values)
 		}
 		if code, _ := resume(tc.path, signedIn); code != http.StatusBadRequest {
 			t.Fatalf("已完成授权不能再次续接，实际 HTTP %d", code)
@@ -655,8 +655,8 @@ func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) 
 	anonymous := cookieJar{}
 	path := start("anonymous", anonymous)
 	code, values := resume(path, anonymous)
-	if code != http.StatusSeeOther || values.Get("error") != "login_required" || values.Get("state") != "anonymous" {
-		t.Fatalf("无会话的 prompt=none 应直接返回协议错误，实际 HTTP %d", code)
+	if code != http.StatusSeeOther || values.Get("error") != "login_required" || values.Get("state") != "anonymous" || values.Get("iss") != issuer {
+		t.Fatalf("无会话的 prompt=none 应直接返回协议错误并携带 iss，实际 HTTP %d values=%v", code, values)
 	}
 }
 

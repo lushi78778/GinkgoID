@@ -24,6 +24,7 @@ func (h *Handler) Discovery(w http.ResponseWriter, _ *http.Request) {
 		"issuer":                                h.cfg.Issuer,
 		"authorization_endpoint":                h.cfg.Issuer + "/authorize",
 		"token_endpoint":                        h.cfg.Issuer + "/token",
+		"revocation_endpoint":                   h.cfg.Issuer + "/revoke",
 		"userinfo_endpoint":                     h.cfg.Issuer + "/userinfo",
 		"jwks_uri":                              h.cfg.Issuer + "/jwks.json",
 		"scopes_supported":                      scopes,
@@ -33,7 +34,9 @@ func (h *Handler) Discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic"},
 		"code_challenge_methods_supported":      []string{"S256"},
+		"authorization_response_iss_parameter_supported": true,
 		"claims_supported":                      []string{"iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "preferred_username"},
 		"claims_parameter_supported":            false,
 		"request_parameter_supported":           false,
@@ -71,6 +74,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rlKey, _ := h.extractRateLimitKey(r)
 	step, err := h.cfg.Services.Authorization.StartAuthorization(r.Context(), service.AuthorizationInput{
 		ResponseType:        q["response_type"],
 		ResponseMode:        q["response_mode"],
@@ -92,6 +96,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		BrowserCredential:   browserCred,
 		FlowCookieCount:     countFlowCookies(r),
 		DeferSessionCheck:   fromPost,
+		RateLimitKey:        rlKey,
 	})
 	if err != nil {
 		h.logger.Error("处理 /authorize 失败", "err", err)
@@ -167,12 +172,14 @@ func (h *Handler) applyAuthorizationStep(w http.ResponseWriter, r *http.Request,
 		loc := buildCallbackLocation(step.RedirectURI, map[string]string{
 			"error": step.ErrorCode,
 			"state": step.State,
+			"iss":   h.cfg.Issuer,
 		})
 		http.Redirect(w, r, loc, http.StatusSeeOther)
 	case service.StepRedirectCode:
 		loc := buildCallbackLocation(step.RedirectURI, map[string]string{
 			"code":  step.Code,
 			"state": step.State,
+			"iss":   h.cfg.Issuer,
 		})
 		http.Redirect(w, r, loc, http.StatusSeeOther)
 	case service.StepResume:
@@ -364,4 +371,47 @@ func (h *Handler) UserInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, true, res)
+}
+
+// Revoke 处理 RFC 7009 POST /revoke，经 client_secret_basic 认证后撤销归属该客户端的访问或刷新令牌。
+func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		return
+	}
+	form, err := parseURLEncodedForm(w, r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		return
+	}
+	if _, hasSecret := form["client_secret"]; hasSecret {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		return
+	}
+	clientID, clientSecret, ok := parseBasicClientAuth(r)
+	if !ok {
+		w.Header().Set("WWW-Authenticate", `Basic realm="ginkgoid-token"`)
+		writeJSON(w, http.StatusUnauthorized, true, map[string]string{"error": "invalid_client"})
+		return
+	}
+	if formCID, hasCID := form["client_id"]; hasCID && formCID != clientID {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		return
+	}
+	if err := h.cfg.Services.Token.RevokeToken(r.Context(), clientID, clientSecret, form["token"]); err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidClient):
+			w.Header().Set("WWW-Authenticate", `Basic realm="ginkgoid-token"`)
+			writeJSON(w, http.StatusUnauthorized, true, map[string]string{"error": "invalid_client"})
+		case errors.Is(err, service.ErrInvalidInput):
+			writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		default:
+			h.logger.Error("处理 /revoke 内部错误", "err", err)
+			writeJSON(w, http.StatusInternalServerError, true, map[string]string{"error": "server_error"})
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusOK)
 }

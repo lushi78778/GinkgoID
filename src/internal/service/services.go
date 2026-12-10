@@ -154,13 +154,22 @@ func (rt *sharedRuntime) randEightDigits() (string, error) {
 	return fmt.Sprintf("%08d", n.Int64()), nil
 }
 
-// withBcryptPermit 使用进程级并发信号量限制 HTTP bcrypt 运算，达上限时返回 ErrBcryptBusy，见技术文档 §13.2。
+// withBcryptPermit 使用进程级并发信号量限制 HTTP bcrypt 运算，短时排队超时后返回 ErrBcryptBusy，见技术文档 §13.2。
 func (rt *sharedRuntime) withBcryptPermit(ctx context.Context, fn func() error) error {
 	select {
 	case rt.bcryptSem <- struct{}{}:
 		defer func() { <-rt.bcryptSem }()
 	default:
-		return ErrBcryptBusy
+		timer := time.NewTimer(1 * time.Second)
+		defer timer.Stop()
+		select {
+		case rt.bcryptSem <- struct{}{}:
+			defer func() { <-rt.bcryptSem }()
+		case <-timer.C:
+			return ErrBcryptBusy
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	err := fn()
 	if ctxErr := ctx.Err(); ctxErr != nil {

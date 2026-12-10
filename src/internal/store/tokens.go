@@ -348,6 +348,17 @@ func (s *Store) RevokeOfflineGrantTokens(ctx context.Context, now int64) error {
 	return nil
 }
 
+// RevokeAccessTokenByHash 撤销单条未撤销的 Access Token，用于 RFC 7009 令牌撤销端点。
+func (s *Store) RevokeAccessTokenByHash(ctx context.Context, hash [32]byte, now int64) (int64, error) {
+	res, err := s.exec.ExecContext(ctx,
+		`UPDATE access_tokens SET revoked_at = :now WHERE token_hash = :hash AND revoked_at IS NULL`,
+		sql.Named("now", now), sql.Named("hash", hash[:]))
+	if err != nil {
+		return 0, fmt.Errorf("按摘要撤销访问令牌: %w", err)
+	}
+	return singleRowConditional(res)
+}
+
 // RevokeAllTokens 撤销全部 Access Token 与 Refresh Token，用于 OP 隐私规则版本升级。
 func (s *Store) RevokeAllTokens(ctx context.Context, now int64) error {
 	if _, err := s.exec.ExecContext(ctx, `UPDATE access_tokens SET revoked_at = :now WHERE revoked_at IS NULL`, sql.Named("now", now)); err != nil {

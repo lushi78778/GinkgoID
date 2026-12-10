@@ -64,7 +64,7 @@ type LoginMethodResult struct {
 
 func (s *AccountService) LoginMethods(ctx context.Context, session, browser string) (LoginMethodSettings, error) {
 	var view LoginMethodSettings
-	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithReadTx(ctx, func(tx *store.Store) error {
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, s.rt.nowUnix(), false)
 		if err != nil {
 			return err

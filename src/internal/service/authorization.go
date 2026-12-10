@@ -72,7 +72,7 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "必须使用合法的 PKCE S256 code_challenge"), nil
 	}
 	if in.State == "" || len(in.State) > 512 {
-		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "state 缺失或过长"), nil
+		return redirectErrorStep(in.RedirectURI, "", "invalid_request", "state 缺失或过长"), nil
 	}
 	if (s.rt.opts.RequireNonce && in.Nonce == "") || len(in.Nonce) > 512 {
 		return redirectErrorStep(in.RedirectURI, in.State, "invalid_request", "nonce 缺失或过长"), nil
@@ -181,6 +181,15 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 func (s *AuthorizationService) createAuthorizationFlow(ctx context.Context, in AuthorizationInput, client model.Client, scope string, maxAge *int64, nextKind AuthorizationStepKind, now int64) (AuthorizationStep, error) {
 	if in.FlowCookieCount >= maxConcurrentFlowCookies {
 		return redirectErrorStep(in.RedirectURI, in.State, "temporarily_unavailable", "当前浏览器并发授权流程过多"), nil
+	}
+	if in.RateLimitKey != "" {
+		if err := s.rt.checkRateLimit(ctx, "authorize-flow", in.RateLimitKey, 60, 600); err != nil {
+			var rlErr *RateLimitError
+			if errors.As(err, &rlErr) {
+				return redirectErrorStep(in.RedirectURI, in.State, "temporarily_unavailable", "当前网络发起授权流程过于频繁"), nil
+			}
+			return AuthorizationStep{}, err
+		}
 	}
 
 	txToken, err := s.rt.randBase64URL(32)

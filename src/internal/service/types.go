@@ -183,6 +183,7 @@ type AuthorizationInput struct {
 	BrowserCredential   string
 	FlowCookieCount     int
 	DeferSessionCheck   bool
+	RateLimitKey        string
 }
 
 // FlowInput 表示继续或检查已有授权流程时的绑定参数。

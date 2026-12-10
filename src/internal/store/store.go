@@ -147,6 +147,22 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
 	return nil
 }
 
+// WithReadTx 在只读快照事务内执行 fn，WAL 模式下不获取全局写锁。
+func (s *Store) WithReadTx(ctx context.Context, fn func(*Store) error) error {
+	if s.tx != nil {
+		return errors.New("禁止嵌套调用 WithReadTx")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("开启只读事务: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+	txStore := &Store{db: s.db, tx: tx, exec: tx}
+	return fn(txStore)
+}
+
 type migrationFile struct {
 	version int
 	name    string

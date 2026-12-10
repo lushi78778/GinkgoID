@@ -29,6 +29,13 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 		return TokenResult{}, errors.New("签名私钥未配置")
 	}
 
+	// 只读预检客户端密钥，避免伪造凭据流量进入 BEGIN IMMEDIATE 全局写锁。
+	if preClient, preErr := s.rt.root.ClientByID(ctx, in.ClientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, in.ClientSecret))) {
+		return TokenResult{}, ErrInvalidClient
+	} else if preErr != nil {
+		return TokenResult{}, preErr
+	}
+
 	rawAccess, err := s.rt.randBase64URL(32)
 	if err != nil {
 		return TokenResult{}, err
@@ -58,7 +65,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 		if err != nil {
 			return err
 		}
-		if grant.ClientID != client.ID || grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
+		if grant.ClientID != client.ID {
 			return ErrInvalidGrant
 		}
 
@@ -74,6 +81,10 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			s.rt.opts.Logger.Warn("检测到已消费授权码重放，已撤销派生凭据", "user_id", grant.UserID, "client_id", client.ID)
 			bizErr = ErrInvalidGrant
 			return nil
+		}
+
+		if grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
+			return ErrInvalidGrant
 		}
 
 		if grant.InvalidatedAt != nil || grant.ExpiresAt <= now || grant.UserDisabledAt != nil ||
@@ -166,6 +177,13 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 	}
 	if in.RefreshToken == "" {
 		return TokenResult{}, ErrInvalidInput
+	}
+
+	// 只读预检客户端密钥，避免伪造凭据流量争抢全局写锁。
+	if preClient, preErr := s.rt.root.ClientByID(ctx, in.ClientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, in.ClientSecret))) {
+		return TokenResult{}, ErrInvalidClient
+	} else if preErr != nil {
+		return TokenResult{}, preErr
 	}
 
 	rawAccess, err := s.rt.randBase64URL(32)
@@ -313,6 +331,50 @@ func (s *TokenService) UserInfo(ctx context.Context, credential string) (UserInf
 		res.PreferredUsername = id.Username
 	}
 	return res, nil
+}
+
+// RevokeToken 按 RFC 7009 校验客户端身份并撤销归属该客户端的 Access Token 或 Refresh Token。
+// 未知、已过期或归属其他客户端的令牌均静默返回 nil（HTTP 200），不暴露令牌归属信息。
+func (s *TokenService) RevokeToken(ctx context.Context, clientID, clientSecret, rawToken string) error {
+	if clientID == "" || clientSecret == "" {
+		return ErrInvalidClient
+	}
+	if preClient, preErr := s.rt.root.ClientByID(ctx, clientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, clientSecret))) {
+		return ErrInvalidClient
+	} else if preErr != nil {
+		return preErr
+	}
+	if rawToken == "" {
+		return ErrInvalidInput
+	}
+	hash := model.HashCredential(rawToken)
+	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		now := s.rt.nowUnix()
+		client, err := tx.ClientByID(ctx, clientID)
+		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil || !s.rt.matchClientSecret(client, clientSecret) {
+			return ErrInvalidClient
+		}
+		if err != nil {
+			return err
+		}
+		if rtGrant, err := tx.RefreshByHash(ctx, hash); err == nil && rtGrant.ClientID == client.ID {
+			sel := model.TokenSelector{CodeID: &rtGrant.CodeID}
+			if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
+				return err
+			}
+			_, err := tx.RevokeRefreshTokens(ctx, sel, now)
+			return err
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if accessID, err := tx.AccessIdentityByHash(ctx, hash); err == nil && accessID.ClientID == client.ID {
+			_, err := tx.RevokeAccessTokenByHash(ctx, hash, now)
+			return err
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return nil
+	})
 }
 
 func (s *TokenService) verifyOfflineConsentInTx(ctx context.Context, tx *store.Store, grant model.CodeGrant, now int64) bool {

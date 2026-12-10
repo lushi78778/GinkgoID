@@ -52,6 +52,7 @@ var psbRecordNumberPattern = regexp.MustCompile(`公网安备\s*([0-9]{14})\s*�
 
 // Config 保存构建 HTTP Handler 所需的配置、公开 JWKS、模板文件系统与 Service 集合。
 type Config struct {
+	DemoURL              string
 	Issuer               string
 	ICPRecordNumber      string
 	PSBRecordNumber      string
@@ -295,8 +296,11 @@ func extractFlowPairs(r *http.Request) []service.FlowPair {
 	return pairs
 }
 
-// checkSameOrigin 按技术文档 §12.2 精确核验同源 Origin 或后备 Referer。
+// checkSameOrigin 按技术文档 §12.2 精确核验同源 Origin 或后备 Referer，并结合 Sec-Fetch-Site 纵深防护。
 func (h *Handler) checkSameOrigin(r *http.Request) bool {
+	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
 	if origins := r.Header.Values("Origin"); len(origins) != 0 {
 		return len(origins) == 1 && origins[0] == h.origin
 	}

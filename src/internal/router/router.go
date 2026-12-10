@@ -21,6 +21,7 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("POST /authorize", h.Authorize)
 	mux.HandleFunc("GET /authorize/resume", h.AuthorizeResume)
 	mux.HandleFunc("POST /token", h.Token)
+	mux.HandleFunc("POST /revoke", h.Revoke)
 	mux.HandleFunc("GET /userinfo", h.UserInfo)
 	mux.HandleFunc("POST /userinfo", h.UserInfo)
 
@@ -78,6 +79,7 @@ func New(h *handler.Handler) http.Handler {
 		// 统一安全响应头，见技术文档 §13.1。
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 
 		if len(r.RequestURI) > maxRequestTargetBytes || len(r.URL.String()) > maxRequestTargetBytes {
 			http.Error(w, "request URI too long", http.StatusRequestURITooLong)

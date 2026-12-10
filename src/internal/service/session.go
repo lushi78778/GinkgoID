@@ -15,6 +15,11 @@ type SessionService struct {
 
 // EnsureBrowser 复用已有有效浏览器关联，或原子创建新的浏览器关联记录并返回一次性 Cookie 明文。
 func (s *SessionService) EnsureBrowser(ctx context.Context, existingCredential string) (BrowserResult, error) {
+	return s.EnsureBrowserWithRateLimit(ctx, existingCredential, "")
+}
+
+// EnsureBrowserWithRateLimit 在新建未登录浏览器关联时按来源限流，并先授予 1 小时初始有效期（登录成功后延长至 120 天）。
+func (s *SessionService) EnsureBrowserWithRateLimit(ctx context.Context, existingCredential, rateKey string) (BrowserResult, error) {
 	now := s.rt.nowUnix()
 	if existingCredential != "" {
 		b, err := s.rt.root.BrowserByHash(ctx, model.HashCredential(existingCredential))
@@ -29,12 +34,17 @@ func (s *SessionService) EnsureBrowser(ctx context.Context, existingCredential s
 			return BrowserResult{}, err
 		}
 	}
+	if rateKey != "" {
+		if err := s.rt.checkRateLimit(ctx, "browser-init", rateKey, 60, 600); err != nil {
+			return BrowserResult{}, err
+		}
+	}
 
 	cred, err := s.rt.randBase64URL(32)
 	if err != nil {
 		return BrowserResult{}, err
 	}
-	expiresAt := now + model.BrowserCookieTTL
+	expiresAt := now + 3600
 	var id int64
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		var err error
@@ -84,6 +94,7 @@ func (s *SessionService) ResolveSession(ctx context.Context, credential, browser
 		Subject:           user.Subject,
 		Username:          user.Username,
 		IsAdmin:           user.IsAdmin,
+		IsDemo:            user.IsDemo,
 		SetupOnly:         sess.SetupOnly,
 		AuthTime:          sess.AuthTime,
 		ExpiresAt:         sess.ExpiresAt,
