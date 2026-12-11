@@ -11,7 +11,7 @@ import (
 
 func verifyApplicationLifecycle(t *testing.T,
 	do func(*http.Request, cookieJar) *httptest.ResponseRecorder, admin cookieJar,
-	dnsRecords map[string][]string, latestCode func() string) {
+	dnsRecords map[string][]string, latestCode func() string, backdateDNS func(string)) {
 	t.Helper()
 	const issuer = "https://id.example.org"
 	const password = "registrant-password-123"
@@ -156,6 +156,15 @@ func verifyApplicationLifecycle(t *testing.T,
 	if !strings.Contains(get("/admin/applications", admin).Body.String(), "Calendar") {
 		t.Fatal("自动核验结果未记录")
 	}
+	backdateDNS(id)
+	dnsName := "_ginkgoid-verify." + domain + "."
+	verifiedTXT := dnsRecords[dnsName]
+	delete(dnsRecords, dnsName)
+	expect(post(actionPath, credentials, owner), http.StatusConflict)
+	if page := get("/account/apps", owner).Body.String(); !strings.Contains(page, "verify_dns") || !strings.Contains(page, "delete_draft") {
+		t.Fatal("已批准的未领取申请应保留复验和删除入口")
+	}
+	dnsRecords[dnsName] = verifiedTXT
 
 	claim := post(actionPath, credentials, owner)
 	expect(claim, http.StatusSeeOther)
@@ -242,7 +251,13 @@ func verifyApplicationLifecycle(t *testing.T,
 		t.Fatal("未找到待核验草稿操作路径")
 	}
 	draftPath := draftMatch[1]
-	expect(post(draftPath, url.Values{"csrf": {formCSRF(appsPage, draftPath)}, "action": {"delete_draft"}}, owner), http.StatusSeeOther)
+	draftID := strings.TrimPrefix(draftPath, "/account/apps/")
+	dnsRecords["_ginkgoid-verify.draft.example.org."] = []string{"ginkgoid-verification=" + draftID}
+	draftAction := url.Values{"csrf": {formCSRF(appsPage, draftPath)}, "action": {"verify_dns"}}
+	expect(post(draftPath, draftAction, owner), http.StatusSeeOther)
+	backdateDNS(draftID)
+	draftAction.Set("action", "delete_draft")
+	expect(post(draftPath, draftAction, owner), http.StatusSeeOther)
 	if strings.Contains(get("/account/apps", owner).Body.String(), "Draft To Delete") {
 		t.Fatal("待核验草稿删除后仍展示在列表中")
 	}

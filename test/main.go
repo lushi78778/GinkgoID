@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/lushi78778/GinkgoID/test/testargs"
 )
 
 func main() {
@@ -58,17 +60,7 @@ func run(args []string) error {
 			}
 			continue
 		}
-		goArgs := append([]string{"test", "-overlay", overlayPath}, args...)
-		hasPkg := false
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				hasPkg = true
-				break
-			}
-		}
-		if !hasPkg {
-			goArgs = append(goArgs, "./...")
-		}
+		goArgs := append([]string{"test", "-overlay", overlayPath}, testargs.WithPackages(args, "github.com/lushi78778/GinkgoID", "./...")...)
 		cmd := exec.Command("go", goArgs...)
 		cmd.Dir = filepath.Join(root, module)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

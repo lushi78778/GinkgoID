@@ -28,7 +28,7 @@
         {{else}}<span class="status status-amber">待核验域名</span>{{end}}
       </header>
       {{if .ReviewNote}}<p class="notice">审核意见：{{.ReviewNote}}</p>{{end}}
-      {{if and $.CanManage (eq .Status "pending")}}
+      {{if and $.CanManage (not .ClientID) (or (eq .Status "pending") (eq .Status "approved"))}}
         <p class="muted">在域名的 DNS 设置中添加下面的 TXT 记录。记录生效后点击验证，通过后即可启用站点。</p>
         <dl class="space-y-3">
           <div>

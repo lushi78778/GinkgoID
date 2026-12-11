@@ -87,8 +87,8 @@ func main() {
 	if _, err := httpsOrigin(cfg.Issuer); err != nil {
 		log.Fatal("请设置 OIDC_DEMO_ISSUER 为无路径和尾斜杠的 HTTPS 地址")
 	}
-	if cfg.ClientID == "" || (cfg.Listen == "" && (cfg.Port < 1 || cfg.Port > 65535)) {
-		log.Fatal("请设置 OIDC_DEMO_CLIENT_ID 和有效的本机 HTTPS 端口")
+	if cfg.ClientID == "" {
+		log.Fatal("请设置 OIDC_DEMO_CLIENT_ID")
 	}
 	secret, err := os.ReadFile(cfg.SecretFile)
 	if err != nil {
@@ -246,7 +246,7 @@ func (d *demo) routes(host string) http.Handler {
 	mux.HandleFunc("GET /static/session.js", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, pageFS, "static/session.js")
 	})
-	mux.HandleFunc("GET /login", d.login)
+	mux.HandleFunc("POST /login", d.login)
 	mux.HandleFunc("GET /callback", d.callback)
 	mux.HandleFunc("GET /session", d.sessionStatus)
 	mux.HandleFunc("POST /logout", d.logout)
@@ -255,12 +255,17 @@ func (d *demo) routes(host string) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+		formAction := "'self'"
+		if r.URL.Path == "/" && d.issuer != "" {
+			// 浏览器也可能对表单 POST 后的 303 跳转应用 form-action。
+			formAction += " " + d.issuer
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action "+formAction)
 		if r.Host != host {
 			http.Error(w, "请使用已登记的 Demo HTTPS 地址", http.StatusBadRequest)
 			return
 		}
-		// 显式拦截 HEAD，避免 ServeMux 将 HEAD /login 分派给会写入 login_flows 的 GET 处理器。
+		// 显式拦截 HEAD，避免首页的续期逻辑处理探测请求。
 		if r.Method == http.MethodHead {
 			w.Header().Set("Allow", "GET, POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -301,6 +306,11 @@ func (d *demo) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *demo) login(w http.ResponseWriter, r *http.Request) {
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 || origins[0] != d.origin {
+		d.render(w, http.StatusForbidden, nil, "请从 Demo 首页发起登录。", "")
+		return
+	}
 	d.startFlow(w, r, nil)
 }
 

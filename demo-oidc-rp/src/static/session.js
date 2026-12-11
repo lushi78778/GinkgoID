@@ -5,9 +5,11 @@
   let pending = false;
   let delayMs = baseIntervalMs;
   let timerId = 0;
+  let nextCheckAt = 0;
 
   function schedule(ms) {
     window.clearTimeout(timerId);
+    nextCheckAt = performance.now() + ms;
     timerId = window.setTimeout(check, ms);
   }
 
@@ -43,6 +45,6 @@
 
   schedule(baseIntervalMs);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) check();
+    if (!document.hidden && !pending && performance.now() >= nextCheckAt) check();
   });
 })();

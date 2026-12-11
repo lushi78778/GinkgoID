@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/lushi78778/GinkgoID/test/testargs"
 )
 
 func main() {
@@ -37,7 +39,8 @@ func run(args []string) error {
 	if err := os.WriteFile(overlayPath, overlay, 0600); err != nil {
 		return err
 	}
-	cmd := exec.Command("go", append([]string{"test", "-overlay", overlayPath, "./src/..."}, args...)...)
+	goArgs := append([]string{"test", "-overlay", overlayPath}, testargs.WithPackages(args, "github.com/lushi78778/GinkgoID/demo-oidc-rp", "./src/...")...)
+	cmd := exec.Command("go", goArgs...)
 	cmd.Dir = root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

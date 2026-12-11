@@ -154,27 +154,14 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	if err != nil {
 		return err
 	}
-	if app.Status == "approved" {
+	if app.Status == "approved" && app.ClientID != "" {
 		return nil
 	}
-	if app.Status != "pending" {
+	if !unclaimedApplication(app) {
 		return ErrApplicationState
 	}
-	if err := s.rt.checkRateLimit(ctx, "application-dns", strconv.FormatInt(user.ID, 10), s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
+	if err := s.verifyApplicationTXT(ctx, app); err != nil {
 		return err
-	}
-	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	txt, err := s.rt.opts.LookupTXT(dnsCtx, app.DNSRecordName()+".")
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-		return ErrDomainUnverified
-	}
-	if err != nil {
-		return ErrDomainLookup
-	}
-	if !slices.Contains(txt, app.DNSRecordValue()) {
-		return ErrDomainUnverified
 	}
 	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
@@ -192,10 +179,10 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 		if err != nil {
 			return err
 		}
-		if current.Status == "approved" {
+		if current.Status == "approved" && current.ClientID != "" {
 			return nil
 		}
-		if current.Status != "pending" || current.Domain != app.Domain {
+		if !unclaimedApplication(current) || !sameApplicationTXT(current, app) {
 			return ErrApplicationState
 		}
 		occupied, err := tx.ActiveDomainOccupied(ctx, current.Domain)
@@ -216,6 +203,34 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	})
 }
 
+func (s *ApplicationService) verifyApplicationTXT(ctx context.Context, app model.ClientApplication) error {
+	if err := s.rt.checkRateLimit(ctx, "application-dns", strconv.FormatInt(app.ApplicantID, 10), s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
+		return err
+	}
+	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	txt, err := s.rt.opts.LookupTXT(dnsCtx, app.DNSRecordName()+".")
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return ErrDomainUnverified
+	}
+	if err != nil {
+		return ErrDomainLookup
+	}
+	if !slices.Contains(txt, app.DNSRecordValue()) {
+		return ErrDomainUnverified
+	}
+	return nil
+}
+
+func unclaimedApplication(app model.ClientApplication) bool {
+	return app.ClientID == "" && !app.ClientDeleted && (app.Status == "pending" || app.Status == "approved")
+}
+
+func sameApplicationTXT(a, b model.ClientApplication) bool {
+	return a.ID == b.ID && a.ApplicantID == b.ApplicantID && a.DNSRecordName() == b.DNSRecordName() && a.DNSRecordValue() == b.DNSRecordValue()
+}
+
 // ApplicationAction 绑定申请人会话及其要操作的应用。
 type ApplicationAction struct {
 	SessionCredential string
@@ -227,6 +242,19 @@ type ApplicationAction struct {
 
 // ManageCredentials 只允许申请人管理获批应用，明文密钥只随当次结果交付。
 func (s *ApplicationService) ManageCredentials(ctx context.Context, in ApplicationAction) (ClientCreated, error) {
+	var proof model.ClientApplication
+	result, err := s.manageCredentials(ctx, in, &proof, nil)
+	if !errors.Is(err, ErrDomainUnverified) || proof.ID == "" {
+		return result, err
+	}
+	if err := s.verifyApplicationTXT(ctx, proof); err != nil {
+		return ClientCreated{}, err
+	}
+	checkedAt := s.rt.nowUnix()
+	return s.manageCredentials(ctx, in, &proof, &checkedAt)
+}
+
+func (s *ApplicationService) manageCredentials(ctx context.Context, in ApplicationAction, proof *model.ClientApplication, checkedAt *int64) (ClientCreated, error) {
 	var result ClientCreated
 	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		now := s.rt.nowUnix()
@@ -245,13 +273,13 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 			return err
 		}
 		if in.Action == "delete_draft" {
-			if app.Status != "pending" || app.ClientID != "" {
+			if !unclaimedApplication(app) {
 				return ErrApplicationState
 			}
-			if err := tx.DeletePendingClientApplication(ctx, app.ID, user.ID); err != nil {
+			if err := tx.DeleteUnclaimedClientApplication(ctx, app.ID, user.ID); err != nil {
 				return err
 			}
-			s.rt.opts.Logger.Info("审计: 开发者删除待核验草稿", "user_id", user.ID, "application_id", app.ID, "domain", app.Domain)
+			s.rt.opts.Logger.Info("审计: 开发者删除未领取凭据的申请", "user_id", user.ID, "application_id", app.ID, "domain", app.Domain)
 			return nil
 		}
 		if app.Status != "approved" || app.ClientDeleted || (app.ClientID == "") != (in.Action == "claim") {
@@ -261,7 +289,16 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 			// DNS 核验通过后须在 30 分钟内领取凭据，防止域名过期转手后凭陈旧核验记录签发客户端。
 			const dnsVerifyClaimTTL = 30 * 60
 			if app.DNSVerifiedAt == nil || now-*app.DNSVerifiedAt > dnsVerifyClaimTTL {
-				return ErrDomainUnverified
+				if checkedAt == nil {
+					*proof = app
+					return ErrDomainUnverified
+				}
+				if !sameApplicationTXT(app, *proof) || now-*checkedAt > dnsVerifyClaimTTL {
+					return ErrDomainUnverified
+				}
+				if err := tx.ApproveVerifiedApplication(ctx, app.ID, user.ID, *checkedAt); err != nil {
+					return err
+				}
 			}
 			result, err = s.claim(ctx, tx, app, now)
 			if err == nil {

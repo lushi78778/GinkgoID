@@ -140,6 +140,7 @@ func (h *Handler) LoginGet(w http.ResponseWriter, r *http.Request) {
 		"Tx":              tx,
 		"CSRF":            loginCSRF,
 		"LogoutCSRF":      logoutCSRF,
+		"BrowserReady":    true,
 		"Recovered":       q["recovered"] == "1",
 		"PasswordChanged": q["password_changed"] == "1",
 	})
@@ -853,6 +854,10 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 	}
 	notice := ""
 	if q["ch"] != "" {
+		if !model.ValidateBase64URL32(q["ch"]) {
+			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱验证码挑战句柄无效")
+			return
+		}
 		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成确认。"
 	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)

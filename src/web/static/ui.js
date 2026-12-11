@@ -1,17 +1,24 @@
 (function () {
   "use strict";
 
+  if (document.body.hasAttribute("data-browser-ready")) {
+    try {
+      window.sessionStorage.removeItem("ginkgoid-browser-init-tried");
+    } catch (_) {}
+  }
+
   for (const control of document.querySelectorAll("[data-password-control]")) {
     const field = control.querySelector("input");
     const toggle = control.querySelector("button");
     if (!field || !toggle) continue;
     toggle.setAttribute("aria-label", "显示密码");
+    toggle.removeAttribute("aria-pressed");
     toggle.hidden = false;
     toggle.addEventListener("click", function () {
       const visible = field.type === "password";
       field.type = visible ? "text" : "password";
       toggle.textContent = visible ? "隐藏" : "显示";
-      toggle.setAttribute("aria-pressed", String(visible));
+      toggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
     });
   }
 

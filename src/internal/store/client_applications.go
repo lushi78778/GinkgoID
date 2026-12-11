@@ -87,8 +87,8 @@ func (s *Store) InsertClientApplication(ctx context.Context, a model.ClientAppli
 // ApproveVerifiedApplication 同时记录精确域名核验和自动批准。
 func (s *Store) ApproveVerifiedApplication(ctx context.Context, id string, applicantID, now int64) error {
 	res, err := s.exec.ExecContext(ctx, `UPDATE client_applications
-		SET dns_verified_at = ?, submitted_at = COALESCE(submitted_at, ?), reviewed_at = ?, status = 'approved'
-		WHERE id = ? AND applicant_id = ? AND status = 'pending'`, now, now, now, id, applicantID)
+		SET dns_verified_at = ?, submitted_at = COALESCE(submitted_at, ?), reviewed_at = COALESCE(reviewed_at, ?), status = 'approved'
+		WHERE id = ? AND applicant_id = ? AND status IN ('pending', 'approved') AND client_id IS NULL`, now, now, now, id, applicantID)
 	if err != nil {
 		return err
 	}
@@ -125,10 +125,10 @@ func (s *Store) CountPendingClientApplications(ctx context.Context, applicantID 
 	return count, err
 }
 
-// DeletePendingClientApplication 删除申请人自己的待核验草稿。
-func (s *Store) DeletePendingClientApplication(ctx context.Context, id string, applicantID int64) error {
+// DeleteUnclaimedClientApplication 删除申请人自己尚未绑定客户端的申请。
+func (s *Store) DeleteUnclaimedClientApplication(ctx context.Context, id string, applicantID int64) error {
 	res, err := s.exec.ExecContext(ctx,
-		`DELETE FROM client_applications WHERE id = ? AND applicant_id = ? AND status = 'pending' AND client_id IS NULL`,
+		`DELETE FROM client_applications WHERE id = ? AND applicant_id = ? AND status IN ('pending', 'approved') AND client_id IS NULL`,
 		id, applicantID)
 	if err != nil {
 		return err

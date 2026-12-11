@@ -44,6 +44,7 @@ type LoginMethodSettings struct {
 type LoginPasskeyView struct {
 	ID        string
 	CreatedAt int64
+	Frozen    bool
 }
 
 // LoginMethodInput carries the active session and current password for sensitive settings.
@@ -73,12 +74,12 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		keys, err := tx.LoginPasskeys(ctx, user.ID)
+		keys, err := tx.ListManagedPasskeys(ctx, user.ID)
 		if err != nil {
 			return err
 		}
 		for _, key := range keys {
-			view.Passkeys = append(view.Passkeys, LoginPasskeyView{base64.RawURLEncoding.EncodeToString(key.ID), key.CreatedAt})
+			view.Passkeys = append(view.Passkeys, LoginPasskeyView{ID: base64.RawURLEncoding.EncodeToString(key.ID), CreatedAt: key.CreatedAt, Frozen: key.ClonedAt != nil})
 		}
 		view.RecoveryCount, err = tx.LoginRecoveryCount(ctx, user.ID)
 		return err

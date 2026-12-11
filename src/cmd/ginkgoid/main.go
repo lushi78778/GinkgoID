@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -69,8 +70,9 @@ func runHealthcheck(ctx context.Context, lookup func(string) (string, bool)) err
 	if v, ok := lookup("GINKGOID_LISTEN_ADDR"); ok && strings.TrimSpace(v) != "" {
 		addr = strings.TrimSpace(v)
 	}
-	if strings.HasPrefix(addr, ":") {
-		addr = "127.0.0.1" + addr
+	addr, err := healthcheckAddress(addr)
+	if err != nil {
+		return err
 	}
 	hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -78,7 +80,9 @@ func runHealthcheck(ctx context.Context, lookup func(string) (string, bool)) err
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: transport, Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
 		return fmt.Errorf("健康检查请求失败: %w", err)
 	}
@@ -87,6 +91,20 @@ func runHealthcheck(ctx context.Context, lookup func(string) (string, bool)) err
 		return fmt.Errorf("健康检查返回状态码 %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func healthcheckAddress(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("健康检查监听地址无效: %q", addr)
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return net.JoinHostPort(host, port), nil
 }
 
 func runServe(parentCtx context.Context, lookup func(string) (string, bool), restoreValidation bool) error {

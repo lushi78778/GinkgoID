@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestJournal_AppendAndPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"action_id":"truncated`); err != nil {
+	if _, err := f.WriteString(`{"action_id":"` + strings.Repeat("x", 3*4096)); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
 	}

@@ -502,7 +502,7 @@ csrf=example-logout-csrf
 
 普通账户从「我的接入申请」进入「开发者认证」，提交个人或组织、名称、联系人、选填主页和接入用途，联系邮箱沿用账号的已验证邮箱。管理员在开发者审核队列核对资料，可以通过或给出拒绝理由。被拒后可补交。普通账户创建和管理 RP 时，服务端在写事务内复核邮箱和开发者权限。
 
-通过认证后，站点的精确域名通过 DNS TXT 核验即自动批准。申请页面随后可启用客户端、领取一次性凭据。开发者可以替换每条回调的路径，保持已核验的域名、协议、端口及查询参数。暂停和删除立即中止待办流程并撤销凭据，恢复后需重新授权。开发者只能管理自己的客户端，管理员暂停的客户端由管理员恢复。
+通过认证后，站点的精确域名通过 DNS TXT 核验即自动批准。申请页面随后可启用客户端、领取一次性凭据。若上次核验超过 30 分钟，领取时重新查询对应 TXT，确认一致后更新核验时间并创建客户端。未领取凭据的申请可重新验证或删除。开发者可以替换每条回调的路径，保持已核验的域名、协议、端口及查询参数。暂停和删除立即中止待办流程并撤销凭据，恢复后需重新授权。开发者只能管理自己的客户端，管理员暂停的客户端由管理员恢复。
 
 ### 6.6 管理页面和 API
 
@@ -1849,6 +1849,10 @@ OP 和 Demo 默认分别绑定宿主机回环地址的 8080 与 8081 端口，�
 锁定 `modernc.org/sqlite` 后，以候选二进制在验收库执行 `SELECT sqlite_version()` 并记录结果。使用已修复 WAL-reset 的内核，例如 SQLite 3.51.3 或更新版本，或已核实回移修复的版本。对外分发时明确项目许可并检查实际 Go 依赖及基础镜像的许可证、声明和分发义务。发布记录包含 Go 工具链、依赖锁和基础镜像摘要。 [SQLite WAL-reset 说明](https://www.sqlite.org/wal.html#the_wal_reset_bug) · [Docker 构建上下文](https://docs.docker.com/build/concepts/context/#dockerignore-files)
 
 ### 14.3 启动、初始化与恢复
+
+`GET /healthz` 用于进程探活，`GET /readyz` 检查 SQLite 连接，就绪失败返回 `503`。Compose 使用 `ginkgoid healthcheck` 请求 `/readyz`。探针把空主机和 IPv4 通配地址转为 `127.0.0.1`，IPv6 通配地址转为 `::1`，请求直接连接本机。路由默认发送 `Strict-Transport-Security: max-age=31536000; includeSubDomains` 和兜底 CSP `default-src 'none'; frame-ancestors 'none'`，HTML 页面按需要提供更具体的策略。
+
+迁移 `012_login_challenges_user_id.sql` 为登录挑战添加可空的账号外键和索引，便于删除账号时清理其挑战。`013_drop_demo_account.sql` 清除历史演示标记及固定凭据触发器。`014_restore_review.sql` 保存最近一次数据库恢复及其验收确认记录。
 
 启用 Cloudflare 分发时，回源 TLS 使用 Full (strict)。有登录态的页面、授权回调和令牌接口设为绕过缓存，保留应用的 `Cache-Control: no-store`，对公开静态资源单独配置缓存。Nginx 只在来自可信 Cloudflare 代理时读取 `CF-Connecting-IP`，再覆盖发送给 OP 的 `X-Real-IP`。启用前核对访问处理的地域和适用的告知要求，启用后验证登录、回调和原有 IP 限流。 [回源 TLS](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/) · [缓存控制](https://developers.cloudflare.com/cache/concepts/cache-control/) · [客户端 IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip)
 

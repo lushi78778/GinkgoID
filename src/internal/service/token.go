@@ -244,7 +244,7 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 				return ErrInvalidScope
 			}
 			filtered := model.FilterKnownScopes(parsed, true)
-			if filtered == "" || len(parsed) != len(slices.Compact(parsed)) || !model.IsScopeSubset(in.Scope, grant.Scope) {
+			if filtered == "" || !model.IsScopeSubset(in.Scope, grant.Scope) {
 				return ErrInvalidScope
 			}
 			accessScope = filtered

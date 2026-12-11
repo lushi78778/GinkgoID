@@ -12,6 +12,20 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
+func TestHealthcheckAddress(t *testing.T) {
+	for input, want := range map[string]string{
+		":8080": "127.0.0.1:8080", "0.0.0.0:8080": "127.0.0.1:8080", "[::]:8081": "[::1]:8081",
+		"127.0.0.2:8080": "127.0.0.2:8080", "[2001:db8::1]:8080": "[2001:db8::1]:8080",
+	} {
+		if got, err := healthcheckAddress(input); err != nil || got != want {
+			t.Errorf("healthcheckAddress(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	if _, err := healthcheckAddress("8080"); err == nil {
+		t.Fatal("应拒绝缺少主机和端口分隔符的地址")
+	}
+}
+
 // TestCLI_BootstrapUserAndMaintenance 验证本地 CLI 管理员引导、重复引导拒绝、建号、重置密码与凭据失效，见技术文档 §14.3。
 func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	ctx := context.Background()

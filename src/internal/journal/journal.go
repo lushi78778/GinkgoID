@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,17 +98,20 @@ func truncateIncompleteTail(f *os.File) error {
 	if last[0] == '\n' {
 		return nil
 	}
-	// 向前扫描找到最后一个 '\n'，将之后的不完整残片截断。
-	data, err := io.ReadAll(io.NewSectionReader(f, 0, size))
-	if err != nil {
-		return err
-	}
+	// 从尾部逐块找最后一个换行，持锁期间最多分配一个扫描块。
+	var page [4096]byte
 	cut := int64(0)
-	for i := len(data) - 1; i >= 0; i-- {
-		if data[i] == '\n' {
-			cut = int64(i + 1)
+	for end := size - 1; end > 0; {
+		start := max(0, end-int64(len(page)))
+		block := page[:end-start]
+		if _, err := f.ReadAt(block, start); err != nil {
+			return err
+		}
+		if i := bytes.LastIndexByte(block, '\n'); i >= 0 {
+			cut = start + int64(i) + 1
 			break
 		}
+		end = start
 	}
 	if err := f.Truncate(cut); err != nil {
 		return err

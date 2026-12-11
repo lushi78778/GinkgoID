@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,7 +37,7 @@ func TestPublicDemoAccount(t *testing.T) {
 	}
 	app.publicAccount = demoPublicAccount{Username: "example-user", Password: "test<example>password"}
 	rec := get()
-	for _, want := range []string{`id="public-account"`, "example-user", "test&lt;example&gt;password", `href="/login"`} {
+	for _, want := range []string{`id="public-account"`, "example-user", "test&lt;example&gt;password", `method="post" action="/login"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("演示首页缺少 %q", want)
 		}
@@ -61,7 +62,7 @@ func TestDemoTerms(t *testing.T) {
 	}
 }
 
-func TestLoginFlowLimitReportsNextExpiry(t *testing.T) {
+func TestLoginAndRenewalFlowCapacity(t *testing.T) {
 	ctx := context.Background()
 	db, err := openDatabase(ctx, filepath.Join(t.TempDir(), "demo.db"))
 	if err != nil {
@@ -71,18 +72,37 @@ func TestLoginFlowLimitReportsNextExpiry(t *testing.T) {
 	d := &demo{db: db}
 	now := time.Unix(1700000000, 0)
 	flow := loginFlow{state: "state", nonce: "nonce", verifier: "verifier"}
-	for i := 0; i < 64; i++ {
+	for i := 0; i < loginFlowLimit+1; i++ {
 		flow.expiresAt = now.Add(15*time.Second + time.Duration(i)*time.Second)
 		if err := d.saveFlow(ctx, fmt.Sprint(i), "", flow, now); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if _, err := d.consumeFlow(ctx, "0", "state", now); err == nil {
+		t.Fatal("普通登录满额时应淘汰最早的待办")
+	}
+	for i := 0; i < renewalFlowLimit; i++ {
+		flow.renewalSession = cookieDigest(fmt.Sprintf("session-%d", i))
+		flow.expiresAt = now.Add(15*time.Second + time.Duration(i)*time.Second)
+		if err := d.saveFlow(ctx, fmt.Sprintf("renew-%d", i), "", flow, now); err != nil {
+			t.Fatalf("普通登录待办占满时，已登录会话仍应能续期: %v", err)
+		}
+	}
+	flow.renewalSession = cookieDigest("next-session")
 	var limit *flowLimitError
 	if err := d.saveFlow(ctx, "next", "", flow, now); !errors.As(err, &limit) || limit.retryAfterSeconds != 15 {
 		t.Fatalf("预期待 15 秒，实际错误为 %v", err)
 	}
 	if err := d.saveFlow(ctx, "next", "", flow, now.Add(15*time.Second)); err != nil {
 		t.Fatalf("最早流程过期后应恢复登录容量: %v", err)
+	}
+}
+
+func TestDemoRejectsInvalidPort(t *testing.T) {
+	for _, port := range []string{"invalid", "0", "65536"} {
+		if _, err := loadDemoConfig(flag.NewFlagSet("demo", flag.ContinueOnError), []string{"-port", port}, func(string) (string, bool) { return "", false }); err == nil {
+			t.Fatalf("应拒绝无效端口 %q", port)
+		}
 	}
 }
 
@@ -174,7 +194,9 @@ func TestDemoLogin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			userInfoSubject.Store(tt.userInfoSub)
 			login := httptest.NewRecorder()
-			router.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "https://"+host+"/login", nil))
+			request := httptest.NewRequest(http.MethodPost, "https://"+host+"/login", nil)
+			request.Header.Set("Origin", "https://"+host)
+			router.ServeHTTP(login, request)
 			if login.Code != http.StatusSeeOther {
 				t.Fatalf("login status = %d", login.Code)
 			}
@@ -388,10 +410,31 @@ func TestSecurityHeadersAndHeadRejected(t *testing.T) {
 	if getRes.Header().Get("X-Frame-Options") != "DENY" || getRes.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("missing security headers: XFO=%q RP=%q", getRes.Header().Get("X-Frame-Options"), getRes.Header().Get("Referrer-Policy"))
 	}
+	if !strings.Contains(getRes.Header().Get("Content-Security-Policy"), "form-action 'self' https://id.example.org") {
+		t.Fatal("首页表单的跳转应允许已配置的 OP")
+	}
 
 	headRes := httptest.NewRecorder()
 	router.ServeHTTP(headRes, httptest.NewRequest(http.MethodHead, "https://"+host+"/login", nil))
 	if headRes.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("HEAD /login status = %d, want 405", headRes.Code)
+	}
+	for _, tt := range []struct {
+		method, origin string
+		status         int
+	}{
+		{http.MethodGet, "", http.StatusMethodNotAllowed},
+		{http.MethodPost, "", http.StatusForbidden},
+		{http.MethodPost, "https://elsewhere.example.org", http.StatusForbidden},
+	} {
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(tt.method, "https://"+host+"/login", nil)
+		if tt.origin != "" {
+			req.Header.Set("Origin", tt.origin)
+		}
+		router.ServeHTTP(res, req)
+		if res.Code != tt.status {
+			t.Errorf("%s /login origin=%q: status=%d, want %d", tt.method, tt.origin, res.Code, tt.status)
+		}
 	}
 }

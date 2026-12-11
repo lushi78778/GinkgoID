@@ -41,6 +41,11 @@ type flowLimitError struct {
 	retryAfterSeconds int64
 }
 
+const (
+	loginFlowLimit   = 48
+	renewalFlowLimit = 16
+)
+
 func (e *flowLimitError) Error() string { return "待完成的 Demo 登录已达上限" }
 
 func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
@@ -121,10 +126,22 @@ func (d *demo) saveFlow(ctx context.Context, key, oldKey string, flow loginFlow,
 	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at <= ?", now.Unix()); err != nil {
 		return err
 	}
+	if len(flow.renewalSession) == 0 {
+		// 普通登录满额时清理最早过期的待办，为本次登录留位，续期不参与淘汰。
+		if _, err := tx.ExecContext(ctx, `DELETE FROM login_flows WHERE cookie_digest IN (
+			SELECT cookie_digest FROM login_flows WHERE renewal_session IS NULL
+			ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET ?)`, loginFlowLimit-1); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM login_flows WHERE renewal_session = ?`, flow.renewalSession); err != nil {
+			return err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `
 INSERT INTO login_flows (cookie_digest, state, nonce, verifier, expires_at, renewal_session)
-SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM login_flows) < 64
-`, cookieDigest(key), flow.state, flow.nonce, flow.verifier, flow.expiresAt.Unix(), flow.renewalSession)
+	SELECT ?, ?, ?, ?, ?, ? WHERE ? OR (SELECT COUNT(*) FROM login_flows WHERE renewal_session IS NOT NULL) < ?
+	`, cookieDigest(key), flow.state, flow.nonce, flow.verifier, flow.expiresAt.Unix(), flow.renewalSession, len(flow.renewalSession) == 0, renewalFlowLimit)
 	if err != nil {
 		return err
 	}
@@ -134,7 +151,7 @@ SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM login_flows) < 64
 	}
 	if n == 0 {
 		var nextExpiry int64
-		if err := tx.QueryRowContext(ctx, "SELECT MIN(expires_at) FROM login_flows").Scan(&nextExpiry); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT MIN(expires_at) FROM login_flows WHERE renewal_session IS NOT NULL").Scan(&nextExpiry); err != nil {
 			return err
 		}
 		return &flowLimitError{retryAfterSeconds: max(1, nextExpiry-now.Unix())}

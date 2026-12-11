@@ -105,12 +105,14 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 		needLogin = true
 	case sessErr != nil:
 		return AuthorizationStep{}, sessErr
-	case sess.SetupOnly:
+	case sess.SetupOnly && !prompts["none"]:
 		needEmail = true
 	case prompts["login"]:
 		needLogin = true
 	case maxAge != nil && (*maxAge == 0 || authAgeExceeded(maxAge, sess.AuthTime, now)):
 		needLogin = true
+	case sess.SetupOnly:
+		needEmail = true
 	}
 
 	if !needLogin && !needEmail {
@@ -149,11 +151,20 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	// 已满足全部认证、邮箱与在线同意且无需离线确认时，直接单事务签发授权码。
 	if !needLogin && !needEmail && !needConsent {
 		code, browserExp, err := s.issueDirectCode(ctx, in, client.ID, onlineScope, maxAge)
-		if errors.Is(err, errAuthorizationReauthRequired) {
+		if errors.Is(err, errAuthorizationReauthRequired) || errors.Is(err, ErrUnauthenticated) {
 			if prompts["none"] {
 				return redirectErrorStep(in.RedirectURI, in.State, "login_required", "需要用户重新认证"), nil
 			}
 			return s.createAuthorizationFlow(ctx, in, client, effectiveScope, maxAge, StepNeedLogin, now)
+		}
+		if errors.Is(err, ErrEmailRequired) {
+			if prompts["none"] {
+				return redirectErrorStep(in.RedirectURI, in.State, "interaction_required", "需要完成邮箱验证"), nil
+			}
+			return s.createAuthorizationFlow(ctx, in, client, effectiveScope, maxAge, StepNeedEmail, now)
+		}
+		if errors.Is(err, ErrEmailNotAllowed) {
+			return redirectErrorStep(in.RedirectURI, in.State, "access_denied", "邮箱域不满足目标站点准入策略"), nil
 		}
 		if errors.Is(err, ErrConsentChanged) {
 			if prompts["none"] {
@@ -291,12 +302,15 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 			return AuthorizationStep{}, err
 		}
 	}
-	if sess.SetupOnly {
+	if sess.SetupOnly && !prompts["none"] {
 		return interaction(StepNeedEmail, "interaction_required", "需要完成邮箱验证")
 	}
 
 	if flowNeedsReauth(flow, sess, now) {
 		return interaction(StepNeedLogin, "login_required", "需要用户重新认证")
+	}
+	if sess.SetupOnly {
+		return interaction(StepNeedEmail, "interaction_required", "需要完成邮箱验证")
 	}
 
 	emailErr := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, client.AllowedEmailDomains)
@@ -332,15 +346,9 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		return AuthorizationStep{}, err
 	}
 	var browserExp int64
+	var emailDenied bool
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
-		current, txUser, txBrowser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
-		if errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrEmailRequired) {
-			return ErrFlowUnavailable
-		}
-		if err != nil {
-			return err
-		}
 		freshFlow, err := tx.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -348,21 +356,39 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 			}
 			return err
 		}
-		if freshFlow.FinishedAt != nil || freshFlow.ExpiresAt <= txNow || freshFlow.BrowserID == nil || *freshFlow.BrowserID != txBrowser.ID {
+		if freshFlow.FinishedAt != nil || freshFlow.ExpiresAt <= txNow || freshFlow.BrowserID == nil || *freshFlow.BrowserID != browser.ID {
 			return ErrFlowUnavailable
-		}
-		if flowNeedsReauth(freshFlow, current, txNow) {
-			return errAuthorizationReauthRequired
 		}
 		txClient, err := tx.ClientByID(ctx, client.ID)
 		if errors.Is(err, store.ErrNotFound) || txClient.DisabledAt != nil ||
-			!hasRedirectURI(txClient.RedirectURIs, flow.RedirectURI) || txClient.NoticeVersion != flow.NoticeVersion {
+			!hasRedirectURI(txClient.RedirectURIs, flow.RedirectURI) || !s.isRedirectHostAllowed(flow.RedirectURI) || txClient.NoticeVersion != flow.NoticeVersion {
 			return ErrFlowUnavailable
 		}
 		if err != nil {
 			return err
 		}
+		current, txUser, txBrowser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
+		if err != nil {
+			return err
+		}
+		if txBrowser.ID != browser.ID {
+			return ErrFlowUnavailable
+		}
+		if flowNeedsReauth(freshFlow, current, txNow) {
+			return errAuthorizationReauthRequired
+		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, txUser.ID, txClient.AllowedEmailDomains); err != nil {
+			if errors.Is(err, ErrEmailNotAllowed) {
+				n, finishErr := tx.FinishFlow(ctx, flow.ID, txNow)
+				if finishErr != nil {
+					return finishErr
+				}
+				if n != 1 {
+					return ErrFlowUnavailable
+				}
+				emailDenied = true
+				return nil
+			}
 			return err
 		}
 		needsConsent, err := s.consentRequired(ctx, tx, txUser.ID, txClient, onlineScope)
@@ -403,11 +429,19 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		_, err = tx.TouchBrowser(ctx, txBrowser.ID, browserExp)
 		return err
 	})
-	if errors.Is(err, errAuthorizationReauthRequired) {
+	if errors.Is(err, errAuthorizationReauthRequired) || errors.Is(err, ErrUnauthenticated) {
 		return interaction(StepNeedLogin, "login_required", "需要用户重新认证")
+	}
+	if errors.Is(err, ErrEmailRequired) {
+		return interaction(StepNeedEmail, "interaction_required", "需要完成邮箱验证")
 	}
 	if err != nil {
 		return AuthorizationStep{}, err
+	}
+	if emailDenied {
+		step := redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "邮箱域不满足目标站点准入策略")
+		step.ClearFlowCookie = true
+		return step, nil
 	}
 	return AuthorizationStep{
 		Kind:             StepRedirectCode,

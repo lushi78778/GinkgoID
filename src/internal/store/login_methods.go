@@ -69,7 +69,16 @@ type LoginPasskey struct {
 
 // LoginPasskeys 列出指定账号未被克隆冻结的通行密钥。
 func (s *Store) LoginPasskeys(ctx context.Context, userID int64) ([]LoginPasskey, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id, credential, created_at, cloned_at FROM login_passkeys WHERE user_id = ? AND cloned_at IS NULL ORDER BY created_at, id`, userID)
+	return s.listLoginPasskeys(ctx, userID, false)
+}
+
+// ListManagedPasskeys 包含账号有权移除的通行密钥，包括已冻结项。
+func (s *Store) ListManagedPasskeys(ctx context.Context, userID int64) ([]LoginPasskey, error) {
+	return s.listLoginPasskeys(ctx, userID, true)
+}
+
+func (s *Store) listLoginPasskeys(ctx context.Context, userID int64, includeFrozen bool) ([]LoginPasskey, error) {
+	rows, err := s.exec.QueryContext(ctx, `SELECT id, credential, created_at, cloned_at FROM login_passkeys WHERE user_id = ? AND (? OR cloned_at IS NULL) ORDER BY created_at, id`, userID, includeFrozen)
 	if err != nil {
 		return nil, err
 	}

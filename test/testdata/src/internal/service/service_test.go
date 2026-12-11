@@ -408,6 +408,116 @@ func TestAuthorizationRechecksMaxAgeAtCodeIssue(t *testing.T) {
 	}
 }
 
+type authTestReader func([]byte) (int, error)
+
+func (r authTestReader) Read(p []byte) (int, error) { return r(p) }
+
+func TestAuthorizationChangesBeforeCodeIssue(t *testing.T) {
+	ctx := context.Background()
+	for _, change := range []struct {
+		name, protocolError string
+	}{
+		{"session", "login_required"}, {"email", "interaction_required"}, {"policy", "access_denied"},
+	} {
+		for _, resume := range []bool{false, true} {
+			path := "direct"
+			if resume {
+				path = "resume"
+			}
+			t.Run(path+"/"+change.name, func(t *testing.T) {
+				env := newTestEnv(t, false, false)
+				session, browser, rp := env.setupVerifiedAdminAndRP(t)
+				auth := env.svcs.Authorization
+				now := env.clock.Now().Unix()
+				sess, user, _, err := auth.rt.verifyActiveSessionInTx(ctx, env.st, session, browser, now, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				email, err := env.st.UserEmailByUserID(ctx, user.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := env.st.UpsertConsent(ctx, model.Consent{
+					UserID: user.ID, ClientID: rp.Client.ClientID, Scope: "openid", GrantedAt: &now,
+					NoticeVersion: rp.Client.NoticeVersion, PolicyVersion: auth.rt.opts.PrivacyPolicyVersion,
+				}, 0); err != nil {
+					t.Fatal(err)
+				}
+				in := AuthorizationInput{
+					ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback", Scope: "openid",
+					CodeChallenge: oidc.ComputeS256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), CodeChallengeMethod: "S256",
+					State: "state", Nonce: "nonce", Prompt: "none", SessionCredential: session, BrowserCredential: browser, DeferSessionCheck: resume,
+				}
+				var step AuthorizationStep
+				if resume {
+					step, err = auth.StartAuthorization(ctx, in)
+					if err != nil || step.Kind != StepResume {
+						t.Fatalf("建立续接流程失败: %+v, %v", step, err)
+					}
+				}
+				// 生成授权码随机数发生在只读预检之后、进入最终写事务之前。
+				first := true
+				auth.rt.opts.Rand = authTestReader(func(p []byte) (int, error) {
+					if first {
+						first = false
+						switch change.name {
+						case "session":
+							_, err = env.st.RevokeSession(ctx, sess.ID, now)
+						case "email":
+							_, err = env.st.DeleteUserEmailByBinding(ctx, user.ID, email.BindingID)
+						case "policy":
+							err = env.st.UpsertClientEmailPolicy(ctx, rp.Client.ClientID, []string{"allowed.example.org"})
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					return rand.Read(p)
+				})
+				if resume {
+					step, err = auth.AdvanceAuthorization(ctx, FlowInput{Tx: step.Tx, FlowCookie: step.FlowCookie, SessionCredential: session, BrowserCredential: browser})
+				} else {
+					step, err = auth.StartAuthorization(ctx, in)
+				}
+				if err != nil || step.Kind != StepRedirectError || step.ErrorCode != change.protocolError || step.Code != "" {
+					t.Fatalf("预期协议错误 %s，实际 %+v, %v", change.protocolError, step, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSetupSessionCannotSatisfySilentMaxAgeZero(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	_, browser, rp := env.setupVerifiedAdminAndRP(t)
+	if _, err := env.svcs.Account.CreateUser(ctx, CreateUserInput{Username: "setup-user", Password: "setup-password-123"}); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := env.svcs.Account.Login(ctx, LoginInput{
+		Username: "setup-user", Password: "setup-password-123", BrowserCredential: browser, RateLimitKey: "198.51.100.2/32",
+	})
+	if err != nil || !setup.SetupOnly {
+		t.Fatalf("预期只允许邮箱验证的会话: %+v, %v", setup, err)
+	}
+	in := AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback", Scope: "openid",
+		CodeChallenge: oidc.ComputeS256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), CodeChallengeMethod: "S256",
+		State: "state", Nonce: "nonce", Prompt: "none", MaxAge: "0", SessionCredential: setup.NewCredential, BrowserCredential: browser,
+	}
+	for _, resume := range []bool{false, true} {
+		in.DeferSessionCheck = resume
+		step, err := env.svcs.Authorization.StartAuthorization(ctx, in)
+		if resume && err == nil && step.Kind == StepResume {
+			step, err = env.svcs.Authorization.AdvanceAuthorization(ctx, FlowInput{Tx: step.Tx, FlowCookie: step.FlowCookie,
+				SessionCredential: setup.NewCredential, BrowserCredential: browser})
+		}
+		if err != nil || step.Kind != StepRedirectError || step.ErrorCode != "login_required" {
+			t.Fatalf("resume=%t: 预期 login_required，实际 %+v, %v", resume, step, err)
+		}
+	}
+}
+
 // TestAccountService_RateLimitAndAdminSession 验证有效管理员会话可直接管理 RP 及登录限流。
 func TestAccountService_RateLimitAndAdminSession(t *testing.T) {
 	ctx := context.Background()

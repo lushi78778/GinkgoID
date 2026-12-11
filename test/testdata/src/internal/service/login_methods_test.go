@@ -333,8 +333,15 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(methodsAfterClone.Passkeys) != 0 {
-		t.Fatalf("cloned passkey should be frozen and excluded from active passkeys: %+v", methodsAfterClone.Passkeys)
+	if len(methodsAfterClone.Passkeys) != 1 || !methodsAfterClone.Passkeys[0].Frozen {
+		t.Fatalf("cloned passkey should be listed as frozen in settings: %+v", methodsAfterClone.Passkeys)
+	}
+	owner, err := accounts.rt.root.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := accounts.rt.root.LoginPasskeys(ctx, owner.ID); err != nil || len(keys) != 0 {
+		t.Fatalf("frozen passkey should be excluded from login: %v, %v", keys, err)
 	}
 
 	settings.Action, settings.KeyID, settings.Password = "passkey-remove", base64.RawURLEncoding.EncodeToString(credentialID), "owner-password-123"

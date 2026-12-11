@@ -44,7 +44,11 @@ func loadDemoConfig(flags *flag.FlagSet, args []string, lookup func(string) (str
 		return demoConfig{}, err
 	}
 
-	cfg.Port, _ = strconv.Atoi(port)
+	parsedPort, err := strconv.Atoi(port)
+	if err != nil || parsedPort < 1 || parsedPort > 65535 {
+		return demoConfig{}, errors.New("本机 HTTPS 端口必须是 1 至 65535 的整数")
+	}
+	cfg.Port = parsedPort
 	cfg.Terms = demoTermsInfo{
 		Operator:     env("OIDC_DEMO_OPERATOR", ""),
 		Contact:      env("OIDC_DEMO_CONTACT_EMAIL", ""),

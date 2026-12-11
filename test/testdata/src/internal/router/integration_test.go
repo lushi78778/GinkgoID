@@ -227,6 +227,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	// 重新完整登录获得管理员正式会话。
 	recLogin2 := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+	if !strings.Contains(recLogin2.Body.String(), "data-browser-ready") {
+		t.Fatal("已初始化的登录页应允许清理标签页初始化标记")
+	}
 	identify := url.Values{"step": {"identify"}, "username": {"owner"}, "csrf": {extractInputValue(t, recLogin2.Body.String(), "csrf")}}
 	postLogin := func(form url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
@@ -252,6 +255,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	reqLoginPost2.Header.Set("X-Real-IP", "203.0.113.55")
 	if rec := doReq(reqLoginPost2, jar); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
 		t.Fatalf("验证后登录失败: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/email?ch=bad", nil), jar); rec.Code != http.StatusBadRequest {
+		t.Fatalf("邮箱管理应拒绝无效挑战句柄: %d", rec.Code)
 	}
 
 	settings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), jar)
@@ -613,6 +619,14 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 				t.Fatal("未收到注册验证码")
 			}
 			return code[1]
+		}, func(id string) {
+			application, err := st.ClientApplicationByID(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ApproveVerifiedApplication(ctx, id, application.ApplicantID, now.Add(-31*time.Minute).Unix()); err != nil {
+				t.Fatal(err)
+			}
 		})
 	})
 

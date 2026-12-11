@@ -132,10 +132,13 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法读取登录方式")
 		return
 	}
-	type passkeyRow struct{ ID, Name string }
+	type passkeyRow struct {
+		ID, Name string
+		Frozen   bool
+	}
 	var keys []passkeyRow
 	for _, key := range settings.Passkeys {
-		keys = append(keys, passkeyRow{ID: key.ID, Name: time.Unix(key.CreatedAt, 0).
+		keys = append(keys, passkeyRow{ID: key.ID, Frozen: key.Frozen, Name: time.Unix(key.CreatedAt, 0).
 			In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05")})
 	}
 	var qrImage template.URL

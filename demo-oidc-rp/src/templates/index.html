@@ -43,7 +43,9 @@
         <p class="muted">公共账号，仅供体验登录。请勿填写个人资料。</p>
       </section>
       {{end}}
-      <a class="btn btn-primary" href="/login">通过 GinkgoID 登录</a>
+      <form method="post" action="/login">
+        <button class="btn btn-primary" type="submit">通过 GinkgoID 登录</button>
+      </form>
       {{end}}
     </section>
   </main>

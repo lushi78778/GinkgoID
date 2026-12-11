@@ -62,14 +62,17 @@ func (d *demo) checkSession(ctx context.Context, key string, now time.Time) (*de
 		if d.verifyCache == nil {
 			d.verifyCache = make(map[string]cachedVerification)
 		}
-		if len(d.verifyCache) > 1024 {
+		const maxVerifiedSessions = 1024
+		if len(d.verifyCache) >= maxVerifiedSessions {
 			for k, v := range d.verifyCache {
 				if !now.Before(v.expiresAt) {
 					delete(d.verifyCache, k)
 				}
 			}
 		}
-		d.verifyCache[cacheKey] = cachedVerification{username: current.Username, expiresAt: now.Add(d.verifyCacheTTL)}
+		if _, exists := d.verifyCache[cacheKey]; exists || len(d.verifyCache) < maxVerifiedSessions {
+			d.verifyCache[cacheKey] = cachedVerification{username: current.Username, expiresAt: now.Add(d.verifyCacheTTL)}
+		}
 		d.verifyMu.Unlock()
 	}
 	return session, nil
