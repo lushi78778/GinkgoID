@@ -82,14 +82,22 @@ func verifyPragmas(ctx context.Context, db *sql.DB) error {
 
 // Close 关闭底层 SQLite 连接池，应在 HTTP 服务和清理任务停止后调用。
 func (s *Store) Close(ctx context.Context) error {
+	if s.db == nil {
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		_ = s.db.Close()
 		return err
 	}
-	if s.db == nil {
-		return nil
-	}
 	return s.db.Close()
+}
+
+// Ping 执行轻量只读探活，供 /readyz 健康检查使用。
+func (s *Store) Ping(ctx context.Context) error {
+	if s.db == nil {
+		return errors.New("store is not initialized")
+	}
+	return s.db.PingContext(ctx)
 }
 
 // SQLiteVersion 返回运行时 SQLite 内核版本字符串，供启动及发布验收核对，见技术文档 §14.2。
@@ -290,7 +298,7 @@ func (s *Store) SetPolicyVersion(ctx context.Context, version string) error {
 	return err
 }
 
-// Cleanup 在单个写事务内按外键依赖顺序清理达到截止时间的历史记录，见技术文档 §8。
+// Cleanup 按外键依赖顺序分表以独立短写事务清理达到截止时间的历史记录，避免长时间持锁触发 SQLITE_BUSY，见技术文档 §8。
 func (s *Store) Cleanup(ctx context.Context, limits model.CleanupLimits) error {
 	stmts := []struct {
 		query string
@@ -320,14 +328,17 @@ func (s *Store) Cleanup(ctx context.Context, limits model.CleanupLimits) error {
 		{`DELETE FROM reserved_usernames WHERE reserved_until <= :now`, sql.Named("now", limits.Now)},
 		{`DELETE FROM consent_events WHERE retain_until <= :now`, sql.Named("now", limits.Now)},
 	}
-	return s.WithTx(ctx, func(tx *Store) error {
-		for _, st := range stmts {
+	for _, st := range stmts {
+		if err := s.WithTx(ctx, func(tx *Store) error {
 			if _, err := tx.exec.ExecContext(ctx, st.query, st.arg); err != nil {
 				return fmt.Errorf("清理过期数据: %w", err)
 			}
+			return nil
+		}); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // InvalidateAllCredentials 执行备份恢复后的全量凭据失效处置，见技术文档 §14.3。

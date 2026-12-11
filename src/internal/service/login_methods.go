@@ -36,7 +36,6 @@ var ErrInvalidTOTPCode = errors.New("动态验证码无效")
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type LoginMethodSettings struct {
-	IsDemo        bool
 	TOTP          bool
 	Passkeys      []LoginPasskeyView
 	RecoveryCount int
@@ -69,7 +68,6 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 		if err != nil {
 			return err
 		}
-		view.IsDemo = user.IsDemo
 		_, err = tx.LoginTOTP(ctx, user.ID)
 		view.TOTP = err == nil
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -158,9 +156,6 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 			result.SignedOut = true
 			return revokeUserCredentialsInTx(ctx, tx, fresh.ID, now)
 		case "recovery-generate":
-			if fresh.IsDemo {
-				return ErrDemoCredentialsLocked
-			}
 			if err := tx.DeleteLoginRecoveryCodes(ctx, fresh.ID); err != nil {
 				return err
 			}
@@ -213,13 +208,32 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 		base64.RawURLEncoding.EncodeToString(decoded) != code || model.ValidatePassword(newPassword) != nil {
 		return ErrInvalidInput
 	}
+	// 先只读预检用户状态与恢复码摘要，避免伪造请求无谓占用全局 bcrypt 并发信号量。
+	codeHash := model.HashCredential(code)
+	preUser, err := rt.root.UserByUsername(ctx, userName)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && preUser.DisabledAt != nil) {
+		return ErrInvalidCredentials
+	}
+	if err != nil {
+		return err
+	}
+	if err := rt.checkUserEmailForClient(ctx, rt.root, preUser.ID, nil); err != nil {
+		return err
+	}
+	hasCode, err := rt.root.HasLoginRecoveryCode(ctx, preUser.ID, codeHash)
+	if err != nil {
+		return err
+	}
+	if !hasCode {
+		return ErrInvalidCredentials
+	}
 	hash, err := rt.hashPassword(ctx, newPassword, true)
 	if err != nil {
 		return err
 	}
 	return rt.root.WithTx(ctx, func(tx *store.Store) error {
 		u, err := tx.UserByUsername(ctx, userName)
-		if errors.Is(err, store.ErrNotFound) || u.DisabledAt != nil || u.IsDemo {
+		if errors.Is(err, store.ErrNotFound) || u.DisabledAt != nil {
 			return ErrInvalidCredentials
 		}
 		if err != nil {
@@ -228,7 +242,7 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 		if err := rt.checkUserEmailForClient(ctx, tx, u.ID, nil); err != nil {
 			return err
 		}
-		if err := tx.UseLoginRecoveryCode(ctx, u.ID, model.HashCredential(code)); errors.Is(err, store.ErrNotFound) {
+		if err := tx.UseLoginRecoveryCode(ctx, u.ID, codeHash); errors.Is(err, store.ErrNotFound) {
 			return ErrInvalidCredentials
 		} else if err != nil {
 			return err
@@ -253,7 +267,7 @@ func loginChallengeScope(parts ...string) [32]byte {
 	return sum
 }
 
-func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, purpose string, value any, now int64) (string, error) {
+func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, purpose string, value any, now int64, userID *int64) (string, error) {
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -262,7 +276,7 @@ func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *store.Store
 	if err != nil {
 		return "", err
 	}
-	return handle, tx.InsertLoginChallenge(ctx, model.HashCredential(handle), scope, purpose, payload, now+loginMethodTTL)
+	return handle, tx.InsertLoginChallenge(ctx, model.HashCredential(handle), scope, purpose, payload, now+loginMethodTTL, userID)
 }
 
 func takeLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, purpose, handle string, now int64, into any) error {
@@ -347,7 +361,8 @@ func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in Log
 		if err != nil {
 			return err
 		}
-		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "totp-enroll", row, now)
+		uid := user.ID
+		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "totp-enroll", row, now, &uid)
 		if err != nil {
 			return err
 		}

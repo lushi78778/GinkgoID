@@ -14,9 +14,6 @@ func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.rejectDemoSettings(w, user.IsDemo) {
-		return
-	}
 	h.renderPage(w, http.StatusOK, "account_username.html", cspSameOrigin, map[string]any{
 		"Title": "修改用户名", "Username": user.Username,
 		"CSRF": computeCSRF(session, "POST", "/account/username", user.Username),
@@ -25,7 +22,7 @@ func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) AccountPasswordGet(w http.ResponseWriter, r *http.Request) {
 	session, _, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && !h.rejectDemoSettings(w, user.IsDemo) {
+	if ok {
 		h.renderPasswordForm(w, http.StatusOK, session, user.Username, "")
 	}
 }
@@ -37,9 +34,6 @@ func (h *Handler) AccountPasswordPost(w http.ResponseWriter, r *http.Request) {
 	}
 	session, browser, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
-		return
-	}
-	if h.rejectDemoSettings(w, user.IsDemo) {
 		return
 	}
 
@@ -67,10 +61,9 @@ func (h *Handler) AccountPasswordPost(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		clearHostCookie(w, cookieSession)
+		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "/login?password_changed=1", http.StatusSeeOther)
 	case h.writeRateLimitOrBusy(w, err, false, accountPasswordPath):
-	case errors.Is(err, service.ErrDemoCredentialsLocked):
-		h.rejectDemoSettings(w, true)
 	case errors.Is(err, service.ErrUnauthenticated):
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	case errors.Is(err, service.ErrInvalidCredentials):
@@ -88,12 +81,4 @@ func (h *Handler) renderPasswordForm(w http.ResponseWriter, status int, session,
 		"Title": "修改密码", "Username": username, "Error": message,
 		"CSRF": computeCSRF(session, "POST", accountPasswordPath),
 	})
-}
-
-func (h *Handler) rejectDemoSettings(w http.ResponseWriter, isDemo bool) bool {
-	if !isDemo {
-		return false
-	}
-	h.renderLocalError(w, http.StatusForbidden, "demo_credentials_locked", service.ErrDemoCredentialsLocked.Error())
-	return true
 }

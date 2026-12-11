@@ -69,12 +69,12 @@ func (s *Store) ReserveUsername(ctx context.Context, keyVersion string, username
 
 // UserByUsername 按规范化用户名读取认证字段，未找到返回 ErrNotFound。
 func (s *Store) UserByUsername(ctx context.Context, username string) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, is_demo, disabled_at FROM users WHERE username = :username`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, disabled_at FROM users WHERE username = :username`
 	var u model.User
-	var isAdmin, isDemo int
+	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("username", username)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &isDemo, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -83,19 +83,18 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (model.User
 		return model.User{}, fmt.Errorf("按用户名查询用户: %w", err)
 	}
 	u.IsAdmin = isAdmin == 1
-	u.IsDemo = isDemo == 1
 	u.DisabledAt = scanOptionalInt64(disabled)
 	return u, nil
 }
 
 // UserByID 按内部 ID 读取账户公开字段与当前角色（不含密码摘要），未找到返回 ErrNotFound。
 func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, is_demo, disabled_at, created_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, disabled_at, created_at FROM users WHERE id = :id`
 	var u model.User
-	var isAdmin, isDemo int
+	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &isDemo, &disabled, &u.CreatedAt,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &disabled, &u.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -104,19 +103,18 @@ func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
 		return model.User{}, fmt.Errorf("按 ID 查询用户: %w", err)
 	}
 	u.IsAdmin = isAdmin == 1
-	u.IsDemo = isDemo == 1
 	u.DisabledAt = scanOptionalInt64(disabled)
 	return u, nil
 }
 
 // UserAuthByID 按内部 ID 读取含密码摘要的账户记录，仅用于当前密码校验路径。
 func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, is_demo, disabled_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, disabled_at FROM users WHERE id = :id`
 	var u model.User
-	var isAdmin, isDemo int
+	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &isDemo, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -125,19 +123,18 @@ func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) 
 		return model.User{}, fmt.Errorf("按 ID 查询用户认证字段: %w", err)
 	}
 	u.IsAdmin = isAdmin == 1
-	u.IsDemo = isDemo == 1
 	u.DisabledAt = scanOptionalInt64(disabled)
 	return u, nil
 }
 
 // UserBySubject 按不可变公开 subject 读取账户状态，未找到返回 ErrNotFound。
 func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, is_demo, disabled_at FROM users WHERE subject = :subject`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, disabled_at FROM users WHERE subject = :subject`
 	var u model.User
-	var isAdmin, isDemo int
+	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("subject", subject)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &isDemo, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -146,7 +143,6 @@ func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, 
 		return model.User{}, fmt.Errorf("按 subject 查询用户: %w", err)
 	}
 	u.IsAdmin = isAdmin == 1
-	u.IsDemo = isDemo == 1
 	u.DisabledAt = scanOptionalInt64(disabled)
 	return u, nil
 }
@@ -212,11 +208,6 @@ func (s *Store) SetUserAdmin(ctx context.Context, id int64, isAdmin bool) (int64
 }
 
 // SetUserDemo 切换普通账号的演示类型。管理员不允许切换为演示账号。
-func (s *Store) SetUserDemo(ctx context.Context, id int64, enabled bool) error {
-	_, err := s.exec.ExecContext(ctx, `UPDATE users SET is_demo = ? WHERE id = ? AND is_admin = 0`, enabled, id)
-	return err
-}
-
 // DisableUser 标记尚未停用的用户为停用状态，返回受影响行数。
 func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
 	const q = `UPDATE users SET disabled_at = :now WHERE id = :id AND disabled_at IS NULL`
@@ -230,9 +221,7 @@ func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
 // DeleteUser 按外键顺序删除指定用户及其关联邮箱、令牌、授权码、同意和会话记录，见技术文档 §18.6。
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	stmts := []string{
-		`DELETE FROM login_challenges
-			WHERE scope_hash IN (SELECT session_hash FROM sessions WHERE user_id = :user_id)
-			   OR scope_hash IN (SELECT cookie_hash FROM browsers WHERE id IN (SELECT browser_id FROM sessions WHERE user_id = :user_id))`,
+		`DELETE FROM login_challenges WHERE user_id = :user_id`,
 		`DELETE FROM email_challenges
 			WHERE user_id = :user_id
 			   OR session_id IN (SELECT id FROM sessions WHERE user_id = :user_id)

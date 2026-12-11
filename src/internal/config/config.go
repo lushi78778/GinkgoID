@@ -293,9 +293,24 @@ func ValidateIssuer(raw string) error {
 	return nil
 }
 
+// ReadSecretFile 校验密钥文件为普通文件且不具备其他用户读写执行权限（other bits == 0）后读取内容。
+func ReadSecretFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("密钥路径 %q 必须是普通文件", path)
+	}
+	if info.Mode().Perm()&0o007 != 0 {
+		return nil, fmt.Errorf("密钥文件 %q 权限过宽（%#o），禁止其他用户访问", path, info.Mode().Perm())
+	}
+	return os.ReadFile(path)
+}
+
 // LoadPrivacyKeyRing 从 JSON 文件加载并校验版本化隐私 HMAC 密钥环，每把密钥至少 32 字节。
 func LoadPrivacyKeyRing(path string) (PrivacyKeyRing, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadSecretFile(path)
 	if err != nil {
 		return PrivacyKeyRing{}, fmt.Errorf("读取隐私密钥环: %w", err)
 	}
@@ -326,9 +341,9 @@ func LoadPrivacyKeyRing(path string) (PrivacyKeyRing, error) {
 	return PrivacyKeyRing{Active: raw.Active, Keys: keys}, nil
 }
 
-// LoadSecretKeyFile 读取并校验至少 minBytes 字节的密钥文件（仅去除末尾换行，避免截断合法首尾空白或二进制密钥）。
+// LoadSecretKeyFile 读取并校验至少 minBytes 字节的密钥文件（仅去除末尾换行，避免截断合法首尾空白）。
 func LoadSecretKeyFile(path string, minBytes int) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadSecretFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取密钥文件: %w", err)
 	}

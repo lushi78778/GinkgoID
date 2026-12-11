@@ -143,3 +143,11 @@ func generateSelfSignedCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
 	pool.AddCert(cert)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}, pool
 }
+
+func TestNormalizeCRLF(t *testing.T) {
+	got := normalizeCRLF("line1\nline2\r\nline3\rline4")
+	want := "line1\r\nline2\r\nline3\r\nline4"
+	if got != want {
+		t.Fatalf("normalizeCRLF = %q, want %q", got, want)
+	}
+}

@@ -110,6 +110,7 @@ func (h *Handler) AdminClientsPost(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "缓存一次性凭据失败")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/admin/clients/"+url.PathEscape(created.Client.ClientID)+"/secret?once="+url.QueryEscape(once), http.StatusSeeOther)
 }
 
@@ -215,6 +216,7 @@ func (h *Handler) AdminClientDetailPost(w http.ResponseWriter, r *http.Request) 
 			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "缓存一次性凭据失败")
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id)+"/secret?once="+url.QueryEscape(once), http.StatusSeeOther)
 
 	case "pause", "resume", "delete", "disable":

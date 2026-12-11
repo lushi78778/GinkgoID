@@ -74,7 +74,11 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rlKey, _ := h.extractRateLimitKey(r)
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+		return
+	}
 	step, err := h.cfg.Services.Authorization.StartAuthorization(r.Context(), service.AuthorizationInput{
 		ResponseType:        q["response_type"],
 		ResponseMode:        q["response_mode"],

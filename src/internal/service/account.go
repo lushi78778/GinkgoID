@@ -41,6 +41,33 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 		return ErrInvalidInput
 	}
 
+	chHash := model.HashCredential(in.EmailChallenge)
+	browserHash := model.HashCredential(in.FlowOrFormKey)
+	// 先只读预检邮箱挑战有效性，避免伪造挑战请求消耗全局 bcrypt 并发信号量。
+	preNow := s.rt.nowUnix()
+	preCh, err := s.rt.root.EmailChallengeByHash(ctx, chHash)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrInvalidInput
+	}
+	if err != nil {
+		return err
+	}
+	if preCh.Purpose != model.EmailPurposeRegister || preCh.UsedAt != nil || preCh.ExpiresAt <= preNow ||
+		preCh.FailedAttempts >= model.EmailChallengeMaxFailures || preCh.BrowserHash != browserHash {
+		return ErrInvalidInput
+	}
+	if in.Tx != "" {
+		txHash := model.HashCredential(in.Tx)
+		if !bytes.Equal(preCh.FlowTxHash, txHash[:]) {
+			return ErrInvalidInput
+		}
+	} else if len(preCh.FlowTxHash) > 0 {
+		return ErrInvalidInput
+	}
+	if !s.rt.isDomainAllowedGlobal(preCh.Domain) {
+		return ErrEmailNotAllowed
+	}
+
 	// bcrypt 运算放在写事务之外并受进程并发信号量约束。
 	pwHash, err := s.rt.hashPassword(ctx, in.Password, true)
 	if err != nil {
@@ -55,8 +82,6 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 		return err
 	}
 
-	chHash := model.HashCredential(in.EmailChallenge)
-	browserHash := model.HashCredential(in.FlowOrFormKey)
 	var wrongCode bool
 
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
@@ -270,6 +295,12 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 				}
 				return altErr
 			}
+			// 通行密钥登录成功后同步解除 TOTP 连续失败锁定，避免未认证 TOTP 爆破永久锁死。
+			if in.Method == "passkey" {
+				if err := tx.ResetLoginTOTPFailures(ctx, fresh.ID); err != nil {
+					return err
+				}
+			}
 		} else {
 			if err := tx.ResetLoginTOTPFailures(ctx, fresh.ID); err != nil {
 				return err
@@ -333,7 +364,6 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 					Subject:           fresh.Subject,
 					Username:          fresh.Username,
 					IsAdmin:           fresh.IsAdmin,
-					IsDemo:            fresh.IsDemo,
 					SetupOnly:         false,
 					AuthTime:          existingSess.AuthTime,
 					ExpiresAt:         existingSess.ExpiresAt,
@@ -409,7 +439,6 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			Subject:           fresh.Subject,
 			Username:          fresh.Username,
 			IsAdmin:           fresh.IsAdmin,
-			IsDemo:            fresh.IsDemo,
 			SetupOnly:         setupOnly,
 			AuthTime:          now,
 			ExpiresAt:         expiresAt,
@@ -443,12 +472,9 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		return ErrInvalidInput
 	}
 	now := s.rt.nowUnix()
-	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
+	sess, _, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
 	if err != nil {
 		return err
-	}
-	if user.IsDemo {
-		return ErrDemoCredentialsLocked
 	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, sess.UserID)
 	if err != nil {
@@ -470,9 +496,6 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		fresh, err := tx.UserAuthByID(ctx, txSess.UserID)
 		if err != nil || !bytes.Equal(fresh.PasswordHash, authUser.PasswordHash) {
 			return ErrInvalidCredentials
-		}
-		if fresh.IsDemo {
-			return ErrDemoCredentialsLocked
 		}
 		if fresh.Username != in.CurrentUsername {
 			return ErrConsentChanged
@@ -619,9 +642,6 @@ func (s *AccountService) ResetPassword(ctx context.Context, rawUsername, newPass
 		if err != nil {
 			return err
 		}
-		if u.IsDemo {
-			return ErrDemoCredentialsLocked
-		}
 		if _, err := tx.UpdateUserPassword(ctx, u.ID, pwHash); err != nil {
 			return err
 		}
@@ -679,6 +699,9 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 		if _, err := tx.DisableUser(ctx, u.ID, now); err != nil {
 			return err
 		}
+		if err := s.rt.pauseOwnedClientsInTx(ctx, tx, u.ID, now); err != nil {
+			return err
+		}
 		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
 	})
 }
@@ -698,14 +721,14 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 			return err
 		}
 		toUser, err := tx.UserBySubject(ctx, in.ToSubject)
-		if errors.Is(err, store.ErrNotFound) || toUser.IsAdmin || toUser.IsDemo || toUser.DisabledAt != nil {
+		if errors.Is(err, store.ErrNotFound) || toUser.IsAdmin || toUser.DisabledAt != nil {
 			return ErrInvalidInput
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.UserEmailByUserID(ctx, toUser.ID); err != nil {
-			return ErrEmailRequired
+		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
+			return err
 		}
 		// 先授予再撤销，避免任何中间态无管理员。
 		if n, err := tx.SetUserAdmin(ctx, toUser.ID, true); err != nil || n != 1 {
@@ -813,6 +836,9 @@ func revokeUserCredentialsInTx(ctx context.Context, tx *store.Store, userID, now
 		return err
 	}
 	if err := tx.DeleteUserEmailChallenges(ctx, userID); err != nil {
+		return err
+	}
+	if err := tx.DeleteLoginChallengesByUserID(ctx, userID); err != nil {
 		return err
 	}
 	return nil

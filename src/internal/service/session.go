@@ -94,7 +94,6 @@ func (s *SessionService) ResolveSession(ctx context.Context, credential, browser
 		Subject:           user.Subject,
 		Username:          user.Username,
 		IsAdmin:           user.IsAdmin,
-		IsDemo:            user.IsDemo,
 		SetupOnly:         sess.SetupOnly,
 		AuthTime:          sess.AuthTime,
 		ExpiresAt:         sess.ExpiresAt,

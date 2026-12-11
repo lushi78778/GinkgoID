@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，并使用 [语义化版本](https://semver.org/lang/zh-CN/) 管理版本。
 
+## [v1.1.0-rc.11] - 2026-12-11
+
+### 架构与工程优化
+
+- 移除 OP 内部深度侵入的演示账号类型（`is_demo` / `user set-type` / `demo_account_fixed_credentials` 触发器），由 `013_drop_demo_account.sql` 平滑清理历史标记；保留低耦合的 `GINKGOID_DEMO_URL` 首页入口与独立 `demo-oidc-rp` 示例模块。
+- 新增只读探活端点 `GET /healthz`、`GET /readyz` 及 `ginkgoid healthcheck` 子命令，并在 `compose.yaml` 中补齐健康检查、资源上限（`mem_limit`/`pids_limit`）与优雅停机宽限期（25s）。
+- 周期清理拆分为按外键顺序执行的分表独立短写事务，且后台清理协程绑定进程退出信号上下文，避免大事务持锁触发 `SQLITE_BUSY` 或阻塞优雅停机。
+- CLI `serve`、`admin`、`user` 统一改为先校验子命令与多余位置参数，再打开数据库与执行迁移；优化 `test/main.go` 参数传递顺序以支持按包执行测试。
+
+### 安全与一致性修复
+
+- 修复隐私处置日志 `Journal.Append` 在上次崩溃遗留无换行残片时直接追加导致 JSONL 损坏的问题（排他锁下自动截断修复残片），`ReadAll` 改为直接读取已加锁文件描述符并为 `Flock` 增加 `EINTR` 重试；邮箱换绑事务提交后改用脱离请求取消的独立超时上下文写处置日志。
+- 新增 `ReadSecretFile` 统一校验私钥、隐私密钥环、SMTP 密码与邮箱 HMAC 密钥文件必须为普通文件且禁止其他用户权限（`0o007`）。
+- `POST /browser/init` 与 `/authorize` 对 `extractRateLimitKey` 统一采用 fail-closed 策略；补齐全局 `Strict-Transport-Security`、兜底 `Content-Security-Policy` 以及敏感 303 重定向与错误响应的 `Cache-Control: no-store`。
+- `Register` 与 `RecoverPassword` 在执行 `bcrypt` 前先只读预检邮箱挑战/恢复码有效性，防止伪造请求占满全局 `bcrypt` 并发信号量；通行密钥成功登录后同步解除 TOTP 连续失败锁定。
+- 新增 `012_login_challenges_user_id.sql` 为已登录用户的待办登录/绑定挑战记录 `user_id`，确保注销与凭据吊销时精确清理。
+- 统一管理端只读接口（`ListClients`、`GetClient`、`ListForReview`）的管理员邮箱域准入校验，补充管理员创建/编辑 RP 的 `Purpose`/`Contact` 长度上限，域名 DNS 核验后增加 30 分钟凭据领取有效期，`DisableUser` 联动暂停名下活跃 RP，`isRedirectHostAllowed` 统一忽略主机名大小写。
+- SMTP 邮件正文统一规范化为 RFC 5321/5322 `CRLF`；`SendBindEmail` 将目标邮箱限流移至会话认证之后并改用不区分大小写判重，写库前校验流程剩余有效期；加固 Nginx 单段压缩 IPv6 `/64` 限流映射与 OIDC 元数据 429 JSON 分流；`demo-oidc-rp` 登出表单补充请求体大小限制。
+
 ## [v1.1.0-rc.10] - 2026-12-10
 
 ### 新增与优化

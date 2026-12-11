@@ -128,7 +128,6 @@ type SessionResult struct {
 	Subject           string
 	Username          string
 	IsAdmin           bool
-	IsDemo            bool
 	SetupOnly         bool
 	AuthTime          int64
 	ExpiresAt         int64

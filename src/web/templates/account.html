@@ -2,7 +2,7 @@
 <div class="space-y-6">
   <header class="space-y-3">
     <h1 class="page-title">我的账户</h1>
-    <p class="muted">{{.Username}}{{if .IsDemo}} · 演示账号{{end}}</p>
+    <p class="muted">{{.Username}}</p>
     <nav class="button-row" aria-label="账户页面导航">
       <a class="link" href="#account-security">账号安全</a>
       <a class="link" href="#account-consents">已授权站点</a>
@@ -13,19 +13,18 @@
   <section class="panel space-y-3" aria-labelledby="account-security">
     <h2 class="section-title" id="account-security">账号安全</h2>
     <div class="button-row">
-      {{if not .IsDemo}}<a class="btn btn-primary" href="/account/password">修改密码</a>{{end}}
+      <a class="btn btn-primary" href="/account/password">修改密码</a>
       <a class="btn btn-secondary" href="/account/login-methods#totp">动态验证码</a>
       <a class="btn btn-secondary" href="/account/login-methods#passkeys">通行密钥</a>
-      {{if not .IsDemo}}<a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>{{end}}
+      <a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>
       <a class="btn btn-secondary" href="/account/email">管理邮箱</a>
     </div>
   </section>
 
   <section class="panel space-y-4" aria-labelledby="account-info">
     <h2 class="section-title" id="account-info">账户信息</h2>
-    {{if .IsDemo}}<p class="muted">此演示账号的用户名和密码由运维管理。</p>{{end}}
     <dl class="details-grid">
-      <div><dt>用户名</dt><dd>{{.Username}}{{if not .IsDemo}} <a class="link" href="/account/username">修改</a>{{end}}</dd></div>
+      <div><dt>用户名</dt><dd>{{.Username}} <a class="link" href="/account/username">修改</a></dd></div>
       <div>
         <dt>用户 ID</dt>
         <dd class="copy-row" data-copy-group>
@@ -35,7 +34,7 @@
         </dd>
       </div>
       <div><dt>已验证邮箱</dt><dd>{{if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
-      <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else if .IsDemo}}演示账号{{else}}普通用户{{end}}</dd></div>
+      <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
       {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
     </dl>
   </section>

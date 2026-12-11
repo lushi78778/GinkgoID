@@ -134,6 +134,16 @@ func (s *Store) InsertLoginRecoveryCode(ctx context.Context, userID int64, hash 
 	return err
 }
 
+// HasLoginRecoveryCode 只读检查账号是否持有指定摘要的恢复码，用于避免在无效请求上消耗 bcrypt 并发槽位。
+func (s *Store) HasLoginRecoveryCode(ctx context.Context, userID int64, hash [32]byte) (bool, error) {
+	var exists int
+	err := s.exec.QueryRowContext(ctx, `SELECT 1 FROM login_recovery_codes WHERE user_id = ? AND code_hash = ?`, userID, hash[:]).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // UseLoginRecoveryCode 删除与账号匹配的一次性恢复码。
 func (s *Store) UseLoginRecoveryCode(ctx context.Context, userID int64, hash [32]byte) error {
 	result, err := s.exec.ExecContext(ctx, `DELETE FROM login_recovery_codes WHERE user_id = ? AND code_hash = ?`, userID, hash[:])
@@ -151,10 +161,16 @@ func (s *Store) ClearUserLoginMethods(ctx context.Context, userID int64) error {
 	return s.DeleteLoginRecoveryCodes(ctx, userID)
 }
 
-// InsertLoginChallenge 保存有时限且绑定用途的登录挑战。
-func (s *Store) InsertLoginChallenge(ctx context.Context, id, scope [32]byte, purpose string, payload []byte, expires int64) error {
-	_, err := s.exec.ExecContext(ctx, `INSERT INTO login_challenges(id_hash, scope_hash, purpose, payload, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		id[:], scope[:], purpose, payload, expires)
+// InsertLoginChallenge 保存有时限且绑定用途的登录挑战；已登录用户发起的挑战记录 userID 以便吊销/注销时清理。
+func (s *Store) InsertLoginChallenge(ctx context.Context, id, scope [32]byte, purpose string, payload []byte, expires int64, userID *int64) error {
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO login_challenges(id_hash, scope_hash, purpose, payload, expires_at, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		id[:], scope[:], purpose, payload, expires, userID)
+	return err
+}
+
+// DeleteLoginChallengesByUserID 清理指定账号尚未消费的登录/绑定挑战。
+func (s *Store) DeleteLoginChallengesByUserID(ctx context.Context, userID int64) error {
+	_, err := s.exec.ExecContext(ctx, `DELETE FROM login_challenges WHERE user_id = ?`, userID)
 	return err
 }
 

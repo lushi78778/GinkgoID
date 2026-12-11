@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,16 +49,23 @@ func (j *Journal) Append(ctx context.Context, entry model.PrivacyJournalEntry) e
 	}
 	line = append(line, '\n')
 
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("打开处置日志: %w", err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = flockRetry(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := flockRetry(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("获取处置日志排他锁: %w", err)
+	}
+	// 若上次崩溃在文件末尾遗留了无换行符的半行残片，先截断修复再追加，防止新记录拼接损坏 JSONL。
+	if err := truncateIncompleteTail(f); err != nil {
+		return fmt.Errorf("清理处置日志尾部残片: %w", err)
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return fmt.Errorf("定位处置日志末尾: %w", err)
 	}
 	if _, err := f.Write(line); err != nil {
 		return fmt.Errorf("写入处置记录: %w", err)
@@ -71,6 +79,50 @@ func (j *Journal) Append(ctx context.Context, entry model.PrivacyJournalEntry) e
 	return nil
 }
 
+// truncateIncompleteTail 在持有排他锁时检查并截断文件末尾缺少换行符的不完整残片。
+func truncateIncompleteTail(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	if size == 0 {
+		return nil
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], size-1); err != nil {
+		return err
+	}
+	if last[0] == '\n' {
+		return nil
+	}
+	// 向前扫描找到最后一个 '\n'，将之后的不完整残片截断。
+	data, err := io.ReadAll(io.NewSectionReader(f, 0, size))
+	if err != nil {
+		return err
+	}
+	cut := int64(0)
+	for i := len(data) - 1; i >= 0; i-- {
+		if data[i] == '\n' {
+			cut = int64(i + 1)
+			break
+		}
+	}
+	if err := f.Truncate(cut); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+func flockRetry(fd, how int) error {
+	for {
+		err := syscall.Flock(fd, how)
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
 // ReadAll 在共享 flock 下按写入顺序读取全部处置记录，日志缺失时返回错误。
 func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, error) {
 	if err := ctx.Err(); err != nil {
@@ -81,14 +133,14 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 		return nil, fmt.Errorf("读取处置日志: %w", err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = flockRetry(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+	if err := flockRetry(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		return nil, fmt.Errorf("获取处置日志共享锁: %w", err)
 	}
 
-	data, err := os.ReadFile(j.path)
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, fmt.Errorf("读取处置日志内容: %w", err)
 	}

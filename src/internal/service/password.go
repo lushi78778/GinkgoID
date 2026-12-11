@@ -28,9 +28,6 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 	if err != nil {
 		return err
 	}
-	if user.IsDemo {
-		return ErrDemoCredentialsLocked
-	}
 	if err := rt.checkRateLimit(ctx, "password-change-account", strconv.FormatInt(user.ID, 10), 10, rt.opts.LoginWindowSec); err != nil {
 		return err
 	}
@@ -61,9 +58,6 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 		fresh, err := tx.UserAuthByID(ctx, current.ID)
 		if err != nil {
 			return err
-		}
-		if fresh.IsDemo {
-			return ErrDemoCredentialsLocked
 		}
 		if !bytes.Equal(fresh.PasswordHash, auth.PasswordHash) {
 			return ErrInvalidCredentials

@@ -16,6 +16,11 @@ type MaintenanceService struct {
 	rt *sharedRuntime
 }
 
+// Ping 检查底层存储是否可响应只读探活，供 /readyz 健康检查使用。
+func (s *MaintenanceService) Ping(ctx context.Context) error {
+	return s.rt.root.Ping(ctx)
+}
+
 // ResetRateLimits 清空应用中的所有固定窗口计数。
 func (s *MaintenanceService) ResetRateLimits(ctx context.Context) (int64, error) {
 	return s.rt.root.ResetRateLimits(ctx)

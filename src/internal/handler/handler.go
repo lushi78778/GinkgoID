@@ -527,11 +527,37 @@ func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID str
 	if !ok {
 		return "", false
 	}
-	delete(h.onceSecrets, handle)
-	if now.After(entry.expiresAt) || entry.sessionID != sessionID || entry.clientID != clientID {
+	if now.After(entry.expiresAt) {
+		delete(h.onceSecrets, handle)
 		return "", false
 	}
+	if entry.sessionID != sessionID || entry.clientID != clientID {
+		return "", false
+	}
+	delete(h.onceSecrets, handle)
 	return entry.clientSecret, true
+}
+
+// Healthz 响应进程存活探针。
+func (h *Handler) Healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+// Readyz 响应就绪探针并执行轻量只读数据库 Ping。
+func (h *Handler) Readyz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if err := h.cfg.Services.Maintenance.Ping(r.Context()); err != nil {
+		h.logger.Error("就绪检查失败", "err", err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("not ready\n"))
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
 }
 
 func (h *Handler) writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMode bool, recoveryURL string) bool {
@@ -554,6 +580,7 @@ func (h *Handler) writeRateLimitOrBusy(w http.ResponseWriter, err error, jsonMod
 		if jsonMode {
 			writeJSON(w, http.StatusServiceUnavailable, true, map[string]string{"error": "temporarily_unavailable"})
 		} else {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "服务繁忙，请稍后重试", http.StatusServiceUnavailable)
 		}
 		return true

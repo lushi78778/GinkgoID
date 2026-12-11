@@ -38,11 +38,19 @@ func main() {
 
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("缺少子命令（支持 serve、admin、user、maintenance）")
+		return errors.New("缺少子命令（支持 serve、healthcheck、admin、user、maintenance）")
 	}
 	switch args[0] {
 	case "serve":
+		if len(args) > 1 {
+			return fmt.Errorf("serve 不接受多余参数: %v", args[1:])
+		}
 		return runServe(ctx, lookup)
+	case "healthcheck":
+		if len(args) > 1 {
+			return fmt.Errorf("healthcheck 不接受多余参数: %v", args[1:])
+		}
+		return runHealthcheck(ctx, lookup)
 	case "admin":
 		return runAdminCLI(ctx, args[1:], lookup, stdin, stdout)
 	case "user":
@@ -52,6 +60,31 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 	default:
 		return fmt.Errorf("未知子命令 %q", args[0])
 	}
+}
+
+func runHealthcheck(ctx context.Context, lookup func(string) (string, bool)) error {
+	addr := ":8080"
+	if v, ok := lookup("GINKGOID_LISTEN_ADDR"); ok && strings.TrimSpace(v) != "" {
+		addr = strings.TrimSpace(v)
+	}
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(hctx, http.MethodGet, "http://"+addr+"/readyz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("健康检查请求失败: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("健康检查返回状态码 %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func runServe(parentCtx context.Context, lookup func(string) (string, bool)) error {
@@ -96,7 +129,9 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 		return err
 	}
 	defer func() {
-		_ = st.Close(context.Background())
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer closeCancel()
+		_ = st.Close(closeCtx)
 	}()
 
 	sqliteVer, err := st.SQLiteVersion(parentCtx)
@@ -186,9 +221,9 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 	go func() {
 		defer close(cleanupDone)
 		runOnce := func() {
-			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			if err := svcs.Maintenance.RunCleanup(cctx); err != nil {
+			if err := svcs.Maintenance.RunCleanup(cctx); err != nil && !errors.Is(err, context.Canceled) {
 				logger.Error("周期清理失败", "err", err)
 			}
 		}
@@ -272,12 +307,6 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 	if len(args) == 0 {
 		return errors.New("admin 需要子命令（bootstrap 或 transfer）")
 	}
-	st, svcs, err := openCLIServices(ctx, lookup)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close(context.Background()) }()
-
 	switch args[0] {
 	case "bootstrap":
 		fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)
@@ -286,6 +315,9 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("admin bootstrap 不接受多余参数: %v", fs.Args())
+		}
 		if !*pwStdin {
 			return errors.New("必须指定 --password-stdin 以避免密码进入命令参数")
 		}
@@ -293,6 +325,11 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 		if err != nil {
 			return err
 		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.BootstrapAdmin(ctx, service.BootstrapInput{Username: *username, Password: pw}); err != nil {
 			return err
 		}
@@ -307,6 +344,14 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("admin transfer 不接受多余参数: %v", fs.Args())
+		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.TransferAdmin(ctx, service.TransferAdminInput{
 			FromSubject: *fromSub,
 			ToSubject:   *toSub,
@@ -324,14 +369,8 @@ func runAdminCLI(ctx context.Context, args []string, lookup func(string) (string
 
 func runUserCLI(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("user 需要子命令（create、set-type、reset-password、revoke-sessions、disable、revoke-rp 或 delete）")
+		return errors.New("user 需要子命令（create、reset-password、revoke-sessions、disable、revoke-rp 或 delete）")
 	}
-	st, svcs, err := openCLIServices(ctx, lookup)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close(context.Background()) }()
-
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("user create", flag.ContinueOnError)
@@ -340,6 +379,9 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user create 不接受多余参数: %v", fs.Args())
+		}
 		if !*pwStdin {
 			return errors.New("必须指定 --password-stdin")
 		}
@@ -347,27 +389,16 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err != nil {
 			return err
 		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		sub, err := svcs.Account.CreateUser(ctx, service.CreateUserInput{Username: *username, Password: pw})
 		if err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(stdout, "账户创建成功，subject=%s（用户须验证邮箱后正式使用）。\n", sub)
-		return nil
-
-	case "set-type":
-		fs := flag.NewFlagSet("user set-type", flag.ContinueOnError)
-		username := fs.String("username", "", "要变更类型的现有用户名")
-		kind := fs.String("type", "", "账号类型：user 或 demo")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		if *kind != "user" && *kind != "demo" {
-			return errors.New("必须指定 --type user 或 --type demo")
-		}
-		if err := svcs.Account.SetDemoAccount(ctx, *username, *kind == "demo"); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(stdout, "账号类型已设置为 %s。\n", *kind)
 		return nil
 
 	case "reset-password":
@@ -377,6 +408,9 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user reset-password 不接受多余参数: %v", fs.Args())
+		}
 		if !*pwStdin {
 			return errors.New("必须指定 --password-stdin")
 		}
@@ -384,6 +418,11 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err != nil {
 			return err
 		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.ResetPassword(ctx, *username, pw); err != nil {
 			return err
 		}
@@ -396,6 +435,14 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user revoke-sessions 不接受多余参数: %v", fs.Args())
+		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.RevokeUserSessions(ctx, *username); err != nil {
 			return err
 		}
@@ -408,6 +455,14 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user disable 不接受多余参数: %v", fs.Args())
+		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.DisableUser(ctx, *username); err != nil {
 			return err
 		}
@@ -422,9 +477,17 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user revoke-rp 不接受多余参数: %v", fs.Args())
+		}
 		if *subject == "" || *clientID == "" || *reqID == "" {
 			return errors.New("必须同时提供 --subject、--client-id 与 --request-id")
 		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Authorization.RevokeClientConsent(ctx, service.RevokeConsentInput{
 			Subject:   *subject,
 			ClientID:  *clientID,
@@ -442,6 +505,14 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("user delete 不接受多余参数: %v", fs.Args())
+		}
+		st, svcs, err := openCLIServices(ctx, lookup)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close(context.Background()) }()
 		if err := svcs.Account.DeleteUser(ctx, service.DeleteUserInput{
 			Subject:   *subject,
 			RequestID: *reqID,
@@ -529,7 +600,7 @@ func readPasswordStdin(r io.Reader) (string, error) {
 }
 
 func loadSigningKeys(privPath, extraDir string) (*rsa.PrivateKey, oidc.JWKS, error) {
-	privData, err := os.ReadFile(privPath)
+	privData, err := config.ReadSecretFile(privPath)
 	if err != nil {
 		return nil, oidc.JWKS{}, fmt.Errorf("读取签名私钥: %w", err)
 	}

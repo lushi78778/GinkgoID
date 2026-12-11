@@ -414,6 +414,7 @@ func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		if err := r.ParseForm(); err != nil {
 			d.render(w, http.StatusBadRequest, nil, "表单格式无效。", "")
 			return

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
@@ -915,7 +916,7 @@ func (s *AuthorizationService) isRedirectHostAllowed(rawURI string) bool {
 	if err != nil {
 		return false
 	}
-	return slices.Contains(s.rt.opts.RPRedirectHosts, u.Hostname())
+	return slices.Contains(s.rt.opts.RPRedirectHosts, strings.ToLower(u.Hostname()))
 }
 
 func flowNeedsReauth(flow model.AuthorizationRequest, sess model.Session, now int64) bool {

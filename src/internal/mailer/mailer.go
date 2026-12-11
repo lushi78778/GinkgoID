@@ -198,7 +198,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		time.Now().UTC().Format(time.RFC1123Z),
 		buildMessageID(m.from),
 		mime.QEncoding.Encode("utf-8", msg.Subject),
-		msg.Body,
+		normalizeCRLF(msg.Body),
 	)
 	if _, err := w.Write([]byte(payload)); err != nil {
 		return fmt.Errorf("写入邮件正文: %w", err)
@@ -224,4 +224,11 @@ func buildMessageID(from string) string {
 
 func hasHeaderBreak(s string) bool {
 	return strings.ContainsAny(s, "\r\n")
+}
+
+// normalizeCRLF 将正文中的所有换行（\r\n、\r、\n）规范化为 RFC 5321/5322 要求的 CRLF。
+func normalizeCRLF(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.ReplaceAll(s, "\n", "\r\n")
 }

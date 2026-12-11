@@ -167,3 +167,25 @@ func TestLoadPrivacyKeyRing_Validation(t *testing.T) {
 		t.Error("active 版本缺失应报错")
 	}
 }
+
+func TestReadSecretFilePermissions(t *testing.T) {
+	dir := t.TempDir()
+	insecure := filepath.Join(dir, "world-readable.key")
+	if err := os.WriteFile(insecure, []byte("secret-value-012345678901234567890123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(insecure, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSecretFile(insecure); err == nil || !strings.Contains(err.Error(), "权限过宽") {
+		t.Fatalf("应拒绝其他用户可读的密钥文件，实际: %v", err)
+	}
+
+	secure := filepath.Join(dir, "owner-only.key")
+	if err := os.WriteFile(secure, []byte("secret-value-012345678901234567890123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSecretFile(secure); err != nil {
+		t.Fatalf("0600 密钥文件应允许读取: %v", err)
+	}
+}

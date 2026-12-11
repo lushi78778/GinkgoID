@@ -73,3 +73,43 @@ func TestJournal_AppendAndPending(t *testing.T) {
 		t.Fatalf("末尾不完整残片不应阻断 ReadAll: len=%d err=%v", len(entries), err)
 	}
 }
+
+// TestJournal_AppendTruncatesIncompleteTail 验证 Append 在追加前会截断末尾崩溃残片，避免损坏 JSONL。
+func TestJournal_AppendTruncatesIncompleteTail(t *testing.T) {
+	ctx := context.Background()
+	logPath := filepath.Join(t.TempDir(), "actions.log")
+	j, err := Open(logPath)
+	if err != nil {
+		t.Fatalf("打开日志失败: %v", err)
+	}
+	first := model.PrivacyJournalEntry{
+		ActionID: "act-1", Action: "delete_user", Status: "completed", OccurredAt: 100,
+	}
+	if err := j.Append(ctx, first); err != nil {
+		t.Fatalf("写入首条记录失败: %v", err)
+	}
+	// 模拟崩溃写入的不完整半行残片（无末尾换行符）。
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"action_id":"truncated`); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	second := model.PrivacyJournalEntry{
+		ActionID: "act-2", Action: "email_rebind", Status: "completed", OccurredAt: 200,
+	}
+	if err := j.Append(ctx, second); err != nil {
+		t.Fatalf("存在尾部残片时追加记录失败: %v", err)
+	}
+	entries, err := j.ReadAll(ctx)
+	if err != nil {
+		t.Fatalf("截断修复后读取日志应成功: %v", err)
+	}
+	if len(entries) != 2 || entries[0].ActionID != "act-1" || entries[1].ActionID != "act-2" {
+		t.Fatalf("读取结果不符合预期: %+v", entries)
+	}
+}

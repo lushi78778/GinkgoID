@@ -78,8 +78,9 @@ func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *store.Store, i
 		if err != nil {
 			return err
 		}
+		uid := user.ID
 		result.PublicOptions = options
-		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "passkey-register", session, now)
+		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "passkey-register", session, now, &uid)
 		return err
 	}
 	if preConsumed == nil {
@@ -148,7 +149,7 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 				return ErrFlowUnavailable
 			}
 		}
-		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, passkeyLoginScope(in, username), "passkey-login", session, now)
+		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, passkeyLoginScope(in, username), "passkey-login", session, now, nil)
 		return err
 	})
 	return result, err

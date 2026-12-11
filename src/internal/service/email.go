@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -122,6 +124,9 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
+		if expiresAt <= txNow {
+			return ErrFlowUnavailable
+		}
 		if err := tx.DeletePendingChallengesForTarget(ctx, browserHash, model.EmailPurposeRegister, addr); err != nil {
 			return err
 		}
@@ -164,17 +169,14 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
 		return SendEmailResult{}, err
 	}
-	if err := s.rt.checkRateLimit(ctx, "email-addr", s.rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec); err != nil {
-		return SendEmailResult{}, err
-	}
 
 	now := s.rt.nowUnix()
 	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
 	if err != nil {
 		return SendEmailResult{}, err
 	}
-	if user.IsDemo {
-		return SendEmailResult{}, ErrDemoCredentialsLocked
+	if err := s.rt.checkRateLimit(ctx, "email-addr", s.rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec); err != nil {
+		return SendEmailResult{}, err
 	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, user.ID)
 	if err != nil {
@@ -215,7 +217,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return SendEmailResult{}, err
 	}
-	if currentAddr == addr {
+	if strings.EqualFold(currentAddr, addr) {
 		return SendEmailResult{}, ErrInvalidInput
 	}
 
@@ -248,6 +250,9 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
+		if expiresAt <= txNow {
+			return ErrFlowUnavailable
+		}
 		if err := tx.DeletePendingChallengesForTarget(ctx, browserHash, model.EmailPurposeBind, addr); err != nil {
 			return err
 		}
@@ -305,9 +310,6 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		txSess, txUser, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
 		if err != nil {
 			return err
-		}
-		if txUser.IsDemo {
-			return ErrDemoCredentialsLocked
 		}
 		ch, err := tx.EmailChallengeByHash(ctx, chHash)
 		if errors.Is(err, store.ErrNotFound) {
@@ -431,8 +433,10 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		return false, ErrInvalidInput
 	}
 	if journalEntry != nil && s.rt.opts.Journal != nil {
-		// 仅在数据库换绑事务已提交后再落盘独立处置日志，避免事务回滚后启动重放误删现网仍有效的旧邮箱。
-		if err := s.rt.opts.Journal.Append(ctx, *journalEntry); err != nil {
+		// 仅在数据库换绑事务已提交后再落盘独立处置日志，并使用脱离请求取消的独立超时上下文，避免客户端断连导致静默丢失记录。
+		jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := s.rt.opts.Journal.Append(jctx, *journalEntry); err != nil {
 			s.rt.opts.Logger.Error("写入邮箱换绑处置日志失败", "action_id", journalEntry.ActionID, "err", err)
 		}
 	}

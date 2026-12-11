@@ -58,7 +58,18 @@ func run(args []string) error {
 			}
 			continue
 		}
-		cmd := exec.Command("go", append([]string{"test", "-overlay", overlayPath, "./..."}, args...)...)
+		goArgs := append([]string{"test", "-overlay", overlayPath}, args...)
+		hasPkg := false
+		for _, a := range args {
+			if !strings.HasPrefix(a, "-") {
+				hasPkg = true
+				break
+			}
+		}
+		if !hasPkg {
+			goArgs = append(goArgs, "./...")
+		}
+		cmd := exec.Command("go", goArgs...)
 		cmd.Dir = filepath.Join(root, module)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {

@@ -104,6 +104,7 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 		h.writeApplicationError(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/account/apps/credentials/"+url.PathEscape(clientID)+"?once="+url.QueryEscape(once), http.StatusSeeOther)
 }
 

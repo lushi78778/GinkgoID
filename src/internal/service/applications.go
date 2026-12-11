@@ -44,12 +44,8 @@ func (s *ApplicationService) ListMine(ctx context.Context, session, browser stri
 
 // ListForReview 返回管理员有权审核的接入申请，不包含任何客户端密钥。
 func (s *ApplicationService) ListForReview(ctx context.Context, actor AdminActor) ([]model.ClientApplication, error) {
-	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, actor.SessionCredential, actor.BrowserCredential, s.rt.nowUnix(), false)
-	if err != nil {
+	if _, _, err := s.rt.verifyAdminInTx(ctx, s.rt.root, actor, s.rt.nowUnix()); err != nil {
 		return nil, err
-	}
-	if !user.IsAdmin {
-		return nil, ErrForbidden
 	}
 	return s.rt.root.ListClientApplications(ctx, nil)
 }
@@ -262,6 +258,11 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 			return ErrApplicationState
 		}
 		if in.Action == "claim" {
+			// DNS 核验通过后须在 30 分钟内领取凭据，防止域名过期转手后凭陈旧核验记录签发客户端。
+			const dnsVerifyClaimTTL = 30 * 60
+			if app.DNSVerifiedAt == nil || now-*app.DNSVerifiedAt > dnsVerifyClaimTTL {
+				return ErrDomainUnverified
+			}
 			result, err = s.claim(ctx, tx, app, now)
 			if err == nil {
 				s.rt.opts.Logger.Info("审计: 开发者启用应用并领取凭据", "user_id", user.ID, "application_id", app.ID, "client_id", result.Client.ClientID, "domain", app.Domain)

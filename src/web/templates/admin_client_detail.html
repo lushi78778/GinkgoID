@@ -20,8 +20,8 @@
       <label class="field sm:col-span-2">回调 URI（每行一条）
         <textarea name="redirect_uris" rows="4" autocapitalize="none" spellcheck="false" required>{{.RedirectURIsText}}</textarea>
       </label>
-      <label class="field">用途说明 <input type="text" name="purpose" value="{{.Client.Purpose}}"></label>
-      <label class="field">联系渠道 <input type="text" name="contact" value="{{.Client.Contact}}"></label>
+      <label class="field">用途说明 <input type="text" name="purpose" value="{{.Client.Purpose}}" maxlength="512"></label>
+      <label class="field">联系渠道 <input type="text" name="contact" value="{{.Client.Contact}}" maxlength="256"></label>
       <label class="field sm:col-span-2">隐私规则链接 <input type="url" name="privacy_policy_url" value="{{.Client.PrivacyPolicyURL}}" autocapitalize="none" spellcheck="false"></label>
       <label class="field sm:col-span-2">附加允许邮箱域（逗号分隔）
         <input type="text" name="allowed_email_domains" value="{{.AllowedDomainsText}}" autocapitalize="none" spellcheck="false">

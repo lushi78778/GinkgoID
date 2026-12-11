@@ -19,12 +19,8 @@ type ClientService struct {
 // ListClients 检查管理员会话并列出全部 RP 的公开配置。
 func (s *ClientService) ListClients(ctx context.Context, actor AdminActor) ([]ClientView, error) {
 	now := s.rt.nowUnix()
-	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, actor.SessionCredential, actor.BrowserCredential, now, false)
-	if err != nil {
+	if _, _, err := s.rt.verifyAdminInTx(ctx, s.rt.root, actor, now); err != nil {
 		return nil, err
-	}
-	if !user.IsAdmin {
-		return nil, ErrForbidden
 	}
 	clients, err := s.rt.root.ListClients(ctx)
 	if err != nil {
@@ -40,12 +36,8 @@ func (s *ClientService) ListClients(ctx context.Context, actor AdminActor) ([]Cl
 // GetClient 检查管理员会话并读取指定 RP 的公开配置。
 func (s *ClientService) GetClient(ctx context.Context, actor AdminActor, id string) (ClientView, error) {
 	now := s.rt.nowUnix()
-	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, actor.SessionCredential, actor.BrowserCredential, now, false)
-	if err != nil {
+	if _, _, err := s.rt.verifyAdminInTx(ctx, s.rt.root, actor, now); err != nil {
 		return ClientView{}, err
-	}
-	if !user.IsAdmin {
-		return ClientView{}, ErrForbidden
 	}
 	c, err := s.rt.root.ClientByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -60,7 +52,9 @@ func (s *ClientService) GetClient(ctx context.Context, actor AdminActor, id stri
 // CreateClient 校验管理员会话、回调清单与告知字段后登记 RP，明文 secret 仅随当次返回值交付。
 func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in ClientInput) (ClientCreated, error) {
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 128 {
+	purpose := strings.TrimSpace(in.Purpose)
+	contact := strings.TrimSpace(in.Contact)
+	if name == "" || len(name) > 128 || len(purpose) > 512 || len(contact) > 256 {
 		return ClientCreated{}, ErrInvalidInput
 	}
 	if err := model.ValidateRedirectURIs(in.RedirectURIs, s.rt.opts.RPRedirectHosts); err != nil {
@@ -193,6 +187,9 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 		}
 		if in.Purpose != nil {
 			trimmed := strings.TrimSpace(*in.Purpose)
+			if len(trimmed) > 512 {
+				return ErrInvalidInput
+			}
 			if trimmed != c.Purpose {
 				c.Purpose = trimmed
 				noticeChanged = true
@@ -200,6 +197,9 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 		}
 		if in.Contact != nil {
 			trimmed := strings.TrimSpace(*in.Contact)
+			if len(trimmed) > 256 {
+				return ErrInvalidInput
+			}
 			if trimmed != c.Contact {
 				c.Contact = trimmed
 				noticeChanged = true

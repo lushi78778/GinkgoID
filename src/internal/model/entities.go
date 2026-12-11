@@ -68,7 +68,6 @@ type User struct {
 	Username        string
 	PasswordHash    []byte
 	IsAdmin         bool
-	IsDemo          bool
 	TermsVersion    string
 	TermsAcceptedAt int64
 	DisabledAt      *int64

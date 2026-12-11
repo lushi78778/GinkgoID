@@ -90,10 +90,6 @@ func (h *Handler) LoginMethodsPost(w http.ResponseWriter, r *http.Request) {
 			"验证码不匹配。请核对验证器中的账号和时间，再输入最新的验证码。")
 		return
 	}
-	if errors.Is(err, service.ErrDemoCredentialsLocked) {
-		h.rejectDemoSettings(w, true)
-		return
-	}
 	if errors.Is(err, service.ErrForbidden) {
 		h.renderAccountLoginMethods(w, r, http.StatusForbidden, session, browser, service.LoginMethodResult{},
 			"管理员账号不支持启用动态验证码，请使用密码或通行密钥。")
@@ -158,7 +154,7 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 	}
 	h.renderPage(w, status, "account_login_methods.html", csp, map[string]any{
 		"Title": "登录方式", "CSRF": computeCSRF(session, "POST", loginMethodsPath),
-		"IsDemo": settings.IsDemo, "TOTP": settings.TOTP, "Passkeys": keys, "RecoveryCount": settings.RecoveryCount,
+		"TOTP": settings.TOTP, "Passkeys": keys, "RecoveryCount": settings.RecoveryCount,
 		"PasskeyScript": true, "Result": result, "Error": message, "TOTPQR": qrImage,
 	})
 }

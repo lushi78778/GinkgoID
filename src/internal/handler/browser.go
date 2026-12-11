@@ -54,17 +54,24 @@ func (h *Handler) BrowserInit(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf [1]byte
 	if n, err := r.Body.Read(buf[:]); n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "invalid_request", http.StatusBadRequest)
 		return
 	}
 	existing, _ := singleCookieValue(r, cookieBrowser)
-	rlKey, _ := h.extractRateLimitKey(r)
+	rlKey, err := h.extractRateLimitKey(r)
+	if err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "invalid_request", http.StatusBadRequest)
+		return
+	}
 	res, err := h.cfg.Services.Session.EnsureBrowserWithRateLimit(r.Context(), existing, rlKey)
 	if err != nil {
 		if h.writeRateLimitOrBusy(w, err, true, "") {
 			return
 		}
 		h.logger.Error("初始化浏览器关联失败", "err", err)
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "temporarily_unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -469,6 +476,7 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		}
 		h.setHostCookie(w, name, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, registrationPage(tx, formID, res.Challenge), http.StatusSeeOther)
 }
 
@@ -698,7 +706,6 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"Username":   sess.Username,
 		"Subject":    sess.Subject,
 		"IsAdmin":    sess.IsAdmin,
-		"IsDemo":     sess.IsDemo,
 		"Email":      emailView,
 		"CreatedAt":  localTime(createdAt),
 		"LatestAt":   localTime(activity.Latest.At),
@@ -749,16 +756,17 @@ func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
-		case errors.Is(err, service.ErrDemoCredentialsLocked):
-			h.renderLocalError(w, http.StatusForbidden, "demo_credentials_locked", err.Error())
 		case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
 			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
 		case errors.Is(err, service.ErrUsernameUnavailable):
 			h.renderLocalError(w, http.StatusConflict, "username_unavailable", "用户名已被占用或不可用")
 		case errors.Is(err, service.ErrConsentChanged):
 			h.renderLocalError(w, http.StatusConflict, "consent_changed", "表单已过时，请刷新账户页重试")
-		default:
+		case errors.Is(err, service.ErrInvalidInput):
 			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "用户名格式不合法")
+		default:
+			h.logger.Error("修改用户名失败", "err", err)
+			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法修改用户名")
 		}
 		return
 	}
@@ -923,8 +931,11 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 				h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
 			case errors.Is(err, service.ErrMailerUnavailable):
 				h.renderLocalError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "邮件发送服务暂不可用")
-			default:
+			case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed), errors.Is(err, service.ErrFlowUnavailable):
 				h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱地址或请求不合法")
+			default:
+				h.logger.Error("发送绑定邮箱验证码失败", "err", err)
+				h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法发送邮箱验证码")
 			}
 			return
 		}
@@ -932,6 +943,7 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 		if tx != "" {
 			dest += "&tx=" + url.QueryEscape(tx)
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, dest, http.StatusSeeOther)
 
 	case "confirm":
@@ -952,8 +964,11 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case errors.Is(err, service.ErrUnauthenticated):
 				h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效")
-			default:
+			case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed), errors.Is(err, service.ErrFlowUnavailable):
 				h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱验证码或挑战无效")
+			default:
+				h.logger.Error("确认绑定邮箱失败", "err", err)
+				h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法确认邮箱绑定")
 			}
 			return
 		}

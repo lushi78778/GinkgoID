@@ -80,7 +80,6 @@
     </form>
     </details>
   </section>
-  {{if not .IsDemo}}
   <section class="panel space-y-4">
     <h2 class="section-title" id="recovery-codes-settings">恢复码</h2>
     {{if .Result.RecoveryCodes}}
@@ -102,6 +101,5 @@
       </form>
     {{end}}
   </section>
-  {{end}}
 </div>
 {{end}}

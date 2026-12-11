@@ -12,6 +12,10 @@ const maxRequestTargetBytes = 8 << 10 // 8 KiB，见技术文档 §6。
 func New(h *handler.Handler) http.Handler {
 	mux := http.NewServeMux()
 
+	// 健康检查端点。
+	mux.HandleFunc("GET /healthz", h.Healthz)
+	mux.HandleFunc("GET /readyz", h.Readyz)
+
 	// 公开元数据端点。
 	mux.HandleFunc("GET /.well-known/openid-configuration", h.Discovery)
 	mux.HandleFunc("GET /jwks.json", h.JWKS)
@@ -80,6 +84,8 @@ func New(h *handler.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 
 		if len(r.RequestURI) > maxRequestTargetBytes || len(r.URL.String()) > maxRequestTargetBytes {
 			http.Error(w, "request URI too long", http.StatusRequestURITooLong)
