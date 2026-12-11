@@ -61,8 +61,41 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 		t.Fatalf("错误验证码留下了可重放的处置，err=%v", err)
 	}
 	in.Code = code
+	journalFailure := errors.New("处置卷写入失败")
+	account.rt.opts.Journal = failingJournal{JournalPort: journal, status: "pending", err: journalFailure}
+	if _, err := env.svcs.Email.ConfirmBindEmail(ctx, in); !errors.Is(err, journalFailure) {
+		t.Fatalf("处置意图写入失败时应回滚换绑，实际 %v", err)
+	}
+	if _, err := env.svcs.Session.ResolveSession(ctx, session, browser, false); err != nil {
+		t.Fatalf("回滚换绑不应撤销旧会话: %v", err)
+	}
+	account.rt.opts.Journal = failingJournal{JournalPort: journal, status: "completed", err: journalFailure}
 	if changed, err := env.svcs.Email.ConfirmBindEmail(ctx, in); err != nil || !changed {
-		t.Fatalf("换绑失败，err=%v", err)
+		t.Fatalf("处置意图已持久化后应允许换绑提交，err=%v", err)
+	}
+	account.rt.opts.Journal = journal
+	if entries, err := journal.Pending(ctx); err != nil || len(entries) != 1 || entries[0].Action != "email_rebind" {
+		t.Fatalf("完成标记失败后应保留换绑意图: %v, %v", entries, err)
+	}
+	// 旧绑定仍在时，常规启动不能把数据库提交前的崩溃误判为成功换绑。
+	startupCopy := backupForRestoreTest(t, snapshotA)
+	startupDB, err := store.Open(ctx, startupCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer startupDB.Close(ctx)
+	startup, err := NewServices(ctx, startupDB, account.rt.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := startup.Maintenance.RunStartupChecks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if binding, err := startupDB.UserEmailByUserID(ctx, owner.ID); err != nil || binding.Address == newAddress {
+		t.Fatalf("普通启动应保留未换绑的原地址: %v, %v", binding, err)
+	}
+	if entries, err := journal.Pending(ctx); err != nil || len(entries) != 1 {
+		t.Fatalf("原绑定仍在时应保留恢复所需意图: %v, %v", entries, err)
 	}
 
 	newSession, err := account.Login(ctx, LoginInput{
@@ -127,6 +160,19 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failingJournal struct {
+	JournalPort
+	status string
+	err    error
+}
+
+func (j failingJournal) Append(ctx context.Context, entry model.PrivacyJournalEntry) error {
+	if entry.Status == j.status {
+		return j.err
+	}
+	return j.JournalPort.Append(ctx, entry)
 }
 
 func backupForRestoreTest(t *testing.T, source string) string {

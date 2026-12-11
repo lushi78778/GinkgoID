@@ -2,12 +2,53 @@ package journal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
+
+func TestJournalLockHonorsContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actions.log")
+	j, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	entry := model.PrivacyJournalEntry{ActionID: "action", Action: "user_delete", Status: "pending"}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- j.Append(ctx, entry) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("锁等待应按上下文超时: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待日志锁时没有响应上下文超时")
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(context.Background(), entry); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := j.ReadAll(context.Background()); err != nil || len(rows) != 1 || rows[0] != entry {
+		t.Fatalf("超时后的重试应只写入一条记录: %v, %v", rows, err)
+	}
+}
 
 // TestJournal_AppendAndPending 验证处置日志追加、fsync 与待重放过滤逻辑，见技术文档 §14.3。
 func TestJournal_AppendAndPending(t *testing.T) {

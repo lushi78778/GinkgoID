@@ -109,7 +109,7 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 		needEmail = true
 	case prompts["login"]:
 		needLogin = true
-	case maxAge != nil && (*maxAge == 0 || (now-sess.AuthTime) > *maxAge):
+	case maxAge != nil && (*maxAge == 0 || authAgeExceeded(maxAge, sess.AuthTime, now)):
 		needLogin = true
 	}
 
@@ -148,7 +148,13 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 
 	// 已满足全部认证、邮箱与在线同意且无需离线确认时，直接单事务签发授权码。
 	if !needLogin && !needEmail && !needConsent {
-		code, browserExp, err := s.issueDirectCode(ctx, in, client.ID, onlineScope)
+		code, browserExp, err := s.issueDirectCode(ctx, in, client.ID, onlineScope, maxAge)
+		if errors.Is(err, errAuthorizationReauthRequired) {
+			if prompts["none"] {
+				return redirectErrorStep(in.RedirectURI, in.State, "login_required", "需要用户重新认证"), nil
+			}
+			return s.createAuthorizationFlow(ctx, in, client, effectiveScope, maxAge, StepNeedLogin, now)
+		}
 		if errors.Is(err, ErrConsentChanged) {
 			if prompts["none"] {
 				return redirectErrorStep(in.RedirectURI, in.State, "consent_required", "需要用户授权同意"), nil
@@ -328,12 +334,25 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 	var browserExp int64
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
-		current, txUser, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
+		current, txUser, txBrowser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
 		if errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrEmailRequired) {
 			return ErrFlowUnavailable
 		}
 		if err != nil {
 			return err
+		}
+		freshFlow, err := tx.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrFlowUnavailable
+			}
+			return err
+		}
+		if freshFlow.FinishedAt != nil || freshFlow.ExpiresAt <= txNow || freshFlow.BrowserID == nil || *freshFlow.BrowserID != txBrowser.ID {
+			return ErrFlowUnavailable
+		}
+		if flowNeedsReauth(freshFlow, current, txNow) {
+			return errAuthorizationReauthRequired
 		}
 		txClient, err := tx.ClientByID(ctx, client.ID)
 		if errors.Is(err, store.ErrNotFound) || txClient.DisabledAt != nil ||
@@ -381,9 +400,12 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 			}
 		}
 		browserExp = txNow + model.BrowserCookieTTL
-		_, err = tx.TouchBrowser(ctx, browser.ID, browserExp)
+		_, err = tx.TouchBrowser(ctx, txBrowser.ID, browserExp)
 		return err
 	})
+	if errors.Is(err, errAuthorizationReauthRequired) {
+		return interaction(StepNeedLogin, "login_required", "需要用户重新认证")
+	}
 	if err != nil {
 		return AuthorizationStep{}, err
 	}
@@ -783,7 +805,9 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 	})
 }
 
-func (s *AuthorizationService) issueDirectCode(ctx context.Context, in AuthorizationInput, clientID, scope string) (string, int64, error) {
+var errAuthorizationReauthRequired = errors.New("签发授权码前需要重新认证")
+
+func (s *AuthorizationService) issueDirectCode(ctx context.Context, in AuthorizationInput, clientID, scope string, maxAge *int64) (string, int64, error) {
 	rawCode, err := s.rt.randBase64URL(32)
 	if err != nil {
 		return "", 0, err
@@ -806,6 +830,9 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, in Authoriza
 		sess, user, browser, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 		if err != nil {
 			return err
+		}
+		if authAgeExceeded(maxAge, sess.AuthTime, now) {
+			return errAuthorizationReauthRequired
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
 			return err
@@ -925,7 +952,11 @@ func flowNeedsReauth(flow model.AuthorizationRequest, sess model.Session, now in
 	if needReauth && (flow.ReauthSessionID == nil || *flow.ReauthSessionID != sess.ID) {
 		return true
 	}
-	return flow.MaxAge != nil && *flow.MaxAge > 0 && (now-sess.AuthTime) > *flow.MaxAge
+	return authAgeExceeded(flow.MaxAge, sess.AuthTime, now)
+}
+
+func authAgeExceeded(maxAge *int64, authTime, now int64) bool {
+	return maxAge != nil && *maxAge > 0 && now-authTime > *maxAge
 }
 
 func redirectOrigin(rawURI string) string {

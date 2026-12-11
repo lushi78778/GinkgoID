@@ -22,6 +22,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/handler"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/router"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
@@ -42,10 +43,11 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 	}
 	switch args[0] {
 	case "serve":
-		if len(args) > 1 {
-			return fmt.Errorf("serve 不接受多余参数: %v", args[1:])
+		validation := len(args) == 2 && args[1] == "--restore-validation"
+		if len(args) > 1 && !validation {
+			return fmt.Errorf("serve 参数无效: %v", args[1:])
 		}
-		return runServe(ctx, lookup)
+		return runServe(ctx, lookup, validation)
 	case "healthcheck":
 		if len(args) > 1 {
 			return fmt.Errorf("healthcheck 不接受多余参数: %v", args[1:])
@@ -87,7 +89,7 @@ func runHealthcheck(ctx context.Context, lookup func(string) (string, bool)) err
 	return nil
 }
 
-func runServe(parentCtx context.Context, lookup func(string) (string, bool)) error {
+func runServe(parentCtx context.Context, lookup func(string) (string, bool), restoreValidation bool) error {
 	cfg, err := config.Load(lookup, true)
 	if err != nil {
 		return fmt.Errorf("加载配置: %w", err)
@@ -142,6 +144,19 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool)) err
 
 	if err := st.Migrate(parentCtx, time.Now().UTC().Unix()); err != nil {
 		return err
+	}
+	pendingReview, err := st.RestoreReviewPending(parentCtx)
+	if err != nil {
+		return fmt.Errorf("检查恢复验收状态: %w", err)
+	}
+	if pendingReview && !restoreValidation {
+		return errors.New("恢复库尚待验收，请保持入口隔离并按恢复手册验证后运行 maintenance confirm-restore")
+	}
+	if restoreValidation {
+		if !pendingReview {
+			return errors.New("当前数据库没有待验收的恢复记录")
+		}
+		logger.Warn("正在运行恢复验收实例，请保持生产入口隔离")
 	}
 
 	svcs, err := service.NewServices(parentCtx, st, service.Options{
@@ -532,11 +547,11 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 		return errors.New("maintenance 需要子命令")
 	}
 	switch args[0] {
-	case "restore-backup", "invalidate-credentials", "migrate-test-subject", "reset-rate-limits":
+	case "restore-backup", "confirm-restore", "invalidate-credentials", "migrate-test-subject", "reset-rate-limits":
 	default:
 		return fmt.Errorf("未知 maintenance 子命令 %q", args[0])
 	}
-	var username string
+	var username, reviewID string
 	if args[0] == "migrate-test-subject" {
 		fs := flag.NewFlagSet("maintenance migrate-test-subject", flag.ContinueOnError)
 		fs.StringVar(&username, "username", "", "待迁移的既有测试账号用户名")
@@ -545,6 +560,15 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 		}
 		if username == "" || fs.NArg() != 0 {
 			return errors.New("请用 --username 指定一个已有测试账号")
+		}
+	} else if args[0] == "confirm-restore" {
+		fs := flag.NewFlagSet("maintenance confirm-restore", flag.ContinueOnError)
+		fs.StringVar(&reviewID, "review-id", "", "已完成的隔离恢复验收记录编号")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if reviewID == "" || len(reviewID) > 128 || !model.IsValidNQCHAR(reviewID) || fs.NArg() != 0 {
+			return errors.New("请用 --review-id 指定无空白的恢复验收记录编号，最长 128 字节")
 		}
 	} else if len(args) != 1 {
 		return fmt.Errorf("%s 不接收参数", args[0])
@@ -566,7 +590,18 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 		if err := svcs.Maintenance.RestoreBackup(ctx); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(stdout, "备份完整性检查、隐私处置重放和全量凭据失效已完成。")
+		_, _ = fmt.Fprintln(stdout, "数据库恢复处置已完成。请保持入口隔离，完成核对和实际验证后运行 maintenance confirm-restore --review-id <验收记录编号>。")
+		return nil
+	}
+	if args[0] == "confirm-restore" {
+		n, err := st.ConfirmRestoreReview(ctx, reviewID, time.Now().UTC().Unix())
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("没有待确认的恢复记录，或已用其他验收编号确认")
+		}
+		_, _ = fmt.Fprintln(stdout, "已登记恢复验收记录。请停止验收实例，再按恢复手册启动常规服务。")
 		return nil
 	}
 	if args[0] == "migrate-test-subject" {

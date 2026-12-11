@@ -488,6 +488,43 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 	var tok2 service.TokenResult
 	_ = json.Unmarshal(recRef1.Body.Bytes(), &tok2)
+	t.Run("令牌撤销复核客户端归属", func(t *testing.T) {
+		other := httptest.NewRequest(http.MethodPost, "https://id.example.org/admin/api/clients", strings.NewReader(createJSON))
+		other.Header.Set("Origin", "https://id.example.org")
+		other.Header.Set("Content-Type", "application/json")
+		other.Header.Set("X-CSRF-Token", apiCSRF)
+		created := doReq(other, jar)
+		otherRP := rpResp
+		if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &otherRP) != nil || otherRP.ClientID == rpResp.ClientID {
+			t.Fatalf("创建第二个 RP 失败: %d", created.Code)
+		}
+		revoke := func(cid, secret, token string) int {
+			form := url.Values{"token": {token}}
+			req := httptest.NewRequest(http.MethodPost, "https://id.example.org/revoke", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.SetBasicAuth(url.QueryEscape(cid), url.QueryEscape(secret))
+			return doReq(req, nil).Code
+		}
+		userInfo := func(access string) int {
+			req := httptest.NewRequest(http.MethodGet, "https://id.example.org/userinfo", nil)
+			req.Header.Set("Authorization", "Bearer "+access)
+			return doReq(req, nil).Code
+		}
+		if got := revoke(rpResp.ClientID, "incorrect-secret", tok1.AccessToken); got != http.StatusUnauthorized {
+			t.Fatalf("无效客户端凭据应返回 401，实际 %d", got)
+		}
+		if got := revoke(otherRP.ClientID, otherRP.ClientSecret, tok1.AccessToken); got != http.StatusOK || userInfo(tok1.AccessToken) != http.StatusOK {
+			t.Fatalf("其他 RP 撤销请求不能影响原令牌，实际 %d", got)
+		}
+		for range 2 {
+			if got := revoke(rpResp.ClientID, rpResp.ClientSecret, tok1.AccessToken); got != http.StatusOK {
+				t.Fatalf("所属 RP 的重复撤销应返回 200，实际 %d", got)
+			}
+		}
+		if userInfo(tok1.AccessToken) != http.StatusUnauthorized || userInfo(tok2.AccessToken) != http.StatusOK {
+			t.Fatal("撤销 Access Token 只应影响该令牌")
+		}
+	})
 
 	// 重用已轮换的 tok1.RefreshToken -> 必须 400 invalid_grant 且撤销 tok2。
 	reqReuse := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(refForm1.Encode()))
@@ -639,6 +676,40 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		login.Set("password", "another-valid-password")
 		if rec := postLogin(login); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
 			t.Fatalf("新密码不能登录: %d", rec.Code)
+		}
+	})
+	t.Run("浏览器登出验证来源和旧会话", func(t *testing.T) {
+		page := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+		_, form, found := strings.Cut(page.Body.String(), `action="/logout"`)
+		if !found {
+			t.Fatal("账户页缺少登出表单")
+		}
+		csrf := extractInputValue(t, strings.SplitN(form, "</form>", 2)[0], "csrf")
+		post := func(origin, token string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "https://id.example.org/logout", strings.NewReader(url.Values{"csrf": {token}}.Encode()))
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			return doReq(req, jar)
+		}
+		if post("https://other.example.org", csrf).Code != http.StatusForbidden ||
+			post("https://id.example.org", "incorrect-csrf").Code != http.StatusForbidden {
+			t.Fatal("登出应拒绝跨源请求和错误的 CSRF 值")
+		}
+		oldCookies := cookieJar{}
+		for name, cookie := range jar {
+			oldCookies[name] = cookie
+		}
+		if rec := post("https://id.example.org", csrf); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Fatalf("合法登出应返回登录页: %d", rec.Code)
+		}
+		if len(jar) >= len(oldCookies) {
+			t.Fatal("登出响应应删除会话 Cookie")
+		}
+		if got := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), oldCookies).Code; got != http.StatusSeeOther {
+			t.Fatalf("旧 Cookie 应被重定向到登录页，实际 %d", got)
+		}
+		if got := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), userJar).Code; got != http.StatusOK {
+			t.Fatalf("另一浏览器不应被登出，实际 %d", got)
 		}
 	})
 }

@@ -1,0 +1,12 @@
+# 轮换时与 compose.yaml 一起使用。额外目录只存放 SPKI 公钥。
+services:
+  ginkgoid:
+    environment:
+      GINKGOID_JWKS_EXTRA_DIR: /run/ginkgoid/jwks-extra
+    volumes:
+      - type: bind
+        source: "${GINKGOID_JWKS_EXTRA_HOST_DIR:-./secrets/jwks-extra}"
+        target: /run/ginkgoid/jwks-extra
+        read_only: true
+        bind:
+          create_host_path: false

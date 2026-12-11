@@ -14,6 +14,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/config"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
@@ -318,6 +319,21 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("第二次换码失败: %v", err)
 	}
+	// 请求仍须满足回调和 PKCE 绑定，才能触发对派生凭据的撤销。
+	for _, binding := range []struct{ redirect, verifier string }{
+		{"https://notes.example.org/different", verifier},
+		{"https://notes.example.org/callback", "aBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"},
+	} {
+		if _, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+			ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret, Code: step3.Code,
+			RedirectURI: binding.redirect, CodeVerifier: binding.verifier,
+		}); !errors.Is(err, ErrInvalidGrant) {
+			t.Fatalf("绑定不符的重放应拒绝，实际 %v", err)
+		}
+		if _, err := env.svcs.Token.UserInfo(ctx, tok3.AccessToken); err != nil {
+			t.Fatalf("绑定不符的重放撤销了派生凭据: %v", err)
+		}
+	}
 	// 重放已消费的 step3.Code。
 	if _, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
 		ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret,
@@ -328,6 +344,67 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 	}
 	if _, err := env.svcs.Token.UserInfo(ctx, tok3.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
 		t.Fatalf("授权码重放后派生 Access Token 必须失效，实际 err=%v", err)
+	}
+}
+
+func TestAuthorizationRechecksMaxAgeAtCodeIssue(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, rp := env.setupVerifiedAdminAndRP(t)
+	auth := env.svcs.Authorization
+	_, user, _, err := auth.rt.verifyActiveSessionInTx(ctx, env.st, session, browser, env.clock.Now().Unix(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := env.clock.Now().Unix()
+	if _, err := env.st.UpsertConsent(ctx, model.Consent{
+		UserID: user.ID, ClientID: rp.Client.ClientID, Scope: "openid",
+		NoticeVersion: rp.Client.NoticeVersion, PolicyVersion: auth.rt.opts.PrivacyPolicyVersion, GrantedAt: &now,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []bool{false, true} {
+		for _, prompt := range []string{"", "none"} {
+			in := AuthorizationInput{
+				ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+				Scope: "openid", CodeChallenge: oidc.ComputeS256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+				CodeChallengeMethod: "S256", State: "state", Nonce: "nonce", MaxAge: "1", Prompt: prompt,
+				SessionCredential: session, BrowserCredential: browser, DeferSessionCheck: resume,
+			}
+			var step AuthorizationStep
+			if resume {
+				step, err = auth.StartAuthorization(ctx, in)
+				if err != nil || step.Kind != StepResume {
+					t.Fatalf("应建立待续接流程: %+v, %v", step, err)
+				}
+			}
+			// 请求进入时刚好满足 max_age，进入写事务时已超出一秒。
+			first := true
+			auth.rt.opts.Clock = func() time.Time {
+				if first {
+					first = false
+					return time.Unix(now+1, 0)
+				}
+				return time.Unix(now+2, 0)
+			}
+			if resume {
+				step, err = auth.AdvanceAuthorization(ctx, FlowInput{
+					Tx: step.Tx, FlowCookie: step.FlowCookie, SessionCredential: session, BrowserCredential: browser,
+				})
+			} else {
+				step, err = auth.StartAuthorization(ctx, in)
+			}
+			auth.rt.opts.Clock = env.clock.Now
+			if err != nil || step.Code != "" {
+				t.Fatalf("超出 max_age，不能签发授权码: %+v, %v", step, err)
+			}
+			if prompt == "none" && (step.Kind != StepRedirectError || step.ErrorCode != "login_required") {
+				t.Fatalf("静默请求应返回 login_required: %+v", step)
+			}
+			if prompt == "" && step.Kind != StepNeedLogin {
+				t.Fatalf("交互请求应要求重新登录: %+v", step)
+			}
+		}
 	}
 }
 
@@ -415,9 +492,36 @@ func TestSessionService_BrowserLogoutCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 浏览器 A 执行显式登出。
+	// 让第二个授权码的兑换与登出竞争。无论提交顺序如何，登出后均不可使用派生凭据。
+	stepRace, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		State: "race-state", Nonce: "race-nonce", SessionCredential: adminSess, BrowserCredential: browserA,
+	})
+	if err != nil || stepRace.Kind != StepRedirectCode {
+		t.Fatalf("并发测试准备授权码失败: %+v, %v", stepRace, err)
+	}
+	type exchangeResult struct {
+		tok TokenResult
+		err error
+	}
+	exchanged := make(chan exchangeResult, 1)
+	go func() {
+		tok, err := env.svcs.Token.ExchangeCode(ctx, CodeInput{
+			ClientID: rp.Client.ClientID, ClientSecret: rp.ClientSecret, Code: stepRace.Code,
+			RedirectURI: "https://notes.example.org/callback", CodeVerifier: verifier,
+		})
+		exchanged <- exchangeResult{tok, err}
+	}()
 	if err := env.svcs.Session.Logout(ctx, LogoutInput{BrowserCredential: browserA, ExpectedGen: 0}); err != nil {
 		t.Fatalf("浏览器 A 登出失败: %v", err)
+	}
+	if result := <-exchanged; result.err == nil {
+		if _, err := env.svcs.Token.UserInfo(ctx, result.tok.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
+			t.Fatalf("并发签发的令牌在登出后应失效: %v", err)
+		}
+	} else if !errors.Is(result.err, ErrInvalidGrant) {
+		t.Fatalf("登出先提交时，应拒绝兑换授权码: %v", result.err)
 	}
 	if _, err := env.svcs.Token.UserInfo(ctx, tokA.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
 		t.Fatalf("浏览器 A 登出后其派生 Access Token 必须失效，实际 err=%v", err)

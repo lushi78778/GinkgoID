@@ -341,6 +341,30 @@ func (s *Store) Cleanup(ctx context.Context, limits model.CleanupLimits) error {
 	return nil
 }
 
+// RequireRestoreReview 为本次备份恢复清除旧验收结论并登记待验收状态。
+func (s *Store) RequireRestoreReview(ctx context.Context, now int64) error {
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO restore_review(id, restored_at) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET restored_at = excluded.restored_at, reviewed_at = NULL, review_id = NULL`, now)
+	return err
+}
+
+// RestoreReviewPending 返回当前数据库是否仍待完成恢复验收。
+func (s *Store) RestoreReviewPending(ctx context.Context) (bool, error) {
+	var pending bool
+	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM restore_review WHERE reviewed_at IS NULL)`).Scan(&pending)
+	return pending, err
+}
+
+// ConfirmRestoreReview 记录运维人员已完成验收的记录编号，同编号重试保留首次确认时间。
+func (s *Store) ConfirmRestoreReview(ctx context.Context, reviewID string, now int64) (int64, error) {
+	res, err := s.exec.ExecContext(ctx, `UPDATE restore_review SET reviewed_at = COALESCE(reviewed_at, ?), review_id = ?
+		WHERE id = 1 AND (reviewed_at IS NULL OR review_id = ?)`, now, reviewID, reviewID)
+	if err != nil {
+		return 0, err
+	}
+	return singleRowConditional(res)
+}
+
 // InvalidateAllCredentials 执行备份恢复后的全量凭据失效处置，见技术文档 §14.3。
 func (s *Store) InvalidateAllCredentials(ctx context.Context, now int64) error {
 	stmts := []struct {

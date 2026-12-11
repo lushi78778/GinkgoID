@@ -133,7 +133,10 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 		if err := tx.ClearRestoredLoginMethods(ctx); err != nil {
 			return err
 		}
-		return tx.InvalidateAllCredentials(ctx, now)
+		if err := tx.InvalidateAllCredentials(ctx, now); err != nil {
+			return err
+		}
+		return tx.RequireRestoreReview(ctx, now)
 	}); err != nil {
 		return err
 	}
@@ -157,17 +160,39 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 		return err
 	}
 	for _, entry := range pending {
+		finished := true
 		if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 			idx, err := s.buildSubjectIndex(ctx, tx, []model.PrivacyJournalEntry{entry})
 			if err != nil {
 				return err
 			}
+			if entry.Action == "email_rebind" {
+				// 普通启动只核对换绑是否提交。原绑定仍在时保留待办，供隔离恢复保守处置。
+				bindingID, err := journalBindingID(entry)
+				if err != nil {
+					return err
+				}
+				userID, _, err := idx.lookup(entry)
+				if err != nil {
+					return err
+				}
+				if userID != 0 {
+					current, err := tx.UserEmailByUserID(ctx, userID)
+					if err != nil && !errors.Is(err, store.ErrNotFound) {
+						return err
+					}
+					finished = err != nil || bindingID != current.BindingID
+				}
+				return nil
+			}
 			return s.applyJournalEntry(ctx, tx, entry, idx, s.rt.nowUnix(), false)
 		}); err != nil {
 			return err
 		}
-		if err := s.completeJournalEntry(ctx, entry); err != nil {
-			return err
+		if finished {
+			if err := s.completeJournalEntry(ctx, entry); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -179,6 +204,23 @@ func (s *MaintenanceService) completeJournalEntry(ctx context.Context, entry mod
 }
 
 type subjectMACIndex map[string]map[[32]byte]int64
+
+func (idx subjectMACIndex) lookup(entry model.PrivacyJournalEntry) (int64, [32]byte, error) {
+	decoded, err := hex.DecodeString(entry.SubjectMAC)
+	if err != nil || len(decoded) != 32 {
+		return 0, [32]byte{}, fmt.Errorf("处置日志 subject_mac 非法: action_id=%s", entry.ActionID)
+	}
+	mac := [32]byte(decoded)
+	return idx[entry.KeyVersion][mac], mac, nil
+}
+
+func journalBindingID(entry model.PrivacyJournalEntry) ([16]byte, error) {
+	decoded, err := hex.DecodeString(entry.BindingID)
+	if err != nil || len(decoded) != 16 {
+		return [16]byte{}, fmt.Errorf("处置日志 binding_id 非法: action_id=%s", entry.ActionID)
+	}
+	return [16]byte(decoded), nil
+}
 
 func (s *MaintenanceService) buildSubjectIndex(ctx context.Context, tx *store.Store, entries []model.PrivacyJournalEntry) (subjectMACIndex, error) {
 	versions := make(map[string][]byte)
@@ -209,25 +251,20 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.St
 	if _, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]; !ok {
 		return fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
 	}
-	wantBytes, err := hex.DecodeString(entry.SubjectMAC)
-	if err != nil || len(wantBytes) != 32 {
-		return fmt.Errorf("处置日志 subject_mac 非法: action_id=%s", entry.ActionID)
+	userID, wantMAC, err := idx.lookup(entry)
+	if err != nil {
+		return err
 	}
-	var wantMAC [32]byte
-	copy(wantMAC[:], wantBytes)
-	userID := idx[entry.KeyVersion][wantMAC]
 
 	switch entry.Action {
 	case "email_rebind":
-		var bindingID [16]byte
-		decoded, err := hex.DecodeString(entry.BindingID)
-		if err != nil || len(decoded) != len(bindingID) {
-			return fmt.Errorf("处置日志 binding_id 非法: action_id=%s", entry.ActionID)
+		bindingID, err := journalBindingID(entry)
+		if err != nil {
+			return err
 		}
 		if userID == 0 {
 			return nil
 		}
-		copy(bindingID[:], decoded)
 		n, err := tx.DeleteUserEmailByBinding(ctx, userID, bindingID)
 		if err != nil || n == 0 {
 			return err

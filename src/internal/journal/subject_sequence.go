@@ -23,7 +23,7 @@ func (j *Journal) ReadSubjectNumber(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	defer lock.Close()
-	if err := flockRetry(int(lock.Fd()), syscall.LOCK_SH); err != nil {
+	if err := lockFile(ctx, lock, syscall.LOCK_SH); err != nil {
 		return 0, err
 	}
 	data, err := os.ReadFile(path)
@@ -50,7 +50,7 @@ func (j *Journal) ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int
 		return 0, err
 	}
 	defer lock.Close()
-	if err := flockRetry(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockFile(ctx, lock, syscall.LOCK_EX); err != nil {
 		return 0, err
 	}
 	if err := ctx.Err(); err != nil {

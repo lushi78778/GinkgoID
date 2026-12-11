@@ -417,12 +417,16 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			journalEntry = &model.PrivacyJournalEntry{
 				ActionID:   "email_rebind:" + actionID,
 				Action:     "email_rebind",
-				Status:     "completed",
+				Status:     "pending",
 				KeyVersion: subVer,
 				SubjectMAC: subMAC,
 				BindingID:  hex.EncodeToString(curBindingBytes),
 				OccurredAt: txNow,
 			}
+			// 先持久化旧绑定的处置意图。日志不可写时，换绑与验证码消费一起回滚。
+			jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return s.rt.opts.Journal.Append(jctx, *journalEntry)
 		}
 		return nil
 	})
@@ -433,11 +437,12 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		return false, ErrInvalidInput
 	}
 	if journalEntry != nil && s.rt.opts.Journal != nil {
-		// 仅在数据库换绑事务已提交后再落盘独立处置日志，并使用脱离请求取消的独立超时上下文，避免客户端断连导致静默丢失记录。
+		// 数据库已经提交。即使完成标记暂时写不进去，独立日志也已保留可恢复的意图。
 		jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		journalEntry.Status = "completed"
 		if err := s.rt.opts.Journal.Append(jctx, *journalEntry); err != nil {
-			s.rt.opts.Logger.Error("写入邮箱换绑处置日志失败", "action_id", journalEntry.ActionID, "err", err)
+			s.rt.opts.Logger.Error("写入邮箱换绑完成标记失败", "action_id", journalEntry.ActionID, "err", err)
 		}
 	}
 	return isRebind, nil

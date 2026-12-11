@@ -1882,10 +1882,11 @@ OP 和 Demo 默认分别绑定宿主机回环地址的 8080 与 8081 端口，�
 
 1. 备份记录快照时间、schema 版本、issuer、活动 `kid`、密钥版本和独立处置日志的核对序号。在线使用 SQLite Backup API 或等价命令，离线停服务后保存一致的数据卷。数据库备份与签名/HMAC 等秘密分开加密保存。独立保存并加密备份账号删停和密码重置、用户名变更、邮箱换绑、管理员交接、RP 停用、回调和准入策略变更及密钥轮换的最少核对记录。合规证据按 §18.6 的期限独立归档。还原业务卷时直接使用经核对的最新处置日志和归档。
 2. 隔离外网入口、停止服务和定时任务，在隔离环境恢复并检查 `integrity_check`、`foreign_key_check`、schema 版本、有效的密钥集合及处置日志覆盖范围。按独立记录顺序核对快照后已完成的处置，以及快照前后仍待执行的处置。按 `sub` 核对当前用户名、邮箱绑定和管理员名单、RP 配置和当前 OP 规则。若无法核实账号状态或绑定，先停用账号或隔离邮箱绑定。若无法恢复当前密码状态，受控重置后方可恢复登录。对无法核实的 RP 保持停用。可能回退的 RP secret 必须重新轮换，验证 RP 已切换且旧 secret 无法认证。日志或密钥缺失且无法确认影响范围时保持入口隔离。
-3. 保持入口隔离，在恢复副本上运行 `maintenance restore-backup`。命令读取最新独立处置日志，在一次写事务中检查 SQLite 完整性与外键，重放已办结和待办理的邮箱换绑与注销，并撤销全部 OP 会话和 Access/Refresh Token。保留已消费码、轮换历史及未到期的同意证据，标记全部未消费码失效，清理待办授权、在线同意和邮箱挑战，并递增浏览器登录代数。日志缺失、不可解析或密钥不齐时停止恢复。确认从未生成任何处置记录的部署可以准备空日志文件。命令支持重试，普通启动仍只处理待执行处置。恢复后的浏览器重新登录、RP 重新授权，已签发 JWT 与 RP 本地会话由各 RP 按事件范围处理。
-4. 核对 issuer、当前签名密钥、JWKS 和回调清单。恢复验收同时验证快照中的旧 Cookie、未消费码、Access Token、Refresh Token 和已轮换的 RP secret 均不可用，并确认新登录、换码、UserInfo 正常，再恢复入口。若怀疑签名私钥泄漏，先隔离公开入口，从 JWKS 移除受影响公钥，用独立新密钥恢复签名；逐个 RP 清理旧公钥缓存及受影响的本地会话，确认拒绝旧 `kid` 后再恢复接入。常规轮换的旧公钥保留期仅适用于可信密钥。
+3. 保持入口隔离，在恢复副本上挂载经核对的独立处置日志和发号记录副本，再运行 `maintenance restore-backup`。命令在同一写事务内检查 SQLite 完整性与外键、重放邮箱换绑与注销、撤销 OP 会话和 OAuth 凭据，并把本次恢复标记为待验收。日志缺失、不可解析或密钥不齐时停止恢复。确认从未生成过处置记录的部署可以准备空日志文件。再次运行恢复命令会重新要求验收。
+4. 保持外网入口隔离，用 `serve --restore-validation` 启动验收实例。通过隔离的 HTTPS 入口核对 issuer、签名密钥、JWKS 与回调清单，验证旧 Cookie、未消费码、Access Token、Refresh Token 和已轮换的 RP secret 均失效，确认新登录、换码与 UserInfo 正常。已签发的 JWT 和 RP 本地会话按影响范围由各 RP 处理。把步骤 2 的独立变更记录核对结果和验证证据归入同一验收记录。停止验收实例后，执行 `maintenance confirm-restore --review-id <验收记录编号>` 登记该记录，再以常规 `serve` 启动，最后恢复入口。确认命令记录运维结论，具体检查由验收人员完成。
+5. 若怀疑签名私钥泄漏，隔离公开入口，从 JWKS 移除受影响公钥并用独立新密钥恢复签名。逐个 RP 清理旧公钥缓存及受影响的本地会话，确认拒绝旧 `kid` 后再恢复接入。常规轮换的旧公钥保留期仅适用于可信密钥。
 
-邮箱换绑或依法移除邮箱时，核验请求及原绑定后，先由 `src/internal/journal` 获取 `/privacy-state/actions.log` 的排他 `flock`，追加一条单行 JSON `pending` 记录并执行文件与目录 `fsync`，再提交 SQLite 变更，成功后追加同 `action_id` 的 `completed` 记录并 `fsync`。记录包含操作编号、带版本的 subject MAC、失效的 `binding_id`、动作、时间和状态。验证码和当前绑定通过写事务内的复核后，才将待执行记录刷盘。提交后才反馈成功，完成状态写入失败时留下可重放记录。待执行记录在服务启动前核对，运行中发现的异常交由受控重试处理，受影响的旧绑定在处理完成前暂停用于准入。重放先调用 `ListUserIdentities` 扫描匹配 `subject_mac` 解析 `:user_id`，再按不可变的 `binding_id` 移除快照中的旧绑定及有关挑战；其他新绑定继续有效。若业务快照没有已经重新验证的新绑定，账号回到仅可验证邮箱的状态。已经失效的绑定和已注销账号可以重复重放。全量凭据失效仍会更新浏览器代数。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
+邮箱换绑通过写事务内的验证码和原绑定复核后，先向独立处置日志追加 `pending` 并同步刷盘，再提交数据库事务。若待办写入失败，数据库回滚。若提交后追加 `completed` 失败，待办仍可用于恢复。常规启动发现原 `binding_id` 仍有效时保留待办，发现原绑定已不存在时补记完成。隔离恢复会保守地撤下快照中与待办或完成记录匹配的原绑定，避免恢复已失效邮箱。若操作曾中断，由运维核对后引导用户重新验证。更新的 `binding_id` 继续有效。日志记录至少保留到所有可能恢复出旧状态的快照到期。演练记录实际可恢复时间点和耗时。 [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 ```sql
 -- 解析 subject 后仅清理待处置的旧绑定和基于该绑定申请的挑战。
@@ -1950,10 +1951,14 @@ docker compose up -d
 curl --fail --silent --show-error "$GINKGOID_ISSUER/.well-known/openid-configuration"
 # 用浏览器以初始凭据进入邮箱验证。验证并重新登录后，再检查管理入口。
 
-# 常规签名密钥轮换三步：1) 导出下一把 SPKI 公钥挂入 GINKGOID_JWKS_EXTRA_DIR 并重启预发布；
-# 2) 等待超过 JWKS max-age（300 秒）及 RP 缓存窗口后，将旧公钥移入额外公钥目录、替换 signing-key.pem 并重启；
-# 3) 等待超过 ID Token TTL（300 秒）加允许时钟偏差后移除旧公钥文件并重启。
+# 在宿主机准备公钥目录。使用非默认目录时设置 GINKGOID_JWKS_EXTRA_HOST_DIR。
+mkdir -p secrets/jwks-extra
 openssl pkey -in secrets/next-signing-key.pem -pubout -out secrets/jwks-extra/next.pem
+# 预发布下一把公钥并验证 JWKS 同时包含新旧 kid。
+docker compose -f compose.yaml -f compose.jwks.yaml up -d --force-recreate ginkgoid
+# 等待 JWKS 与 RP 缓存窗口。归档旧 SPKI 公钥到额外目录，替换 signing-key.pem，再执行同一重建命令。
+# 重建可重新挂载以原子替换方式更新的私钥文件。确认新旧 token 均可按各自 kid 验签。
+# 旧 ID Token 全部过期并超过允许的时钟偏差后，移除旧 PEM，再重建并核对 JWKS。
 ```
 
 ## 15. 测试策略
@@ -2024,6 +2029,8 @@ go run ./test -race -count=1
 revive -set_exit_status -config revive.toml ./...
 docker compose config --quiet
 ```
+
+OP 的 GitHub Actions 使用 `go run ./test op -race -count=1 -json` 并检查实际存在通过用例。集中存放的 `test/testdata` 由该入口映射到目标包。
 
 - 默认启动时确认自助注册关闭。CLI 创建普通账号和初始管理员，重复初始化应拒绝，未验证邮箱时两类账号均只能进入验证页。验证并重新登录后，普通用户访问管理页得到 403，管理员可以登记 RP。另在开启自助注册的测试配置下确认缺少有效邮件挑战时无法创建账户。验证 RP 管理权限和 8 小时管理员会话有效期。
 - 浏览器对第一个 RP 登录并同意，对第二个 RP 使用同一 OP session，确认在线同意按 RP 各自记录；第二个 RP 带 `prompt=login` 重新验证同一账号密码时，确认第一个 RP 已获得的 Access/Refresh Token 保持有效，而在 `/account` 一键撤回第一个 RP 授权后其凭据立即失效。分别核对授权回调和 ID Token 的 state/nonce、issuer、audience、kid 及 UserInfo subject。

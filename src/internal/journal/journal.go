@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
@@ -57,7 +58,7 @@ func (j *Journal) Append(ctx context.Context, entry model.PrivacyJournalEntry) e
 		_ = flockRetry(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
-	if err := flockRetry(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockFile(ctx, f, syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("获取处置日志排他锁: %w", err)
 	}
 	// 若上次崩溃在文件末尾遗留了无换行符的半行残片，先截断修复再追加，防止新记录拼接损坏 JSONL。
@@ -123,6 +124,25 @@ func flockRetry(fd, how int) error {
 	}
 }
 
+func lockFile(ctx context.Context, f *os.File, how int) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := flockRetry(int(f.Fd()), how|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // ReadAll 在共享 flock 下按写入顺序读取全部处置记录，日志缺失时返回错误。
 func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, error) {
 	if err := ctx.Err(); err != nil {
@@ -136,7 +156,7 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 		_ = flockRetry(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
-	if err := flockRetry(int(f.Fd()), syscall.LOCK_SH); err != nil {
+	if err := lockFile(ctx, f, syscall.LOCK_SH); err != nil {
 		return nil, fmt.Errorf("获取处置日志共享锁: %w", err)
 	}
 

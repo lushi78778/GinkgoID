@@ -66,7 +66,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 		if err != nil {
 			return err
 		}
-		if grant.ClientID != client.ID {
+		if grant.ClientID != client.ID || grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
 			return ErrInvalidGrant
 		}
 
@@ -82,10 +82,6 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			s.rt.opts.Logger.Warn("检测到已消费授权码重放，已撤销派生凭据", "user_id", grant.UserID, "client_id", client.ID)
 			bizErr = ErrInvalidGrant
 			return nil
-		}
-
-		if grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
-			return ErrInvalidGrant
 		}
 
 		if grant.InvalidatedAt != nil || grant.ExpiresAt <= now || grant.UserDisabledAt != nil ||

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -782,7 +783,9 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 			RequestID:          in.RequestID,
 			OccurredAt:         now,
 		}
-		return s.rt.opts.Journal.Append(ctx, entry)
+		jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return s.rt.opts.Journal.Append(jctx, entry)
 	}); err != nil {
 		return err
 	}
