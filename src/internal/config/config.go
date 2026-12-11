@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -48,12 +48,12 @@ type Config struct {
 	PrivacyStorage       string
 	PrivacyMailDelivery  string
 	PrivacyDistribution  string
-	PrivacyKeysFile      string
+	PrivacyKeys          PrivacyKeyRing
 	PrivacyJournalPath   string
 	ListenAddr           string
 	DBPath               string
-	SigningKeyFile       string
-	JWKSExtraDir         string
+	SigningKeyPEM        []byte
+	JWKSExtraPEMs        [][]byte
 	TrustedProxyCIDRs    []netip.Prefix
 	AllowRegistration    bool
 	EnableOfflineAccess  bool
@@ -70,11 +70,11 @@ type Config struct {
 	SMTPAddr             string
 	SMTPUser             string
 	SMTPFrom             string
-	SMTPPasswordFile     string
-	EmailHMACKeyFile     string
+	SMTPPassword         string
+	EmailHMACKey         []byte
 }
 
-// Load 从环境变量查找函数加载并校验配置；requireServe 为 true 时额外要求服务端必填项（签名私钥与 SMTP）。
+// Load 从配置查找函数加载并校验配置。requireServe 为 true 时额外要求签名及邮件配置。
 func Load(lookup func(string) (string, bool), requireServe bool) (Config, error) {
 	get := func(key, def string) string {
 		if v, ok := lookup(key); ok {
@@ -96,17 +96,12 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		PrivacyStorage:       strings.TrimSpace(get("GINKGOID_PRIVACY_STORAGE", "")),
 		PrivacyMailDelivery:  strings.TrimSpace(get("GINKGOID_PRIVACY_MAIL_DELIVERY", "")),
 		PrivacyDistribution:  strings.TrimSpace(get("GINKGOID_PRIVACY_DISTRIBUTION", "")),
-		PrivacyKeysFile:      get("GINKGOID_PRIVACY_KEYS_FILE", ""),
 		PrivacyJournalPath:   get("GINKGOID_PRIVACY_JOURNAL_PATH", "/privacy-state/actions.log"),
 		ListenAddr:           get("GINKGOID_LISTEN_ADDR", ":8080"),
 		DBPath:               get("GINKGOID_DB_PATH", "/data/ginkgoid.db"),
-		SigningKeyFile:       get("GINKGOID_SIGNING_KEY_FILE", ""),
-		JWKSExtraDir:         get("GINKGOID_JWKS_EXTRA_DIR", ""),
 		SMTPAddr:             get("GINKGOID_SMTP_ADDR", ""),
 		SMTPUser:             get("GINKGOID_SMTP_USER", ""),
 		SMTPFrom:             get("GINKGOID_SMTP_FROM", ""),
-		SMTPPasswordFile:     get("GINKGOID_SMTP_PASSWORD_FILE", ""),
-		EmailHMACKeyFile:     get("GINKGOID_EMAIL_HMAC_KEY_FILE", ""),
 	}
 
 	if cfg.Issuer != "" || requireServe {
@@ -137,9 +132,15 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	if !filepath.IsAbs(cfg.PrivacyJournalPath) {
 		return Config{}, errors.New("GINKGOID_PRIVACY_JOURNAL_PATH 必须为绝对路径")
 	}
-	if cfg.PrivacyKeysFile == "" || !filepath.IsAbs(cfg.PrivacyKeysFile) {
-		return Config{}, errors.New("GINKGOID_PRIVACY_KEYS_FILE 必须为非空绝对路径")
+	privacyJSON := get("GINKGOID_PRIVACY_KEYS_JSON", "")
+	if privacyJSON == "" {
+		return Config{}, errors.New("GINKGOID_PRIVACY_KEYS_JSON 为必填项")
 	}
+	privacyKeys, err := parsePrivacyKeyRing([]byte(privacyJSON))
+	if err != nil {
+		return Config{}, fmt.Errorf("GINKGOID_PRIVACY_KEYS_JSON: %w", err)
+	}
+	cfg.PrivacyKeys = privacyKeys
 	if requireServe {
 		if cfg.PrivacyContactEmail != "" {
 			email, _, err := model.NormalizeEmail(cfg.PrivacyContactEmail)
@@ -148,15 +149,8 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 			}
 			cfg.PrivacyContactEmail = email
 		}
-		if cfg.SigningKeyFile == "" || !filepath.IsAbs(cfg.SigningKeyFile) {
-			return Config{}, errors.New("GINKGOID_SIGNING_KEY_FILE 必须为非空绝对路径")
-		}
-		if cfg.JWKSExtraDir != "" && !filepath.IsAbs(cfg.JWKSExtraDir) {
-			return Config{}, errors.New("GINKGOID_JWKS_EXTRA_DIR 必须为绝对路径")
-		}
 	}
 
-	var err error
 	if cfg.TrustedProxyCIDRs, err = parseCIDRList(get("GINKGOID_TRUSTED_PROXY_CIDRS", "")); err != nil {
 		return Config{}, fmt.Errorf("GINKGOID_TRUSTED_PROXY_CIDRS: %w", err)
 	}
@@ -225,11 +219,28 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		if _, _, err := model.NormalizeEmail(cfg.SMTPFrom); err != nil {
 			return Config{}, fmt.Errorf("GINKGOID_SMTP_FROM: %w", err)
 		}
-		if cfg.SMTPPasswordFile == "" || !filepath.IsAbs(cfg.SMTPPasswordFile) {
-			return Config{}, errors.New("GINKGOID_SMTP_PASSWORD_FILE 必须为非空绝对路径")
+		if cfg.SigningKeyPEM, err = decodeConfigBytes("GINKGOID_SIGNING_KEY_B64", get("GINKGOID_SIGNING_KEY_B64", ""), 1); err != nil {
+			return Config{}, err
 		}
-		if cfg.EmailHMACKeyFile == "" || !filepath.IsAbs(cfg.EmailHMACKeyFile) {
-			return Config{}, errors.New("GINKGOID_EMAIL_HMAC_KEY_FILE 必须为非空绝对路径")
+		if extra := strings.TrimSpace(get("GINKGOID_JWKS_EXTRA_PEMS_B64", "")); extra != "" {
+			for _, encoded := range strings.Split(extra, ",") {
+				pem, err := decodeConfigBytes("GINKGOID_JWKS_EXTRA_PEMS_B64", encoded, 1)
+				if err != nil {
+					return Config{}, err
+				}
+				cfg.JWKSExtraPEMs = append(cfg.JWKSExtraPEMs, pem)
+			}
+		}
+		smtpPassword, err := decodeConfigBytes("GINKGOID_SMTP_PASSWORD_B64", get("GINKGOID_SMTP_PASSWORD_B64", ""), 1)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.SMTPPassword = strings.TrimRight(string(smtpPassword), "\r\n")
+		if cfg.SMTPPassword == "" {
+			return Config{}, errors.New("GINKGOID_SMTP_PASSWORD_B64 解码后必须包含 SMTP 密码")
+		}
+		if cfg.EmailHMACKey, err = decodeConfigBytes("GINKGOID_EMAIL_HMAC_KEY_B64", get("GINKGOID_EMAIL_HMAC_KEY_B64", ""), 32); err != nil {
+			return Config{}, err
 		}
 	}
 
@@ -293,33 +304,13 @@ func ValidateIssuer(raw string) error {
 	return nil
 }
 
-// ReadSecretFile 校验密钥文件为普通文件且不具备其他用户读写执行权限（other bits == 0）后读取内容。
-func ReadSecretFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("密钥路径 %q 必须是普通文件", path)
-	}
-	if info.Mode().Perm()&0o007 != 0 {
-		return nil, fmt.Errorf("密钥文件 %q 权限过宽（%#o），禁止其他用户访问", path, info.Mode().Perm())
-	}
-	return os.ReadFile(path)
-}
-
-// LoadPrivacyKeyRing 从 JSON 文件加载并校验版本化隐私 HMAC 密钥环，每把密钥至少 32 字节。
-func LoadPrivacyKeyRing(path string) (PrivacyKeyRing, error) {
-	data, err := ReadSecretFile(path)
-	if err != nil {
-		return PrivacyKeyRing{}, fmt.Errorf("读取隐私密钥环: %w", err)
-	}
+func parsePrivacyKeyRing(data []byte) (PrivacyKeyRing, error) {
 	var raw struct {
 		Active string            `json:"active"`
 		Keys   map[string]string `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return PrivacyKeyRing{}, fmt.Errorf("解析隐私密钥环 JSON: %w", err)
+		return PrivacyKeyRing{}, errors.New("隐私密钥环 JSON 格式无效")
 	}
 	if raw.Active == "" || len(raw.Keys) == 0 {
 		return PrivacyKeyRing{}, errors.New("隐私密钥环缺少 active 或 keys")
@@ -341,17 +332,12 @@ func LoadPrivacyKeyRing(path string) (PrivacyKeyRing, error) {
 	return PrivacyKeyRing{Active: raw.Active, Keys: keys}, nil
 }
 
-// LoadSecretKeyFile 读取并校验至少 minBytes 字节的密钥文件（仅去除末尾换行，避免截断合法首尾空白）。
-func LoadSecretKeyFile(path string, minBytes int) ([]byte, error) {
-	data, err := ReadSecretFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("读取密钥文件: %w", err)
+func decodeConfigBytes(name, encoded string, minBytes int) ([]byte, error) {
+	data, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(encoded))
+	if err != nil || len(data) < minBytes {
+		return nil, fmt.Errorf("%s 必须为标准 Base64，解码后至少 %d 字节", name, minBytes)
 	}
-	trimmed := strings.TrimRight(string(data), "\r\n")
-	if len(trimmed) < minBytes {
-		return nil, fmt.Errorf("密钥长度不足 %d 字节", minBytes)
-	}
-	return []byte(trimmed), nil
+	return data, nil
 }
 
 // ExtractRateLimitKey 按技术文档 §13.2 提取并归并限流来源标识：

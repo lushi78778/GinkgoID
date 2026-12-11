@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -10,14 +11,14 @@ import (
 
 func baseServeEnv() map[string]string {
 	return map[string]string{
-		"GINKGOID_ISSUER":              "https://id.example.org",
-		"GINKGOID_PRIVACY_KEYS_FILE":   "/run/ginkgoid/privacy-keys.json",
-		"GINKGOID_SIGNING_KEY_FILE":    "/run/ginkgoid/signing-key.pem",
-		"GINKGOID_SMTP_ADDR":           "smtp.example.org:465",
-		"GINKGOID_SMTP_USER":           "noreply@example.org",
-		"GINKGOID_SMTP_FROM":           "noreply@example.org",
-		"GINKGOID_SMTP_PASSWORD_FILE":  "/run/ginkgoid/smtp-password",
-		"GINKGOID_EMAIL_HMAC_KEY_FILE": "/run/ginkgoid/email-hmac-key",
+		"GINKGOID_ISSUER":             "https://id.example.org",
+		"GINKGOID_PRIVACY_KEYS_JSON":  `{"active":"v1","keys":{"v1":"` + strings.Repeat("ab", 32) + `"}}`,
+		"GINKGOID_SIGNING_KEY_B64":    base64.StdEncoding.EncodeToString([]byte("sample-signing-pem")),
+		"GINKGOID_SMTP_ADDR":          "smtp.example.org:465",
+		"GINKGOID_SMTP_USER":          "noreply@example.org",
+		"GINKGOID_SMTP_FROM":          "noreply@example.org",
+		"GINKGOID_SMTP_PASSWORD_B64":  base64.StdEncoding.EncodeToString([]byte("synthetic SMTP password")),
+		"GINKGOID_EMAIL_HMAC_KEY_B64": base64.StdEncoding.EncodeToString(make([]byte, 32)),
 	}
 }
 
@@ -59,6 +60,9 @@ func TestLoad_Validation(t *testing.T) {
 		{"未知SMTP服务商", "GINKGOID_SMTP_PROVIDER", "unknown"},
 		{"自定义SMTP无地址", "GINKGOID_SMTP_ADDR", ""},
 		{"自定义SMTP无用户名", "GINKGOID_SMTP_USER", ""},
+		{"无签名私钥", "GINKGOID_SIGNING_KEY_B64", ""},
+		{"公钥编码错误", "GINKGOID_JWKS_EXTRA_PEMS_B64", "invalid!"},
+		{"邮箱密钥太短", "GINKGOID_EMAIL_HMAC_KEY_B64", "YQ=="},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,15 +147,9 @@ func TestExtractRateLimitKey_ProxyAndUnmap(t *testing.T) {
 	}
 }
 
-// TestLoadPrivacyKeyRing_Validation 验证隐私密钥环的 JSON 解析与长度检查，见技术文档 §14.1。
-func TestLoadPrivacyKeyRing_Validation(t *testing.T) {
-	dir := t.TempDir()
-	goodPath := filepath.Join(dir, "keys.json")
+func TestPrivacyKeyRingValidation(t *testing.T) {
 	hexKey := strings.Repeat("ab", 32)
-	if err := os.WriteFile(goodPath, []byte(`{"active":"v1","keys":{"v1":"`+hexKey+`"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ring, err := LoadPrivacyKeyRing(goodPath)
+	ring, err := parsePrivacyKeyRing([]byte(`{"active":"v1","keys":{"v1":"` + hexKey + `"}}`))
 	if err != nil {
 		t.Fatalf("加载合法密钥环失败: %v", err)
 	}
@@ -159,33 +157,31 @@ func TestLoadPrivacyKeyRing_Validation(t *testing.T) {
 		t.Fatalf("密钥环内容不符: %+v", ring)
 	}
 
-	badPath := filepath.Join(dir, "bad.json")
-	if err := os.WriteFile(badPath, []byte(`{"active":"v2","keys":{"v1":"`+hexKey+`"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadPrivacyKeyRing(badPath); err == nil {
+	if _, err := parsePrivacyKeyRing([]byte(`{"active":"v2","keys":{"v1":"` + hexKey + `"}}`)); err == nil {
 		t.Error("active 版本缺失应报错")
 	}
 }
 
-func TestReadSecretFilePermissions(t *testing.T) {
+func TestReadFilePermissionsAndRedaction(t *testing.T) {
 	dir := t.TempDir()
-	insecure := filepath.Join(dir, "world-readable.key")
-	if err := os.WriteFile(insecure, []byte("secret-value-012345678901234567890123456789"), 0o644); err != nil {
+	path := filepath.Join(dir, ".env")
+	const secret = "fixture-$token#value"
+	if err := os.WriteFile(path, []byte("GINKGOID_SMTP_PASSWORD_B64=YQ==\nTEST_SECRET='"+secret+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(insecure, 0o644); err != nil {
+	if values, err := ReadFile(path); err != nil || values["TEST_SECRET"] != secret || values["GINKGOID_SMTP_PASSWORD_B64"] != "YQ==" {
+		t.Fatalf("单文件配置读取失败: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("INVALID_"+secret), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadSecretFile(insecure); err == nil || !strings.Contains(err.Error(), "权限过宽") {
-		t.Fatalf("应拒绝其他用户可读的密钥文件，实际: %v", err)
+	if _, err := ReadFile(path); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatal("解析错误不得输出配置内容")
 	}
-
-	secure := filepath.Join(dir, "owner-only.key")
-	if err := os.WriteFile(secure, []byte("secret-value-012345678901234567890123456789"), 0o600); err != nil {
+	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadSecretFile(secure); err != nil {
-		t.Fatalf("0600 密钥文件应允许读取: %v", err)
+	if _, err := ReadFile(path); err == nil || !strings.Contains(err.Error(), "其他用户不得访问") {
+		t.Fatalf("应拒绝其他用户可读的配置文件: %v", err)
 	}
 }

@@ -12,3 +12,4 @@ backups/
 coverage.out
 /node_modules/
 /docs/*.local.md
+/demo-oidc-rp/

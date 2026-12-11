@@ -10,3 +10,4 @@
 node_modules/
 test/
 docs/*.local.md
+demo-oidc-rp/

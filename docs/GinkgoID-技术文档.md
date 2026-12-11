@@ -116,9 +116,6 @@ GinkgoID/
 │   └── testdata/
 │       ├── docs/
 │       └── src/
-├── demo-oidc-rp/
-│   ├── src/
-│   └── test/
 ├── deploy/nginx/
 ├── docs/
 ├── go.mod
@@ -1674,7 +1671,7 @@ func VerifyS256(verifier, challenge string) bool {
 }
 ```
 
-入口从 `GINKGOID_SIGNING_KEY_FILE` 读取一个 PKCS#8 私钥，加载时验证 PEM、RSA 长度和可用性，签名失败阻止启动。公钥以 `{"keys":[…]}` 导出，按 kid 去重、排序。私钥文件只读挂载，由运行 UID 读取，日志与容器镜像均无私钥。轮换时先通过 `GINKGOID_JWKS_EXTRA_DIR` 发布下一把 SPKI PEM 公钥，等待 RP 缓存覆盖窗口再切换签名私钥；切换后保留旧公钥至少达到最大 ID Token TTL 加 RP 容许时钟偏差，并核实缓存客户端。RP 应在出现未知 kid 时重新获取 JWKS。〔Core §10.1.1；RFC 7517 §4.5、§5〕
+入口从 `.env` 的 `GINKGOID_SIGNING_KEY_B64` 解码一个 PKCS#8 私钥，加载时验证 PEM、RSA 长度和可用性，签名失败阻止启动。公钥以 `{"keys":[…]}` 导出，按 kid 去重、排序。Compose 只读挂载整份配置，由运行 UID 读取。应用直接解析文件，密码和私钥不经容器环境变量传入。轮换时先通过 `GINKGOID_JWKS_EXTRA_PEMS_B64` 发布下一把 SPKI PEM 公钥，等待 RP 缓存覆盖窗口再切换签名私钥；切换后保留旧公钥至少达到最大 ID Token TTL 加 RP 容许时钟偏差，并核实缓存客户端。RP 应在出现未知 kid 时重新获取 JWKS。〔Core §10.1.1；RFC 7517 §4.5、§5〕
 
 ## 11. 会话与令牌
 
@@ -1723,7 +1720,7 @@ WHERE id = :id AND expires_at < :renew_before
 
 ### 11.3 UserInfo 与浏览器登出
 
-UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户与 RP 是否有效、邮箱准入和 scope。普通会话自然过期后，已有离线授权按本身的期限继续有效。同一账号重新认证时新旧会话归入同一浏览器，旧会话及其派生授权分别按 §6.5 处理。切换账号和 RP 暂停按各自范围撤销。RP 的本地登录状态由 RP 负责复核。Demo 每次加载账号资料时查 UserInfo，活动页面每五秒复核一次。OP 返回授权失效时，Demo 删除本站会话。
+UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户与 RP 是否有效、邮箱准入和 scope。普通会话自然过期后，已有离线授权按本身的期限继续有效。同一账号重新认证时新旧会话归入同一浏览器，旧会话及其派生授权分别按 §6.5 处理。切换账号和 RP 暂停按各自范围撤销。RP 的本地登录状态由 RP 负责复核，示例接入方的复核方式见 [Demo RP 文档](https://github.com/lushi78778/GinkgoID-Demo-OIDC-RP)。
 
 1. **识别浏览器。** 首次进入需要创建会话的 OP 同源页面且缺少关联 Cookie 时，由同源脚本持有 [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) 同源锁，再请求 `POST /browser/init`。请求执行时重新携带最新 Cookie，服务端复用已知关联或原子创建新的关联。第一个响应设置 `__Host-ginkgo_browser` 后，其他页签复用同一关联，再加载登录表单。跨站初始授权 GET 仍可独立发放流程 Cookie。拒绝在缺少有效关联 Cookie 时提交登录。支持的浏览器须可在 HTTPS 下完成跨页签初始化。Cookie 不使用浏览器指纹；清除站点数据、无痕窗口与不同浏览器配置各按实际 Cookie 存储范围处理。
 2. **绑定会话和流程。** 所有会话写入 `browser_id`。浏览器请求中的会话 Cookie 与关联 Cookie 须一致。初始请求已有浏览器关联时写入流程；首次进入同源交互页后，才把未关联流程绑定到经 Cookie 验证的浏览器。创建会话和受影响的流程写入在事务内复核浏览器及表单代数。签码或登录更新关联到期时间时，先提交再发送 Cookie。
@@ -1806,7 +1803,7 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 
 ## 14. 配置与部署
 
-### 14.1 环境变量
+### 14.1 项目配置
 
 | 变量 | 默认值 | 规则 |
 |---|---|---|
@@ -1821,12 +1818,12 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 | `GINKGOID_PRIVACY_STORAGE` | 空 | 核实后的实际托管方、运行数据和备份存放说明。 |
 | `GINKGOID_PRIVACY_MAIL_DELIVERY` | 空 | 核实后的投递服务商、处理数据、处理地点和联系方式。在邮箱提交前和隐私页展示。 |
 | `GINKGOID_PRIVACY_DISTRIBUTION` | 空 | 开启分发后填写经核实的服务商及地域说明。 |
-| `GINKGOID_PRIVACY_KEYS_FILE` | 必填 | 只读版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
+| `GINKGOID_PRIVACY_KEYS_JSON` | 必填 | 单行版本化 JSON 密钥环，包含 `active` 和 `keys`。每项为独立生成的至少 32 随机字节，使用十六进制编码。 |
 | `GINKGOID_PRIVACY_JOURNAL_PATH` | `/privacy-state/actions.log` | 与业务卷分离的追加式 JSONL 处置日志路径，由 `src/internal/journal` 以排他 `flock` 加文件和父目录 `fsync` 访问。只允许本地运维和运行 UID 读写，备份和恢复独立于业务快照。 |
 | `GINKGOID_LISTEN_ADDR` | `:8080` | 容器内 HTTP 监听地址。生产 TLS 由可信入口提供。 |
 | `GINKGOID_DB_PATH` | `/data/ginkgoid.db` | 本地磁盘绝对路径，目录须可写。 |
-| `GINKGOID_SIGNING_KEY_FILE` | 必填 | PEM PKCS#8 RSA 私钥绝对路径，至少 2048 位。 |
-| `GINKGOID_JWKS_EXTRA_DIR` | 空 | 可选目录，启动读取首层 `.pem` SPKI 公钥文件，每文件一把 RSA 公钥。 |
+| `GINKGOID_SIGNING_KEY_B64` | 必填 | PKCS#8 RSA 私钥 PEM 的标准 Base64，至少 2048 位。 |
+| `GINKGOID_JWKS_EXTRA_PEMS_B64` | 空 | 可选。每把 SPKI RSA 公钥的 PEM 分别编码为标准 Base64，再以逗号分隔。 |
 | `GINKGOID_TRUSTED_PROXY_CIDRS` | 空 | 逗号分隔 CIDR。只列出受控代理直接到达应用的 peer 地址。 |
 | `GINKGOID_ALLOW_REGISTRATION` | `false` | 布尔值 `true` 或 `false`，开放前完成 §18.6。 |
 | `GINKGOID_ENABLE_OFFLINE_ACCESS` | `false` | 布尔值 `true` 或 `false`，开启前完成 §15 离线验收。关闭时隐藏相关元数据并按 §14.3 处置旧凭据。 |
@@ -1842,9 +1839,9 @@ UserInfo 通过索引查询校验 Access Token 的期限和撤销状态、账户
 
 ### 14.2 容器文件
 
-OP 与 Demo 的部署参数各自在 [OP `.env.example`](../.env.example) 和 [Demo `.env.example`](../demo-oidc-rp/.env.example)。在各自目录复制成 `.env` 后填写部署值。容器配置见 [OP Compose](../compose.yaml)、[Demo Compose](../demo-oidc-rp/compose.yaml)、[OP Dockerfile](../Dockerfile) 和 [Demo Dockerfile](../demo-oidc-rp/Dockerfile)。
+从 [`.env.example`](../.env.example) 复制 `.env`，填写 OP 部署值。容器配置见 [Compose](../compose.yaml) 和 [Dockerfile](../Dockerfile)。
 
-OP 和 Demo 默认分别绑定宿主机回环地址的 8080 与 8081 端口，由宿主机提供 HTTPS。容器以 UID 10001 运行，仅在独立数据卷写入。OP 密钥从 `GINKGOID_SECRETS_DIR` 所指的目录按文件只读挂载，Demo 只挂载 `OIDC_DEMO_SECRET_PATH` 所指的 Client Secret 文件。两个镜像都从仓库根目录构建，构建上下文通过 `.dockerignore` 排除运行数据和本地秘密。
+OP 默认绑定宿主机回环地址的 8080 端口，由宿主机提供 HTTPS。容器以 UID 10001 运行，数据写入持久卷。Compose 只读挂载根目录的 `.env`，容器通过 `GINKGOID_CONFIG_FILE` 定位它。直接运行命令时默认读取当前目录的 `.env`，也可用该变量指定单个配置文件。属主独占时使用 `0600`，若由宿主机属主维护并授权容器运行组读取，使用 `0640` 并设置相应组。OP 镜像从根目录构建，`.dockerignore` 排除运行数据、本地秘密及独立 Demo 项目。
 
 锁定 `modernc.org/sqlite` 后，以候选二进制在验收库执行 `SELECT sqlite_version()` 并记录结果。使用已修复 WAL-reset 的内核，例如 SQLite 3.51.3 或更新版本，或已核实回移修复的版本。对外分发时明确项目许可并检查实际 Go 依赖及基础镜像的许可证、声明和分发义务。发布记录包含 Go 工具链、依赖锁和基础镜像摘要。 [SQLite WAL-reset 说明](https://www.sqlite.org/wal.html#the_wal_reset_bug) · [Docker 构建上下文](https://docs.docker.com/build/concepts/context/#dockerignore-files)
 
@@ -1856,7 +1853,7 @@ OP 和 Demo 默认分别绑定宿主机回环地址的 8080 与 8081 端口，�
 
 启用 Cloudflare 分发时，回源 TLS 使用 Full (strict)。有登录态的页面、授权回调和令牌接口设为绕过缓存，保留应用的 `Cache-Control: no-store`，对公开静态资源单独配置缓存。Nginx 只在来自可信 Cloudflare 代理时读取 `CF-Connecting-IP`，再覆盖发送给 OP 的 `X-Real-IP`。启用前核对访问处理的地域和适用的告知要求，启用后验证登录、回调和原有 IP 限流。 [回源 TLS](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/) · [缓存控制](https://developers.cloudflare.com/cache/concepts/cache-control/) · [客户端 IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip)
 
-1. 在首次构建前准备构建排除规则、RSA 私钥及隐私密钥环。以下为 Linux Docker Engine 示例。已有部署复用其密钥环和独立处置卷，密钥文件归运行 UID 10001 且只读。
+1. 在首次构建前准备构建排除规则、包含 RSA 私钥和隐私密钥环的私有配置。已有部署逐项迁入原材料，并复用独立处置卷。
 2. 在宿主 HTTPS 入口将 issuer 域名转发至 `127.0.0.1:8080`。按 §13.2 配置入口限流、请求大小和超时，覆盖 `X-Real-IP` 为真实客户端地址，按应用实际看到的 peer 设置精确 CIDR。Docker 端口转发后的 peer 可能是网桥地址。用两个独立来源验证入口及应用限流，并验证客户端自带的来源头被覆盖。发行方始终从配置读取。
 3. CLI `admin bootstrap --username owner --password-stdin` 从 stdin 读取有界的一行密码，只移除行结束符。CLI 执行迁移，以写事务判定管理员尚未存在并创建待验证邮箱的管理员账号。用户名冲突或重复执行时返回冲突。`serve` 可在首位管理员邮箱验证前启动，管理员验证邮箱并重新登录后才可操作管理端。
 4. `serve` 顺序执行配置和密钥校验、WAL 检查与迁移、核对独立处置日志及完成待执行处置、规则版本和离线授权状态校正、模板预解析、路由装配，再启动监听和周期清理。离线能力关闭时，监听前以单事务撤销既有离线授权的 Access/Refresh Token，结束含 `offline_access` 的待办流程并使对应未消费码失效，以防以后重新开启时旧状态恢复。scope 按成员匹配。处置失败则启动失败。读头超时 5 秒、读取 10 秒、写入 20 秒、Idle 60 秒，请求 context 预算 15 秒。SIGTERM 后停止接收请求、取消维护任务，等待 HTTP 排空再关闭 Store。
@@ -1914,56 +1911,22 @@ DELETE FROM email_challenges;
 DELETE FROM consents;
 ```
 
-首次部署时可使用以下命令。
+首次部署时复制 `.env.example` 为 `.env` 并设置文件权限。将 PKCS#8 私钥的 PEM 内容编码为标准 Base64，填入 `GINKGOID_SIGNING_KEY_B64`。在 `GINKGOID_PRIVACY_KEYS_JSON` 填写单行 JSON，密钥值为至少 32 个随机字节的十六进制。SMTP 密码和邮箱验证码 HMAC 密钥编码后填在同一文件，字段见 §18.5。已有部署迁入原始材料，核对原密钥的字节或指纹后再切换。Base64 字段与原凭据同等保密。
 
-```text
-# 首次生成私钥，避免覆盖已经在使用的密钥。
-mkdir -p secrets
-test ! -e secrets/signing-key.pem || exit 1
-ginkgo_key_tmp=$(mktemp)
-chmod 600 "$ginkgo_key_tmp"
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$ginkgo_key_tmp" &&
-  sudo install -o 10001 -g 10001 -m 0400 "$ginkgo_key_tmp" secrets/signing-key.pem
-rm -f "$ginkgo_key_tmp"
-test -f secrets/signing-key.pem || exit 1
-
-# 首次生成隐私密钥环，已有部署复用原来的文件。
-test ! -e secrets/privacy-keys.json || exit 1
-ginkgo_privacy_tmp=$(mktemp)
-ginkgo_privacy_key=$(openssl rand -hex 32) || exit 1
-printf '{"active":"v1","keys":{"v1":"%s"}}\n' "$ginkgo_privacy_key" > "$ginkgo_privacy_tmp"
-unset ginkgo_privacy_key
-sudo install -o 10001 -g 10001 -m 0400 "$ginkgo_privacy_tmp" secrets/privacy-keys.json
-rm -f "$ginkgo_privacy_tmp"
-test -f secrets/privacy-keys.json || exit 1
-
-# 先按 §18.5 准备 SMTP 配置和密钥，再验证 Compose 配置。
-# 将域名替换为已配置 TLS 的真实 issuer。
-export GINKGOID_ISSUER=https://id.example.org
+```sh
 docker compose config --quiet
 docker compose build
 
-# 在 Bash 中输入管理员初始密码，避免将密码放到命令参数和 shell 历史。
+# Bash 中输入管理员初始密码。
 read -r -s -p '管理员密码：' ginkgo_admin_password
 printf '\n'
 printf '%s\n' "$ginkgo_admin_password" |
   docker compose run --rm -T ginkgoid admin bootstrap --username owner --password-stdin
 unset ginkgo_admin_password
-
-# 启动应用，通过外网入口检查 Discovery。
 docker compose up -d
-curl --fail --silent --show-error "$GINKGOID_ISSUER/.well-known/openid-configuration"
-# 用浏览器以初始凭据进入邮箱验证。验证并重新登录后，再检查管理入口。
-
-# 在宿主机准备公钥目录。使用非默认目录时设置 GINKGOID_JWKS_EXTRA_HOST_DIR。
-mkdir -p secrets/jwks-extra
-openssl pkey -in secrets/next-signing-key.pem -pubout -out secrets/jwks-extra/next.pem
-# 预发布下一把公钥并验证 JWKS 同时包含新旧 kid。
-docker compose -f compose.yaml -f compose.jwks.yaml up -d --force-recreate ginkgoid
-# 等待 JWKS 与 RP 缓存窗口。归档旧 SPKI 公钥到额外目录，替换 signing-key.pem，再执行同一重建命令。
-# 重建可重新挂载以原子替换方式更新的私钥文件。确认新旧 token 均可按各自 kid 验签。
-# 旧 ID Token 全部过期并超过允许的时钟偏差后，移除旧 PEM，再重建并核对 JWKS。
 ```
+
+通过已配置 TLS 的入口检查 Discovery，再以初始凭据完成邮箱验证和重新登录。修改 `.env` 后执行 `docker compose up -d --force-recreate ginkgoid`，使容器重新打开配置。正常签名密钥轮换时，先把下一把 SPKI 公钥编码后放入 `GINKGOID_JWKS_EXTRA_PEMS_B64` 并重建。等到 JWKS 和 RP 缓存窗口结束，再替换 `GINKGOID_SIGNING_KEY_B64`，并在额外公钥清单保留旧公钥。确认新旧令牌可用后，待旧令牌过期且超过允许时钟偏差，再移除旧公钥并重建。
 
 ## 15. 测试策略
 
@@ -2026,9 +1989,8 @@ func TestVerifyS256_RFCVector(t *testing.T) {
 
 ```text
 # 在已完成的模块根目录执行质量检查，gofmt 输出须为空。
-gofmt -l src docs test demo-oidc-rp
+gofmt -l src docs test
 go vet ./...
-go -C demo-oidc-rp vet ./...
 go run ./test -race -count=1
 revive -set_exit_status -config revive.toml ./...
 docker compose config --quiet
@@ -2109,20 +2071,20 @@ OP 的 GitHub Actions 使用 `go run ./test op -race -count=1 -json` 并检查�
 
 `azp`、`at_hash`、`c_hash`、`acr`、`amr` 不属于本文首期响应。单受众、Code Flow 且无认证强度扩展时允许省略。〔Core §2、§3.1.3.6、§5.3、§5.4〕
 
-### 17.3 环境变量速查
+### 17.3 配置字段速查
 
 | 目标 | 变量 |
 |---|---|
-| 入口、备案和合规 | `GINKGOID_ISSUER`、`GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER`、`GINKGOID_TERMS_VERSION`、`GINKGOID_PRIVACY_POLICY_VERSION`、`GINKGOID_PRIVACY_KEYS_FILE`、`GINKGOID_PRIVACY_JOURNAL_PATH`、`GINKGOID_LISTEN_ADDR`、`GINKGOID_TRUSTED_PROXY_CIDRS` |
+| 入口、备案和合规 | `GINKGOID_ISSUER`、`GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER`、`GINKGOID_TERMS_VERSION`、`GINKGOID_PRIVACY_POLICY_VERSION`、`GINKGOID_PRIVACY_KEYS_JSON`、`GINKGOID_PRIVACY_JOURNAL_PATH`、`GINKGOID_LISTEN_ADDR`、`GINKGOID_TRUSTED_PROXY_CIDRS` |
 | SQLite | `GINKGOID_DB_PATH` |
-| 私钥与公钥轮换 | `GINKGOID_SIGNING_KEY_FILE`、`GINKGOID_JWKS_EXTRA_DIR` |
+| 私钥与公钥轮换 | `GINKGOID_SIGNING_KEY_B64`、`GINKGOID_JWKS_EXTRA_PEMS_B64` |
 | 注册与认证 | `GINKGOID_ALLOW_REGISTRATION`、`GINKGOID_BCRYPT_COST`、`GINKGOID_BCRYPT_MAX_CONCURRENCY` |
 | 离线授权 | `GINKGOID_ENABLE_OFFLINE_ACCESS` |
 | 邮箱与回调域 | `GINKGOID_EMAIL_MODE`、`GINKGOID_ALLOWED_EMAIL_DOMAINS`、`GINKGOID_RP_REDIRECT_HOSTS`；邮件凭据见 §18.5。 |
 | 限流 | `GINKGOID_REGISTER_LIMIT`、`GINKGOID_REGISTER_WINDOW_SECONDS`、`GINKGOID_LOGIN_LIMIT`、`GINKGOID_LOGIN_WINDOW_SECONDS` |
 | 日志 | `GINKGOID_LOG_LEVEL` |
 
-默认值和校验规则见 [§14.1](#141-环境变量)。
+默认值和校验规则见 [§14.1](#141-项目配置)。
 
 ### 17.4 目录速查
 
@@ -2290,13 +2252,13 @@ Service 内用 `EmailVerificationService` 编排发送与确认，复用基础�
 | `GINKGOID_SMTP_PROVIDER` | 支持 `resend`、`aliyun` 和 `custom`，留空时使用 `custom`。 |
 | `GINKGOID_SMTP_ADDR`、`GINKGOID_SMTP_USER` | `custom` 下必填。使用服务商预设时可留空，也可显式填写。连接使用隐式 TLS，通常使用 465 端口，校验 TLS 证书和服务器名。 |
 | `GINKGOID_SMTP_FROM` | `serve` 必填，填写服务商控制台允许发信的邮件地址。 |
-| `GINKGOID_SMTP_PASSWORD_FILE`、`GINKGOID_EMAIL_HMAC_KEY_FILE` | `serve` 必填，引用独立的只读 Secret 文件。HMAC 密钥为至少 32 随机字节，轮换时使所有未完成的挑战失效。 |
+| `GINKGOID_SMTP_PASSWORD_B64`、`GINKGOID_EMAIL_HMAC_KEY_B64` | `serve` 必填，分别为 SMTP 原密码和邮箱验证码 HMAC 密钥的标准 Base64。HMAC 密钥为至少 32 随机字节，轮换时使所有未完成的挑战失效。 |
 
-部署时在仓库根目录的 `.env` 填写邮件配置，由 `compose.yaml` 加载。默认采用 `verified`，示例中的域名用于替换发信配置和回调主机。先替换地址并配置发信域，准备只读文件 `secrets/smtp-password` 和至少 32 随机字节的 `secrets/email-hmac-key`，其权限沿用签名密钥的运行 UID。验收后才将注册环境变量设为 `true`。
+部署时在仓库根目录的 `.env` 填写邮件配置。默认采用 `verified`。先替换地址并配置发信域，设置 SMTP 密码与邮箱验证码密钥，再实测发信。验收后才开启注册。
 
-在 `.env` 中选择一个服务商，并在切换时一起更新地址、用户名、发件人和密码文件。要使用服务商的默认地址和用户名，将已有的 `GINKGOID_SMTP_ADDR` 和 `GINKGOID_SMTP_USER` 清空。
+在 `.env` 中选择一个服务商，并在切换时一起更新地址、用户名、发件人和密码字段。要使用服务商的默认地址和用户名，将已有的 `GINKGOID_SMTP_ADDR` 和 `GINKGOID_SMTP_USER` 清空。
 
-| 服务商 | 默认地址 | SMTP 用户名 | `secrets/smtp-password` 内容 |
+| 服务商 | 默认地址 | SMTP 用户名 | 密码字段的原始内容 |
 |---|---|---|---|
 | `resend` | `smtp.resend.com:465` | `resend` | 具备发信权限的 Resend API Key。使用已在 Resend 验证的发信域名。[官方 SMTP 配置](https://resend.com/docs/send-with-smtp) |
 | `aliyun` | `smtpdm.aliyun.com:465`（华东 1 / 杭州） | 同 `GINKGOID_SMTP_FROM` | 在阿里云邮件推送控制台为该发信地址设置的 SMTP 密码。其他区域在 `GINKGOID_SMTP_ADDR` 中填写对应地址并使用 465 端口。[官方 SMTP 配置](https://help.aliyun.com/zh/direct-mail/user-guide/send-emails-using-smtp) · [区域地址](https://help.aliyun.com/zh/direct-mail/smtp-endpoints) |

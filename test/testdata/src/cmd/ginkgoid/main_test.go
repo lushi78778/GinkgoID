@@ -30,13 +30,9 @@ func TestHealthcheckAddress(t *testing.T) {
 func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	keysPath := filepath.Join(dir, "privacy-keys.json")
-	if err := os.WriteFile(keysPath, []byte(`{"active":"v1","keys":{"v1":"`+strings.Repeat("11", 32)+`"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	env := map[string]string{
 		"GINKGOID_DB_PATH":              filepath.Join(dir, "ginkgoid.db"),
-		"GINKGOID_PRIVACY_KEYS_FILE":    keysPath,
+		"GINKGOID_PRIVACY_KEYS_JSON":    `{"active":"v1","keys":{"v1":"` + strings.Repeat("11", 32) + `"}}`,
 		"GINKGOID_PRIVACY_JOURNAL_PATH": filepath.Join(dir, "actions.log"),
 		"GINKGOID_BCRYPT_COST":          "10",
 	}

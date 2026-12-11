@@ -16,7 +16,7 @@ import (
 
 // articles 包含公开网页需要的 Markdown 正文。
 //
-//go:embed GinkgoID-账号服务协议.md GinkgoID-个人信息处理规则.md RP-Demo-服务协议.md GinkgoID-开发者接入指南.md
+//go:embed GinkgoID-账号服务协议.md GinkgoID-个人信息处理规则.md GinkgoID-开发者接入指南.md
 var articles embed.FS
 
 // GuideSection 表示开发者接入指南的二级章节导航项。

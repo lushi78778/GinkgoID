@@ -1,4 +1,4 @@
-// Package testargs 统一 OP 和 Demo 的测试参数与包选择。
+// Package testargs 处理 OP 测试入口的参数与包选择。
 package testargs
 
 import "strings"

@@ -1,6 +1,5 @@
 @import "tailwindcss" source(none);
 @source "./templates";
-@source "../../demo-oidc-rp/src/templates";
 
 @theme {
   --font-sans: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;

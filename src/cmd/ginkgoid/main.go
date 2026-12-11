@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -32,10 +31,28 @@ import (
 )
 
 func main() {
-	if err := run(context.Background(), os.Args[1:], os.LookupEnv, os.Stdin, os.Stdout); err != nil {
+	if err := runFromConfig(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "ginkgoid: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runFromConfig(args []string) error {
+	if len(args) == 0 {
+		return run(context.Background(), args, nil, os.Stdin, os.Stdout)
+	}
+	path := os.Getenv("GINKGOID_CONFIG_FILE")
+	if path == "" {
+		path = ".env"
+	}
+	values, err := config.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return run(context.Background(), args, func(key string) (string, bool) {
+		value, ok := values[key]
+		return value, ok
+	}, os.Stdin, os.Stdout)
 }
 
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
@@ -114,26 +131,14 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	privacyKeys, err := config.LoadPrivacyKeyRing(cfg.PrivacyKeysFile)
+	signingKey, jwks, err := loadSigningKeys(cfg.SigningKeyPEM, cfg.JWKSExtraPEMs)
 	if err != nil {
 		return err
-	}
-	signingKey, jwks, err := loadSigningKeys(cfg.SigningKeyFile, cfg.JWKSExtraDir)
-	if err != nil {
-		return err
-	}
-	smtpPass, err := config.LoadSecretKeyFile(cfg.SMTPPasswordFile, 1)
-	if err != nil {
-		return fmt.Errorf("加载 SMTP 密码: %w", err)
-	}
-	emailHMACKey, err := config.LoadSecretKeyFile(cfg.EmailHMACKeyFile, 32)
-	if err != nil {
-		return fmt.Errorf("加载邮箱验证码 HMAC 密钥: %w", err)
 	}
 	smtpMailer, err := mailer.New(mailer.Config{
 		Addr:     cfg.SMTPAddr,
 		Username: cfg.SMTPUser,
-		Password: string(smtpPass),
+		Password: cfg.SMTPPassword,
 		From:     cfg.SMTPFrom,
 	})
 	if err != nil {
@@ -194,8 +199,8 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 		AllowedEmailDomains:  cfg.AllowedEmailDomains,
 		RPRedirectHosts:      cfg.RPRedirectHosts,
 		SigningKey:           signingKey,
-		PrivacyKeys:          privacyKeys,
-		EmailHMACKey:         emailHMACKey,
+		PrivacyKeys:          cfg.PrivacyKeys,
+		EmailHMACKey:         cfg.EmailHMACKey,
 		Journal:              privJournal,
 		SendMail:             smtpMailer.Send,
 		Logger:               logger,
@@ -302,10 +307,6 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 	if err != nil {
 		return nil, nil, fmt.Errorf("加载 CLI 配置: %w", err)
 	}
-	privacyKeys, err := config.LoadPrivacyKeyRing(cfg.PrivacyKeysFile)
-	if err != nil {
-		return nil, nil, err
-	}
 	privJournal, err := journal.Open(cfg.PrivacyJournalPath)
 	if err != nil {
 		return nil, nil, err
@@ -325,7 +326,7 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 		BcryptMaxConcurrency: cfg.BcryptMaxConcurrency,
 		EmailMode:            cfg.EmailMode,
 		AllowedEmailDomains:  cfg.AllowedEmailDomains,
-		PrivacyKeys:          privacyKeys,
+		PrivacyKeys:          cfg.PrivacyKeys,
 		Journal:              privJournal,
 		Logger:               slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
@@ -652,35 +653,18 @@ func readPasswordStdin(r io.Reader) (string, error) {
 	return line, nil
 }
 
-func loadSigningKeys(privPath, extraDir string) (*rsa.PrivateKey, oidc.JWKS, error) {
-	privData, err := config.ReadSecretFile(privPath)
-	if err != nil {
-		return nil, oidc.JWKS{}, fmt.Errorf("读取签名私钥: %w", err)
-	}
-	privKey, err := oidc.ParseRSAPrivateKey(privData)
+func loadSigningKeys(privatePEM []byte, extraPEMs [][]byte) (*rsa.PrivateKey, oidc.JWKS, error) {
+	privKey, err := oidc.ParseRSAPrivateKey(privatePEM)
 	if err != nil {
 		return nil, oidc.JWKS{}, fmt.Errorf("解析签名私钥: %w", err)
 	}
-	var extras []*rsa.PublicKey
-	if extraDir != "" {
-		entries, err := os.ReadDir(extraDir)
+	extras := make([]*rsa.PublicKey, 0, len(extraPEMs))
+	for i, pem := range extraPEMs {
+		pub, err := oidc.ParseRSAPublicKey(pem)
 		if err != nil {
-			return nil, oidc.JWKS{}, fmt.Errorf("读取额外公钥目录: %w", err)
+			return nil, oidc.JWKS{}, fmt.Errorf("解析第 %d 把额外公钥: %w", i+1, err)
 		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".pem") {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(extraDir, e.Name()))
-			if err != nil {
-				return nil, oidc.JWKS{}, fmt.Errorf("读取额外公钥 %s: %w", e.Name(), err)
-			}
-			pub, err := oidc.ParseRSAPublicKey(raw)
-			if err != nil {
-				return nil, oidc.JWKS{}, fmt.Errorf("解析额外公钥 %s: %w", e.Name(), err)
-			}
-			extras = append(extras, pub)
-		}
+		extras = append(extras, pub)
 	}
 	jwks, err := oidc.BuildJWKS(&privKey.PublicKey, extras)
 	if err != nil {

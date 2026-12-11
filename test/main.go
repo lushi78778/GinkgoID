@@ -21,13 +21,12 @@ func main() {
 }
 
 func run(args []string) error {
-	modules := []string{".", "demo-oidc-rp"}
 	if len(args) > 0 {
 		switch args[0] {
 		case "op":
-			modules, args = modules[:1], args[1:]
+			args = args[1:]
 		case "demo":
-			modules, args = modules[1:], args[1:]
+			return fmt.Errorf("Demo 测试请在独立的 GinkgoID-Demo-OIDC-RP 仓库运行 go run ./test -race ./...")
 		}
 	}
 
@@ -50,23 +49,12 @@ func run(args []string) error {
 		return err
 	}
 
-	for _, module := range modules {
-		if module == "demo-oidc-rp" {
-			cmd := exec.Command("go", append([]string{"run", "./test"}, args...)...)
-			cmd.Dir = filepath.Join(root, module)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("运行 %s 模块测试失败: %w", module, err)
-			}
-			continue
-		}
-		goArgs := append([]string{"test", "-overlay", overlayPath}, testargs.WithPackages(args, "github.com/lushi78778/GinkgoID", "./...")...)
-		cmd := exec.Command("go", goArgs...)
-		cmd.Dir = filepath.Join(root, module)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("运行 %s 模块测试失败: %w", module, err)
-		}
+	goArgs := append([]string{"test", "-overlay", overlayPath}, testargs.WithPackages(args, "github.com/lushi78778/GinkgoID", "./...")...)
+	cmd := exec.Command("go", goArgs...)
+	cmd.Dir = root
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("运行 OP 测试失败: %w", err)
 	}
 	return nil
 }
