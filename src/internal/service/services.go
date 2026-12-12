@@ -1,5 +1,8 @@
 package service
 
+// 装配各领域服务共用的时钟、随机数、Store 和其他依赖。
+// 这里还集中放置会话复核、邮箱准入和密码计算并发控制。注入时钟和随机源让测试可控制条件。
+
 import (
 	"context"
 	"crypto/hmac"
@@ -353,6 +356,7 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.
 	if sess.BrowserID != browser.ID || sess.RevokedAt != nil || sess.ExpiresAt <= now {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
+	// 已认证但尚未验证邮箱的用户可以进入补邮箱流程，正式业务仍要求邮箱通过。
 	if sess.SetupOnly && !allowSetup {
 		return model.Session{}, model.User{}, model.Browser{}, ErrEmailRequired
 	}

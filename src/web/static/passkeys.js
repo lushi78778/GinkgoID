@@ -1,3 +1,5 @@
+/* 在 Go 表单和浏览器 WebAuthn API 之间转换数据。
+   服务端先提供挑战，设备返回对挑战的响应，再由服务端验签并消费挑战。 */
 (() => {
   function decode(value) {
     const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -110,7 +112,7 @@
 
         showStatus("请在设备上确认通行密钥。");
         if (register) {
-          // Call WebAuthn directly from this click, without awaiting a network request first.
+          // 直接在本次点击中调用 WebAuthn，保留浏览器要求的用户手势。
           const credential = await navigator.credentials.create(registration.options);
           if (!credential) {
             showStatus("操作已取消，可以重试。");

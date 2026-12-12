@@ -1,5 +1,8 @@
 package service
 
+// 处理用户用当前密码确认后修改密码的流程。
+// 把耗时的密码计算与写事务安排分开，写入前复核账号状态，改密与撤销旧凭据一起提交。
+
 import (
 	"bytes"
 	"context"
@@ -10,12 +13,12 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
-// ChangePasswordInput identifies the current session and contains the old and new passwords.
+// ChangePasswordInput 携带会话凭据、浏览器凭据、限流键和新旧密码。
 type ChangePasswordInput struct {
 	Session, Browser, Current, New, RateKey string
 }
 
-// ChangePassword validates the existing password and atomically revokes old sessions and tokens.
+// ChangePassword 校验当前密码，将新密码摘要与账号旧会话、授权凭据的撤销在同一次事务中提交。
 func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordInput) error {
 	rt := s.rt
 	if err := model.ValidatePassword(in.New); err != nil || in.Current == in.New {

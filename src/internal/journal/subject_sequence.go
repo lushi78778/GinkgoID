@@ -1,5 +1,8 @@
 package journal
 
+// 把已发出过的主体编号保存在业务库之外。
+// 申请编号时比较数据库和独立记录的高水位，先持久化预留结果。事务失败可以留空号。
+
 import (
 	"context"
 	"errors"
@@ -38,8 +41,7 @@ func (j *Journal) ReadSubjectNumber(ctx context.Context) (int64, error) {
 	return last, nil
 }
 
-// ReserveSubjectNumber persists an allocated number before SQLite can commit.
-// A gap is safe when a transaction fails. Reissuing a number after restore is not.
+// ReserveSubjectNumber 在 SQLite 提交前持久化发号预留值，使恢复旧快照后也能从高水位继续。
 func (j *Journal) ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err

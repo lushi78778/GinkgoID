@@ -1,5 +1,8 @@
 package service
 
+// 决定一次 OIDC 授权接下来要登录、补邮箱、询问同意，还是返回授权结果。
+// 先确认登记回调，再判断交互条件。跨请求的进度进入短期流程，最终签发前重新读取会话、策略和同意。
+
 import (
 	"context"
 	"errors"
@@ -25,6 +28,7 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	if in.ClientID == "" || in.RedirectURI == "" {
 		return localErrorStep("invalid_request", "缺少 client_id 或 redirect_uri"), nil
 	}
+	// 回调地址来自外部输入。查到客户端并确认完整 URI 已登记后，才允许向该地址回传结果。
 	client, err := s.rt.root.ClientByID(ctx, in.ClientID)
 	if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil {
 		return localErrorStep("invalid_request", "客户端不存在或已停用"), nil
@@ -349,6 +353,8 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 	var emailDenied bool
 	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
 		txNow := s.rt.nowUnix()
+		// 只读预检之后，应用可能暂停、会话可能退出、策略也可能改变。
+		// 拿到写事务后按当前状态重查，将结束流程与写入授权码一起提交。
 		freshFlow, err := tx.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -386,6 +392,7 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 				if n != 1 {
 					return ErrFlowUnavailable
 				}
+				// 返回 nil 才能提交已结束的流程。事务成功后由外层把拒绝结果送回 RP。
 				emailDenied = true
 				return nil
 			}

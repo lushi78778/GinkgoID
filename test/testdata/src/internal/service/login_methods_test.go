@@ -1,5 +1,8 @@
 package service
 
+// 测试动态验证码、通行密钥和恢复码的设置及使用。
+// 测试用可控制的挑战、模拟凭据或时间驱动服务，再检查认证结果与状态变更。
+
 import (
 	"context"
 	"crypto/ecdsa"

@@ -1,5 +1,8 @@
 package service
 
+// 处理账号注册、登录和管理员生命周期操作。
+// 一次登录先校验身份材料，再在写事务里复核当前账号并创建会话。账号安全事件也在事务里撤销关联凭据。
+
 import (
 	"bytes"
 	"context"
@@ -234,6 +237,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 		return SessionResult{}, err
 	}
 	if passwordLogin {
+		// 未找到账号时也执行密码比较，减少通过耗时猜测账号是否存在的机会。
 		hashToCheck := s.rt.dummyHash
 		if userExists {
 			hashToCheck = user.PasswordHash
@@ -785,6 +789,7 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 		}
 		jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
+		// 提交删除前先持久化准备记录。这样即使进程刚提交数据库就终止，恢复时仍可重放处置。
 		return s.rt.opts.Journal.Append(jctx, entry)
 	}); err != nil {
 		return err

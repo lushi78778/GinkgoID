@@ -1,5 +1,8 @@
 package handler
 
+// 处理用户名和密码设置页面。GET 准备表单，POST 交给账号服务执行修改。
+// Cookie 和表单保护在 HTTP 层处理。密码是否正确、凭据如何撤销由 Service 统一决定。
+
 import (
 	"errors"
 	"net/http"
@@ -9,6 +12,7 @@ import (
 
 const accountPasswordPath = "/account/password"
 
+// AccountUsernameGet 为有效正式会话展示改名表单，并把当前用户名纳入表单令牌。
 func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 	session, _, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
@@ -20,6 +24,7 @@ func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// AccountPasswordGet 验证正式会话后渲染改密表单。
 func (h *Handler) AccountPasswordGet(w http.ResponseWriter, r *http.Request) {
 	session, _, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if ok {
@@ -27,6 +32,7 @@ func (h *Handler) AccountPasswordGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// AccountPasswordPost 校验改密表单并调用账号服务。改密成功后清除会话 Cookie，引导用户重新登录。
 func (h *Handler) AccountPasswordPost(w http.ResponseWriter, r *http.Request) {
 	if !h.checkSameOrigin(r) {
 		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")

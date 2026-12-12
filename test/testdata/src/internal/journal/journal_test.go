@@ -1,5 +1,8 @@
 package journal
 
+// 在临时目录验证独立处置日志与发号状态的持久化。
+// 模拟重开和异常文件尾部，观察持久化输入能否按预期恢复。
+
 import (
 	"context"
 	"errors"

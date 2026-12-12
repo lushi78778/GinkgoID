@@ -1,5 +1,8 @@
 package testargs
 
+// 检查测试入口识别包路径，区分测试选项及其值的约定。
+// 用参数列表直接验证整理结果，隔离运行 go test 时的外部因素。
+
 import (
 	"slices"
 	"testing"

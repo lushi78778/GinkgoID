@@ -1,5 +1,8 @@
 package service
 
+// 检验稳定主体编号与账号活动处理。
+// 读取持久化结果，理解改名、旧账号迁移和备份恢复中的主体约束。
+
 import (
 	"context"
 	"errors"

@@ -1,5 +1,8 @@
 package store
 
+// 持久化开发者提交的 RP 申请及其核验、启用状态。
+// SQL 的 WHERE 包含预期归属和状态。调用方用受影响行数判断是否仍可完成状态转换。
+
 import (
 	"context"
 	"database/sql"

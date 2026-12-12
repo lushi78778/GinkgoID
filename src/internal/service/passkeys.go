@@ -1,5 +1,8 @@
 package service
 
+// 衔接 WebAuthn 库与账号、浏览器、挑战及凭据的存储。
+// Begin 产生挑战，设备在浏览器内完成验证，Finish 用同一份挑战状态验签。疑似克隆的凭据会被冻结。
+
 import (
 	"bytes"
 	"context"
@@ -19,9 +22,16 @@ type passkeyUser struct {
 	credentials []webauthn.Credential
 }
 
-func (u passkeyUser) WebAuthnID() []byte                         { return []byte("ginkgoid:" + u.user.PrivacySubject) }
-func (u passkeyUser) WebAuthnName() string                       { return u.user.Username }
-func (u passkeyUser) WebAuthnDisplayName() string                { return u.user.Username }
+// WebAuthnID 用带服务前缀的稳定隐私主体作为 WebAuthn 用户句柄。
+func (u passkeyUser) WebAuthnID() []byte { return []byte("ginkgoid:" + u.user.PrivacySubject) }
+
+// WebAuthnName 向 WebAuthn 提供当前用户名。
+func (u passkeyUser) WebAuthnName() string { return u.user.Username }
+
+// WebAuthnDisplayName 将当前用户名用作设备界面可展示的名称。
+func (u passkeyUser) WebAuthnDisplayName() string { return u.user.Username }
+
+// WebAuthnCredentials 返回加载给 WebAuthn 验证的凭据集合。
 func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
 func loadPasskeyUser(ctx context.Context, tx *store.Store, user model.User) (passkeyUser, error) {
@@ -106,7 +116,7 @@ func passkeyLoginScope(in LoginInput, username string) [32]byte {
 	return loginChallengeScope(in.BrowserCredential, strconv.FormatInt(in.ExpectedGen, 10), in.Tx, in.FlowCookie, username)
 }
 
-// BeginPasskeyLogin creates a discoverable challenge without looking up whether the username exists.
+// BeginPasskeyLogin 启动可发现凭据的通行密钥挑战，不通过开始响应公开用户名是否存在。
 func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (LoginMethodResult, error) {
 	rt := s.rt
 	if err := rt.checkRateLimit(ctx, "passkey-start", in.RateLimitKey, 20, 300); err != nil {

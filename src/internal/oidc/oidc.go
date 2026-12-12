@@ -1,5 +1,8 @@
 package oidc
 
+// 实现 OIDC 所需的本地密码学运算，包括 RSA 签名、公钥公开与 PKCE S256。
+// ID Token 使用私钥签名，RP 用 JWKS 公钥验签。PKCE 则把 verifier 算成 challenge 后比较。
+
 import (
 	"bytes"
 	"crypto"

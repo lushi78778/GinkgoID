@@ -1,5 +1,8 @@
 package handler
 
+// 将开发者的申请表单和凭据管理动作转换成 Service 入参。
+// 列表渲染、表单分派和一次性凭据展示分别走自己的入口。提交动作仍须由服务复核申请归属。
+
 import (
 	"errors"
 	"net/http"

@@ -1,5 +1,8 @@
 package handler
 
+// 将内嵌的协议文章与部署时提供的公开字段组合成页面。
+// 模板负责显示，协议版本进入其他流程后由对应服务判断是否需要用户重新确认。
+
 import (
 	"html/template"
 	"net/http"

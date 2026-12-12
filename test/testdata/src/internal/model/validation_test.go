@@ -1,5 +1,8 @@
 package model
 
+// 用表格用例检查格式、规范化及协议值校验。
+// 每个输入有稳定预期，适合直接跟踪纯函数的分支。
+
 import (
 	"strings"
 	"testing"

@@ -1,5 +1,8 @@
 package service
 
+// 管理浏览器标识、登录会话的解析与续期，以及浏览器级退出。
+// 浏览器记录带代数，帮助识别退出前签发的旧表单。会话绑定浏览器，退出时在同一事务内推进代数并撤销关联凭据。
+
 import (
 	"context"
 	"errors"
@@ -149,6 +152,7 @@ func (s *SessionService) Logout(ctx context.Context, in LogoutInput) error {
 		if err != nil {
 			return err
 		}
+		// 推进代数使退出前签发的表单失效，随后撤销当前浏览器历次会话。两步一起提交。
 		n, err := tx.IncrementBrowserGeneration(ctx, browser.ID, in.ExpectedGen)
 		if err != nil {
 			return err

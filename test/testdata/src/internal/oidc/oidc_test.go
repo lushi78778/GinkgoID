@@ -1,5 +1,8 @@
 package oidc
 
+// 验证 ID Token 签名、公钥公开和 PKCE 的可观察结果。
+// 从输出反向验签或重新计算 challenge，确认能与协议另一方互操作。
+
 import (
 	"crypto"
 	"crypto/ecdsa"

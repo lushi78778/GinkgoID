@@ -1,5 +1,8 @@
 package service
 
+// 处理授权码兑换、刷新令牌轮换、UserInfo 和令牌撤销。
+// 客户端、用户和授权状态需要一起校验。消费旧凭据与写入新凭据放在同一事务，成功提交后才交给调用方。
+
 import (
 	"context"
 	"errors"
@@ -80,6 +83,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 				return err
 			}
 			s.rt.opts.Logger.Warn("检测到已消费授权码重放，已撤销派生凭据", "user_id", grant.UserID, "client_id", client.ID)
+			// 业务结果是拒绝兑换，但撤销动作必须保存。事务回调先成功，外层再返回协议错误。
 			bizErr = ErrInvalidGrant
 			return nil
 		}
@@ -92,6 +96,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			return ErrInvalidGrant
 		}
 
+		// 条件更新只允许仍可用的码被消费一次。行数为 1 后才创建派生令牌。
 		consumed, err := tx.ConsumeCode(ctx, codeHash, now)
 		if err != nil {
 			return err
@@ -258,6 +263,7 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 			return ErrInvalidGrant
 		}
 
+		// 轮换只延长这一代令牌的使用窗口，仍受原授权的绝对截止时间约束。
 		accessExp := min(now+model.AccessTokenTTL, grant.GrantExpiresAt)
 		refreshExp := min(now+model.RefreshTokenIdleTTL, grant.GrantExpiresAt)
 		if err := tx.InsertAccessToken(ctx, model.AccessToken{

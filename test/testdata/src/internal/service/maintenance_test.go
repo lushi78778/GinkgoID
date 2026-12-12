@@ -1,5 +1,8 @@
 package service
 
+// 通过临时快照和独立日志测试启动、恢复及撤销。
+// 恢复到较早数据库后检查日志的效果，理解为何旧快照需要单独的处置记录。
+
 import (
 	"context"
 	"database/sql"
@@ -13,6 +16,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
+// TestRestoreBackupReplaysPrivacyActions 用旧业务快照和后来的处置记录验证恢复结果。
 func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, false, false)

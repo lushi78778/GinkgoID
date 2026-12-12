@@ -1,5 +1,8 @@
 package handler
 
+// 展现接入指南并组织开发者认证和管理员审核的页面交互。
+// 提交认证表单与审核通过是两个角色的操作，具体状态转换由 ApplicationService 管理。
+
 import (
 	"net/http"
 	"strconv"

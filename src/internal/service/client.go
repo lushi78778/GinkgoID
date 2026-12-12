@@ -1,5 +1,8 @@
 package service
 
+// 管理已登记的 OIDC 客户端配置、密钥和启停状态。
+// 客户端生命周期操作可能同时影响流程、同意和令牌。Service 把需要同步生效的写入放进同一个事务。
+
 import (
 	"context"
 	"errors"

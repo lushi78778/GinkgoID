@@ -1,4 +1,4 @@
-{{define "login_identity"}}
+{{/* 复用登录表单中的用户名、流程字段和 CSRF 字段。密码、动态验证码、通行密钥和恢复码各有操作入口。 */}}{{define "login_identity"}}
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
   {{if .Username}}

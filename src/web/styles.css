@@ -1,3 +1,4 @@
+/* Tailwind 输入文件。从模板扫描样式类，构建产物写入 static/app.css。 */
 @import "tailwindcss" source(none);
 @source "./templates";
 

@@ -1,5 +1,8 @@
 package docs
 
+// 验证内嵌文档和接入指南输出。
+// 观察文章标题、目录和图形如何由 Markdown 转为页面内容。
+
 import (
 	"strings"
 	"testing"

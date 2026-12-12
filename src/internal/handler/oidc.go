@@ -1,5 +1,8 @@
 package handler
 
+// 承接标准协议端点，将 HTTP 参数转成授权和令牌服务所需的输入。
+// 入口区分浏览器跳转与 RP 后端调用。只有授权服务接受过的回调地址才能接收授权结果。
+
 import (
 	"encoding/base64"
 	"errors"

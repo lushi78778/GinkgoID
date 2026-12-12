@@ -1,5 +1,8 @@
 package store
 
+// 读写客户端注册信息、回调地址、密钥摘要与生命周期状态。
+// 将数据库列组装成领域对象。调度撤销与权限判断的是服务层。
+
 import (
 	"context"
 	"database/sql"

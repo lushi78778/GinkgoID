@@ -1,5 +1,8 @@
 package model
 
+// 定义账号、客户端、会话、授权和令牌的领域数据。
+// 这里的结构可表示数据库内部状态，例如撤销时间及凭据摘要。HTTP 层用自己的响应结构选择对外字段。
+
 // 以下常量定义首期协议契约规定的凭据有效期、窗口与保留期限（单位：秒），见技术文档 §11 与 §18.6。
 const (
 	// NormalSessionTTL 表示普通账户滑动会话的默认有效期（30 天）。
@@ -81,13 +84,13 @@ type UserIdentity struct {
 	Username       string
 }
 
-// LoginRecord is a successful account login. At is a Unix timestamp.
+// LoginRecord 记录一次成功登录。At 为 Unix 时间戳，单位是秒。
 type LoginRecord struct {
 	At int64
 	IP string
 }
 
-// LoginActivity contains the two most recent successful account logins.
+// LoginActivity 读取指定账号的最近两次成功登录记录。没有记录时返回空视图。
 type LoginActivity struct {
 	Latest   LoginRecord
 	Previous LoginRecord

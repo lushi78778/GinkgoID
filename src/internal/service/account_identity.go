@@ -1,5 +1,8 @@
 package service
 
+// 负责稳定用户主体的分配、测试账号迁移及账号活动信息读取。
+// 用户名供人输入且可改。内部账号标识和 RP 使用的主体有各自的用途。发号结合数据库与独立记录。
+
 import (
 	"context"
 	"errors"
@@ -32,7 +35,7 @@ func (s *AccountService) allocateSubject(ctx context.Context, tx *store.Store) (
 	return fmt.Sprintf("%06d", number), nil
 }
 
-// MigrateTestSubject assigns a numeric subject to a named legacy test account.
+// MigrateTestSubject 为指定的旧测试账号分配数字主体，并撤销依赖旧标识的授权凭据。
 func (s *AccountService) MigrateTestSubject(ctx context.Context, rawUsername string) (string, error) {
 	username, err := model.NormalizeUsername(rawUsername)
 	if err != nil {
@@ -70,7 +73,7 @@ func (s *AccountService) MigrateTestSubject(ctx context.Context, rawUsername str
 	return subject, err
 }
 
-// AccountDetails reads private account information for a live formal session.
+// AccountDetails 要求有效的正式会话，再读取账号主体编号及登录活动。
 func (s *AccountService) AccountDetails(ctx context.Context, session, browser string) (int64, model.LoginActivity, error) {
 	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, session, browser, s.rt.nowUnix(), false)
 	if err != nil {

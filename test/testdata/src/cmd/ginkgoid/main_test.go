@@ -1,5 +1,8 @@
 package main
 
+// 验证命令入口及本地健康探测的参数与行为。
+// 对照 main.go 看 HTTP 服务与命令行探针各自如何准备地址和依赖。
+
 import (
 	"bytes"
 	"context"

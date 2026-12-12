@@ -1,5 +1,8 @@
 package service
 
+// 管理动态验证码、通行密钥和恢复码的设置、验证及恢复流程。
+// 挑战和恢复码通过条件写入保证一次性。使用恢复码重设密码需要联动清理其余登录方式与旧会话。
+
 import (
 	"bytes"
 	"context"
@@ -35,24 +38,27 @@ var ErrInvalidTOTPCode = errors.New("动态验证码无效")
 
 var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
+// LoginMethodSettings 汇总账户页可见的登录方式、通行密钥状态和剩余恢复码数量。
 type LoginMethodSettings struct {
 	TOTP          bool
 	Passkeys      []LoginPasskeyView
 	RecoveryCount int
 }
 
+// LoginPasskeyView 保留管理页面所需的通行密钥标识、创建时间及冻结状态。
 type LoginPasskeyView struct {
 	ID        string
 	CreatedAt int64
 	Frozen    bool
 }
 
-// LoginMethodInput carries the active session and current password for sensitive settings.
+// LoginMethodInput 携带账号会话、浏览器和设置动作。需要确认密码的动作使用 Password，分阶段动作还携带挑战或响应。
 type LoginMethodInput struct {
 	Session, Browser, Password, RateKey      string
 	Action, Challenge, Response, Code, KeyID string
 }
 
+// LoginMethodResult 携带界面继续操作的材料。通行密钥挑战和选项可序列化为 JSON，密钥和恢复码供 HTML 页面展示。
 type LoginMethodResult struct {
 	Challenge     string   `json:"challenge,omitempty"`
 	PublicOptions any      `json:"options,omitempty"`
@@ -62,6 +68,7 @@ type LoginMethodResult struct {
 	SignedOut     bool     `json:"-"`
 }
 
+// LoginMethods 在同一个只读快照中检查会话并读取登录方式设置。
 func (s *AccountService) LoginMethods(ctx context.Context, session, browser string) (LoginMethodSettings, error) {
 	var view LoginMethodSettings
 	err := s.rt.root.WithReadTx(ctx, func(tx *store.Store) error {
@@ -87,6 +94,7 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 	return view, err
 }
 
+// ChangeLoginMethod 根据动作更新登录方式。初始步骤核对当前密码，完成步骤消费之前建立的一次性挑战。
 func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodInput) (LoginMethodResult, error) {
 	var result LoginMethodResult
 	rt := s.rt
@@ -100,8 +108,8 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	if err := rt.checkRateLimit(ctx, "login-settings-user", strconv.FormatInt(user.ID, 10), 15, 300); err != nil {
 		return result, err
 	}
-	// A finish request must consume the one-time challenge created after password confirmation.
-	// Its scope includes the same active session and browser, so no password is sent twice.
+	// 完成步骤须消费通过密码确认后创建的一次性挑战。
+	// 挑战绑定原来的会话和浏览器，完成步骤无需再次发送密码。
 	finish := in.Action == "totp-finish" || in.Action == "passkey-register-finish"
 	var passwordHash []byte
 	if !finish {
@@ -196,8 +204,7 @@ func removeLoginMethod(ctx context.Context, tx *store.Store, in LoginMethodInput
 	}
 }
 
-// RecoverPassword exchanges a recovery code for a new password and clears other
-// login methods and existing sessions, including credentials derived for RPs.
+// RecoverPassword 消费一枚恢复码后重设密码，并撤销旧会话及派生凭据，同时清除旧登录方式。
 func (s *AccountService) RecoverPassword(ctx context.Context, username, code, newPassword, rateKey string) error {
 	rt := s.rt
 	if err := rt.checkRateLimit(ctx, "recovery", rateKey, 10, 900); err != nil {
@@ -382,7 +389,7 @@ func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in Log
 	}
 	step, ok := matchingTOTPStep(secret, in.Code, now, -1)
 	if !ok {
-		// Returning an error rolls back the challenge deletion. The same setup can be retried.
+		// 返回错误会回滚对挑战的删除，用户可以用当前挑战重试。
 		result.Challenge = in.Challenge
 		result.TOTPSecret = totpEncoding.EncodeToString(secret)
 		result.TOTPAccount = user.Username

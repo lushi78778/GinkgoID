@@ -1,5 +1,8 @@
 package handler
 
+// 测试部分浏览器 HTTP 辅助行为。
+// 优先检查请求和响应可观测的属性，如重试提示和错误页。
+
 import (
 	"html"
 	"net/http"

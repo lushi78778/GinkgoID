@@ -1,5 +1,8 @@
 package router
 
+// 从 HTTP 路由覆盖开发者、申请及客户端凭据页面。
+// 请求经过与生产相同的路由，再观察页面、状态和数据库效果。
+
 import (
 	"net/http"
 	"net/http/httptest"

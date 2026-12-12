@@ -14,6 +14,7 @@ services:
     stop_grace_period: 25s
     mem_limit: 512m
     pids_limit: 128
+    # 在容器内探测就绪端点，确认应用及其 SQLite 存储可提供服务。
     healthcheck:
       test: ["CMD", "/usr/local/bin/ginkgoid", "healthcheck"]
       interval: 30s
@@ -33,6 +34,7 @@ services:
     volumes:
       # SQLite 主文件、WAL 和 SHM 必须位于同一本地卷，不入镜像。
       - ginkgoid-data:/data
+      # 独立保留处置日志与主体发号状态，恢复业务快照时继续使用它们。
       - ginkgoid-privacy-state:/privacy-state
       - type: bind
         source: ./.env

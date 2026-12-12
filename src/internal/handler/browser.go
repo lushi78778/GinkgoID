@@ -1,5 +1,8 @@
 package handler
 
+// 承接浏览器的初始化、登录、注册、同意和账户页面。
+// 页面需要知道用户从哪里来。授权流程携带 tx 和专用 Cookie，账户页面则使用浏览器与会话 Cookie。
+
 import (
 	"errors"
 	"io"
@@ -47,6 +50,7 @@ func (h *Handler) Static(w http.ResponseWriter, r *http.Request) {
 
 // BrowserInit 处理同源脚本发起的 POST /browser/init，建立或复用浏览器关联 Cookie，见技术文档 §11.3。
 func (h *Handler) BrowserInit(w http.ResponseWriter, r *http.Request) {
+	// 初始化会发放 Cookie，只接受同源脚本发出的初始化请求。
 	if !h.checkSameOrigin(r) || r.Header.Get("X-Ginkgo-Browser-Init") != "1" {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "forbidden", http.StatusForbidden)

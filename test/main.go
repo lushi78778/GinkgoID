@@ -1,6 +1,9 @@
 // 命令 test 将集中存放的测试文件交给各自的 Go 包执行。
 package main
 
+// 从独立 test 目录启动 OP 测试。
+// 测试入口构造 Go overlay，把测试文件映射进源码包，让测试能使用包内标识符，源码目录仍可独立阅读。
+
 import (
 	"encoding/json"
 	"fmt"

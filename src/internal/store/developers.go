@@ -1,5 +1,8 @@
 package store
 
+// 读写开发者认证申请、审核结论及审核信息。
+// 写入条件明确哪些账号和状态可以被更新，Service 根据结果决定页面或接口应返回什么。
+
 import (
 	"context"
 	"database/sql"

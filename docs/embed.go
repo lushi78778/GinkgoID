@@ -1,6 +1,9 @@
 // Package docs 提供与仓库文档同源的协议、隐私规则与开发者接入指南正文。
 package docs
 
+// 将仓库内随二进制发布的 Markdown 转成站内文章。
+// 接入指南另外提取二级标题和 Mermaid 图。Handler 得到正文和目录，模板负责页面布局。
+
 import (
 	"bytes"
 	"embed"
@@ -31,7 +34,7 @@ func RenderArticle(name string) (template.HTML, error) {
 	return htmlBody, err
 }
 
-// RenderDeveloperGuide uses the configured identity service host in public request examples.
+// RenderDeveloperGuide 在公开请求示例中使用配置的身份服务主机名，并渲染接入指南。
 func RenderDeveloperGuide(issuerHost string) (template.HTML, error) {
 	htmlBody, _, err := renderArticle("GinkgoID-开发者接入指南.md", issuerHost)
 	return htmlBody, err

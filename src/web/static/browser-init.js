@@ -1,3 +1,5 @@
+/* 初始化匿名浏览器标识。页面收到 204 后刷新，让服务端读取新 Cookie。
+   同一标签页留一次尝试标记，避免浏览器拒收 Cookie 时不断自动刷新。 */
 (function () {
   "use strict";
   var guardKey = "ginkgoid-browser-init-tried";

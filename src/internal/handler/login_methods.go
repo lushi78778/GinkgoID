@@ -1,5 +1,8 @@
 package handler
 
+// 处理账户页上的动态验证码、通行密钥和恢复码管理请求。
+// 普通动作提交表单并返回页面。WebAuthn 也提交表单，但以 JSON 接收挑战及处理结果。
+
 import (
 	"encoding/base64"
 	"errors"
@@ -45,6 +48,7 @@ func rejectedLoginMethod(err error) bool {
 		errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict)
 }
 
+// LoginMethodsGet 展示正式会话所属账号已配置的登录方式。
 func (h *Handler) LoginMethodsGet(w http.ResponseWriter, r *http.Request) {
 	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if ok {
@@ -52,6 +56,7 @@ func (h *Handler) LoginMethodsGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// LoginMethodsPost 保护登录方式管理表单并提交业务操作。通行密钥的开始与完成步骤返回 JSON。
 func (h *Handler) LoginMethodsPost(w http.ResponseWriter, r *http.Request) {
 	if !h.checkSameOrigin(r) {
 		h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")

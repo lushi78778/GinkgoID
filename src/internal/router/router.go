@@ -1,5 +1,8 @@
 package router
 
+// 列出全部 HTTP 路由，并给请求安装共用的限制和安全头。
+// 从方法和路径找到 Handler。路由处理请求形状，身份和业务许可由后续层继续判断。
+
 import (
 	"net/http"
 
@@ -87,6 +90,7 @@ func New(h *handler.Handler) http.Handler {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 
+		// 先限制请求目标的长度，再交给路由匹配和路由内的参数解析。
 		if len(r.RequestURI) > maxRequestTargetBytes || len(r.URL.String()) > maxRequestTargetBytes {
 			http.Error(w, "request URI too long", http.StatusRequestURITooLong)
 			return

@@ -1,5 +1,8 @@
 package service
 
+// 管理 RP 申请从草稿到域名通过、领取凭据和后续运营的状态。
+// DNS 查询可能较慢，放在写事务之外。写入时重新比对申请材料和状态，避免把旧查询结果用在新申请上。
+
 import (
 	"context"
 	"errors"
@@ -160,6 +163,7 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	if !unclaimedApplication(app) {
 		return ErrApplicationState
 	}
+	// 网络查询可能超时。先在事务外取得 DNS 结果，随后在事务内重新读取申请并核对这份证明的对象。
 	if err := s.verifyApplicationTXT(ctx, app); err != nil {
 		return err
 	}

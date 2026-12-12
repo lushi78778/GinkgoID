@@ -1,4 +1,4 @@
-{{define "confirm_password"}}
+{{/* 登录方式设置复用确认密码表单。通行密钥通过数据属性交给前端脚本分两步提交。 */}}{{define "confirm_password"}}
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label class="field">当前密码
     <input type="password" name="current_password" autocomplete="current-password" required>

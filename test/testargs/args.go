@@ -1,6 +1,9 @@
 // Package testargs 处理 OP 测试入口的参数与包选择。
 package testargs
 
+// 为测试入口整理传给 go test 的包参数与选项。
+// 某些选项占用下一个参数，例如 -run TestX。先识别选项和它的值，再决定是否需要加入默认包模式。
+
 import "strings"
 
 // WithPackages 保留测试参数，为未指定包的调用补上默认包，并保留 -args 之后的原始参数。
