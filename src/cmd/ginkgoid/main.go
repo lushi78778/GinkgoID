@@ -148,6 +148,21 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	if err != nil {
 		return fmt.Errorf("初始化 SMTP 客户端: %w", err)
 	}
+	var fallbackMail service.MailSender
+	primaryIsAliyun := cfg.SMTPProvider == "aliyun"
+	if cfg.SMTPResendFrom != "" {
+		fallbackMail = smtpMailer.Send
+		smtpMailer, err = mailer.New(mailer.Config{
+			Addr:     cfg.SMTPResendAddr,
+			Username: "resend",
+			Password: cfg.SMTPResendPassword,
+			From:     cfg.SMTPResendFrom,
+		})
+		if err != nil {
+			return fmt.Errorf("初始化 Resend SMTP 客户端: %w", err)
+		}
+		primaryIsAliyun = false
+	}
 	privJournal, err := journal.Open(cfg.PrivacyJournalPath)
 	if err != nil {
 		return err
@@ -207,6 +222,11 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 		EmailHMACKey:         cfg.EmailHMACKey,
 		Journal:              privJournal,
 		SendMail:             smtpMailer.Send,
+		SendFallbackMail:     fallbackMail,
+		PrimaryMailIsAliyun:  primaryIsAliyun,
+		MailDailyLimit:       cfg.MailDailyLimit,
+		AliyunMailDailyLimit: cfg.AliyunMailDailyLimit,
+		AliyunMailTotalLimit: cfg.AliyunMailTotalLimit,
 		Logger:               logger,
 	})
 	if err != nil {

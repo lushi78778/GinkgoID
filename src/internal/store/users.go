@@ -1,5 +1,8 @@
 package store
 
+// 管理账号、浏览器和会话等表的读写。
+// 浏览器代数、失效时间和撤销时间是不同维度。Service 在鉴定会话和执行退出时组合这些信息。
+
 import (
 	"context"
 	"database/sql"
@@ -207,7 +210,6 @@ func (s *Store) SetUserAdmin(ctx context.Context, id int64, isAdmin bool) (int64
 	return singleRowConditional(res)
 }
 
-// SetUserDemo 切换普通账号的演示类型。管理员不允许切换为演示账号。
 // DisableUser 标记尚未停用的用户为停用状态，返回受影响行数。
 func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
 	const q = `UPDATE users SET disabled_at = :now WHERE id = :id AND disabled_at IS NULL`
@@ -432,9 +434,9 @@ func (s *Store) IncrementRateLimit(ctx context.Context, key string, start, end i
 	return count, nil
 }
 
-// ResetRateLimits 原子清空应用保存的全部限流窗口。
+// ResetRateLimits 清空普通请求限流窗口，保留发信预算。
 func (s *Store) ResetRateLimits(ctx context.Context) (int64, error) {
-	res, err := s.exec.ExecContext(ctx, "DELETE FROM rate_limits")
+	res, err := s.exec.ExecContext(ctx, "DELETE FROM rate_limits WHERE key NOT GLOB 'mail-budget:*'")
 	if err != nil {
 		return 0, fmt.Errorf("清空应用限流计数: %w", err)
 	}

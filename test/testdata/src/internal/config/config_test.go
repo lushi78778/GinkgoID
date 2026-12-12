@@ -1,5 +1,8 @@
 package config
 
+// 测试配置解析、启动校验及网络信任边界。
+// 分别改变一个配置条件，以应用读取后的值和错误判断边界行为。
+
 import (
 	"encoding/base64"
 	"net/netip"
@@ -113,6 +116,34 @@ func TestLoad_SMTPProvider(t *testing.T) {
 				t.Errorf("SMTP 地址和用户名为 (%q, %q)，期望 (%q, %q)", cfg.SMTPAddr, cfg.SMTPUser, tc.wantAddr, tc.wantUser)
 			}
 		})
+	}
+}
+
+// TestLoad_ResendWithAliyun 验证两家密钥独立，部分配置会报错。
+func TestLoad_ResendWithAliyun(t *testing.T) {
+	env := baseServeEnv()
+	env["GINKGOID_SMTP_PROVIDER"] = "aliyun"
+	env["GINKGOID_SMTP_ADDR"] = ""
+	env["GINKGOID_SMTP_USER"] = ""
+	env["GINKGOID_SMTP_RESEND_FROM"] = "no-reply@resend.example.org"
+	if _, err := Load(mapLookup(env), true); err == nil {
+		t.Fatal("只提供 Resend 发信地址时应拒绝启动")
+	}
+	env["GINKGOID_SMTP_RESEND_PASSWORD_B64"] = "Zml4dHVyZS1yZXNlbmQ="
+	cfg, err := Load(mapLookup(env), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPResendFrom != "no-reply@resend.example.org" || cfg.SMTPResendPassword != "fixture-resend" ||
+		cfg.SMTPPassword == cfg.SMTPResendPassword || cfg.SMTPAddr != "smtpdm.aliyun.com:465" {
+		t.Fatal("双通道配置未正确区分")
+	}
+	if cfg.MailDailyLimit != 150 || cfg.AliyunMailDailyLimit != 100 || cfg.AliyunMailTotalLimit != 1900 {
+		t.Fatal("默认发信预算不符")
+	}
+	env["GINKGOID_SMTP_DAILY_LIMIT"] = "0"
+	if _, err := Load(mapLookup(env), true); err == nil {
+		t.Fatal("零值全局额度应被拒绝")
 	}
 }
 

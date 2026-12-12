@@ -1,5 +1,8 @@
 package service
 
+// 定义服务的依赖配置、入参、返回结果和授权流程状态。
+// HTTP Cookie 和表单在 Handler 中拆解。Service 返回业务结果或下一步，由 Handler 决定如何传给客户端。
+
 import (
 	"context"
 	"crypto/rsa"
@@ -49,6 +52,11 @@ type Options struct {
 	EmailHMACKey         []byte
 	Journal              JournalPort
 	SendMail             MailSender
+	SendFallbackMail     MailSender
+	PrimaryMailIsAliyun  bool
+	MailDailyLimit       int
+	AliyunMailDailyLimit int
+	AliyunMailTotalLimit int
 	Clock                func() time.Time
 	Rand                 io.Reader
 	Logger               *slog.Logger

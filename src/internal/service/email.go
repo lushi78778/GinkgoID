@@ -1,5 +1,8 @@
 package service
 
+// 发起和确认注册或绑定邮箱的验证码挑战。
+// 先核对浏览器、用途和发送额度，再按挑战校验验证码。替换已有绑定时，还要留下恢复旧备份所需的处置记录。
+
 import (
 	"bytes"
 	"context"
@@ -7,6 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,7 +110,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	if occupied {
 		// 已占用邮箱发送安全提醒并返回同格式占位句柄，消除枚举侧信道。
 		if err := s.sendSecurityNotice(ctx, addr); err != nil {
-			return SendEmailResult{}, ErrMailerUnavailable
+			return SendEmailResult{}, err
 		}
 		return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 	}
@@ -119,7 +124,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeRegister, addr, code)
 
 	if err := s.sendVerificationCode(ctx, addr, code, "注册账号"); err != nil {
-		return SendEmailResult{}, ErrMailerUnavailable
+		return SendEmailResult{}, err
 	}
 
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
@@ -209,6 +214,10 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		flowTxHash = txH[:]
 	}
 
+	if err := s.rt.checkRateLimit(ctx, "email-account", strconv.FormatInt(user.ID, 10), 5, 600); err != nil {
+		return SendEmailResult{}, err
+	}
+
 	var expectedBinding []byte
 	var currentAddr string
 	if curEmail, err := s.rt.root.UserEmailByUserID(ctx, user.ID); err == nil {
@@ -231,7 +240,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	}
 	if occupied {
 		if err := s.sendSecurityNotice(ctx, addr); err != nil {
-			return SendEmailResult{}, ErrMailerUnavailable
+			return SendEmailResult{}, err
 		}
 		return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 	}
@@ -245,7 +254,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeBind, addr, code)
 
 	if err := s.sendVerificationCode(ctx, addr, code, "绑定或更换邮箱"); err != nil {
-		return SendEmailResult{}, ErrMailerUnavailable
+		return SendEmailResult{}, err
 	}
 
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
@@ -426,6 +435,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			// 先持久化旧绑定的处置意图。日志不可写时，换绑与验证码消费一起回滚。
 			jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
+			// 独立日志记录旧绑定的标识。恢复时只处置该绑定，保留后来重新验证过的绑定。
 			return s.rt.opts.Journal.Append(jctx, *journalEntry)
 		}
 		return nil
@@ -449,7 +459,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 }
 
 func (s *EmailVerificationService) sendVerificationCode(ctx context.Context, to, code, purposeText string) error {
-	return s.rt.opts.SendMail(ctx, mailer.Message{
+	return s.sendTriggeredMail(ctx, mailer.Message{
 		To:      to,
 		Subject: "GinkgoID 邮箱验证码",
 		Body:    fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n有效期：10 分钟。\n\n如非本人操作，请忽略此邮件。", purposeText, code),
@@ -457,9 +467,73 @@ func (s *EmailVerificationService) sendVerificationCode(ctx context.Context, to,
 }
 
 func (s *EmailVerificationService) sendSecurityNotice(ctx context.Context, to string) error {
-	return s.rt.opts.SendMail(ctx, mailer.Message{
+	return s.sendTriggeredMail(ctx, mailer.Message{
 		To:      to,
 		Subject: "GinkgoID 安全提醒",
 		Body:    "有人尝试使用此邮箱在 GinkgoID 注册或绑定，如非本人操作请忽略。",
+	})
+}
+
+// sendTriggeredMail 为验证码和安全提醒共用发信预算，按主通道结果决定是否启用兜底。
+func (s *EmailVerificationService) sendTriggeredMail(ctx context.Context, msg mailer.Message) error {
+	opts := s.rt.opts
+	if err := s.reserveMailBudget(ctx, true, opts.PrimaryMailIsAliyun); err != nil {
+		return err
+	}
+	err := opts.SendMail(ctx, msg)
+	if err == nil {
+		return nil
+	}
+	if opts.SendFallbackMail == nil || ctx.Err() != nil || errors.Is(err, mailer.ErrDeliveryUnknown) ||
+		errors.Is(err, mailer.ErrDeliveryRejected) || errors.Is(err, mailer.ErrBusy) || errors.Is(err, mailer.ErrInvalidMessage) {
+		return ErrMailerUnavailable
+	}
+	if err := s.reserveMailBudget(ctx, false, true); err != nil {
+		return err
+	}
+	opts.Logger.Warn("Resend 发信失败，转由阿里云发送")
+	if err := opts.SendFallbackMail(ctx, msg); err != nil {
+		opts.Logger.Warn("阿里云兜底发信失败")
+		return ErrMailerUnavailable
+	}
+	return nil
+}
+
+// reserveMailBudget 在调用 SMTP 前原子占用次数。网络失败也占用额度，进程重启后按同一数据库继续计数。
+func (s *EmailVerificationService) reserveMailBudget(ctx context.Context, primary, aliyun bool) error {
+	now := s.rt.nowUnix()
+	const day = 86400
+	const offset = 8 * 3600
+	dayStart := now - (now+offset)%day
+	burstStart := now - now%600
+	opts := s.rt.opts
+	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		for _, budget := range []struct {
+			key        string
+			start, end int64
+			limit      int
+			apply      bool
+		}{
+			{"mail-budget:burst", burstStart, burstStart + 600, 30, primary},
+			{"mail-budget:daily", dayStart, dayStart + day, opts.MailDailyLimit, primary},
+			{"mail-budget:aliyun-daily", dayStart, dayStart + day, opts.AliyunMailDailyLimit, aliyun},
+			{"mail-budget:aliyun-total", 0, math.MaxInt64, opts.AliyunMailTotalLimit, aliyun},
+		} {
+			if !budget.apply || budget.limit <= 0 {
+				continue
+			}
+			count, err := tx.IncrementRateLimit(ctx, budget.key, budget.start, budget.end)
+			if err != nil {
+				return err
+			}
+			if count <= int64(budget.limit) {
+				continue
+			}
+			if budget.end == math.MaxInt64 {
+				return ErrMailerUnavailable
+			}
+			return &RateLimitError{Bucket: "email-budget", RetryAfterSeconds: budget.end - now}
+		}
+		return nil
 	})
 }

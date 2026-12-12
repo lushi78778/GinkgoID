@@ -1,5 +1,8 @@
 package handler
 
+// 组装 HTTP 层依赖，集中实现页面、Cookie、表单、同源与 JSON 辅助方法。
+// 请求进来先辨认载体并拒绝歧义，再将规范的入参交给服务。响应在这里选择 HTML、JSON 或跳转。
+
 import (
 	"bytes"
 	"crypto/hmac"
@@ -190,7 +193,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	// Form navigations need a real Origin; strict-origin keeps paths and queries out of Referer.
+	// 表单导航需要可校验的来源。strict-origin 让 Referer 保留来源而省略路径和查询参数。
 	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Content-Security-Policy", csp)
 	w.WriteHeader(status)
@@ -317,6 +320,7 @@ func (h *Handler) checkSameOrigin(r *http.Request) bool {
 // computeCSRF 使用指定密钥与长度编码的上下文绑定计算 HMAC-SHA256 CSRF 值，见技术文档 §12.2。
 func computeCSRF(key string, parts ...string) string {
 	mac := hmac.New(sha256.New, []byte(key))
+	// 先写每段长度再写内容，确保不同字段边界生成不同的 HMAC 输入。
 	for _, p := range parts {
 		var buf [8]byte
 		binary.BigEndian.PutUint64(buf[:], uint64(len(p)))
@@ -326,6 +330,7 @@ func computeCSRF(key string, parts ...string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// verifyCSRF 按当前操作的上下文重算表单令牌，并用恒定时间比较。
 func verifyCSRF(provided, key string, parts ...string) bool {
 	if provided == "" || key == "" {
 		return false
@@ -606,6 +611,10 @@ func rateLimitReason(bucket string) string {
 		return "当前网络请求发送验证码的次数已达上限。"
 	case "email-addr":
 		return "此邮箱请求发送验证码的次数已达上限。"
+	case "email-account":
+		return "当前账户请求发送验证码的次数已达上限。"
+	case "email-budget":
+		return "邮件发送次数已达上限。"
 	case "application-dns":
 		return "此站点申请的 DNS 核验次数已达上限。"
 	default:

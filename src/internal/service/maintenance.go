@@ -1,5 +1,8 @@
 package service
 
+// 处理启动门槛、清理和备份恢复。
+// 启动先核对并重放必要的外部状态。恢复业务快照还要重新应用处置动作、撤销快照中的凭据并登记待复核状态。
+
 import (
 	"context"
 	"encoding/hex"
@@ -21,7 +24,7 @@ func (s *MaintenanceService) Ping(ctx context.Context) error {
 	return s.rt.root.Ping(ctx)
 }
 
-// ResetRateLimits 清空应用中的所有固定窗口计数。
+// ResetRateLimits 清空应用中的普通固定窗口计数，保留发信预算。
 func (s *MaintenanceService) ResetRateLimits(ctx context.Context) (int64, error) {
 	return s.rt.root.ResetRateLimits(ctx)
 }
@@ -97,6 +100,7 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 	}
 
 	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		// 恢复时先检查快照结构，再对当前数据库重放独立记录，最后撤销备份里的旧凭据。
 		if err := tx.CheckIntegrity(ctx); err != nil {
 			return err
 		}

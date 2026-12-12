@@ -1,5 +1,8 @@
 package config
 
+// 把环境配置转换成应用内可用的类型，在启动处拦截无效组合。
+// 配置同时决定网络边界。外部地址、可信代理和回调主机各有用途，请求头不能自行赋予代理信任。
+
 import (
 	"encoding/base64"
 	"encoding/hex"
@@ -67,10 +70,17 @@ type Config struct {
 	EmailMode            EmailMode
 	AllowedEmailDomains  []string
 	RPRedirectHosts      []string
+	SMTPProvider         string
 	SMTPAddr             string
 	SMTPUser             string
 	SMTPFrom             string
 	SMTPPassword         string
+	SMTPResendAddr       string
+	SMTPResendFrom       string
+	SMTPResendPassword   string
+	MailDailyLimit       int
+	AliyunMailDailyLimit int
+	AliyunMailTotalLimit int
 	EmailHMACKey         []byte
 }
 
@@ -99,6 +109,7 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		PrivacyJournalPath:   get("GINKGOID_PRIVACY_JOURNAL_PATH", "/privacy-state/actions.log"),
 		ListenAddr:           get("GINKGOID_LISTEN_ADDR", ":8080"),
 		DBPath:               get("GINKGOID_DB_PATH", "/data/ginkgoid.db"),
+		SMTPProvider:         get("GINKGOID_SMTP_PROVIDER", "custom"),
 		SMTPAddr:             get("GINKGOID_SMTP_ADDR", ""),
 		SMTPUser:             get("GINKGOID_SMTP_USER", ""),
 		SMTPFrom:             get("GINKGOID_SMTP_FROM", ""),
@@ -206,7 +217,7 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	}
 
 	if requireServe {
-		if err := cfg.applySMTPProvider(get("GINKGOID_SMTP_PROVIDER", "")); err != nil {
+		if err := cfg.applySMTPProvider(cfg.SMTPProvider); err != nil {
 			return Config{}, err
 		}
 		host, port, err := net.SplitHostPort(cfg.SMTPAddr)
@@ -238,6 +249,41 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		cfg.SMTPPassword = strings.TrimRight(string(smtpPassword), "\r\n")
 		if cfg.SMTPPassword == "" {
 			return Config{}, errors.New("GINKGOID_SMTP_PASSWORD_B64 解码后必须包含 SMTP 密码")
+		}
+		cfg.SMTPResendFrom = get("GINKGOID_SMTP_RESEND_FROM", "")
+		resendPassword := get("GINKGOID_SMTP_RESEND_PASSWORD_B64", "")
+		if cfg.SMTPResendFrom != "" || resendPassword != "" {
+			if cfg.SMTPProvider != "aliyun" || cfg.SMTPResendFrom == "" || resendPassword == "" {
+				return Config{}, errors.New("Resend 主通道须配齐 GINKGOID_SMTP_RESEND_FROM 和 GINKGOID_SMTP_RESEND_PASSWORD_B64，并使用 aliyun 作为兜底配置")
+			}
+			cfg.SMTPResendAddr = get("GINKGOID_SMTP_RESEND_ADDR", "smtp.resend.com:465")
+			if cfg.SMTPResendAddr == "" {
+				cfg.SMTPResendAddr = "smtp.resend.com:465"
+			}
+			host, port, err := net.SplitHostPort(cfg.SMTPResendAddr)
+			if err != nil || host == "" || port == "" {
+				return Config{}, errors.New("GINKGOID_SMTP_RESEND_ADDR 必须为 host:port 格式")
+			}
+			if _, _, err := model.NormalizeEmail(cfg.SMTPResendFrom); err != nil {
+				return Config{}, fmt.Errorf("GINKGOID_SMTP_RESEND_FROM: %w", err)
+			}
+			raw, err := decodeConfigBytes("GINKGOID_SMTP_RESEND_PASSWORD_B64", resendPassword, 1)
+			if err != nil {
+				return Config{}, err
+			}
+			cfg.SMTPResendPassword = strings.TrimRight(string(raw), "\r\n")
+			if cfg.SMTPResendPassword == "" {
+				return Config{}, errors.New("GINKGOID_SMTP_RESEND_PASSWORD_B64 解码后的 API Key 不能为空")
+			}
+		}
+		if cfg.MailDailyLimit, err = parseIntRange(get("GINKGOID_SMTP_DAILY_LIMIT", "150"), 1, 1000000); err != nil {
+			return Config{}, fmt.Errorf("GINKGOID_SMTP_DAILY_LIMIT: %w", err)
+		}
+		if cfg.AliyunMailDailyLimit, err = parseIntRange(get("GINKGOID_SMTP_ALIYUN_DAILY_LIMIT", "100"), 1, 1000000); err != nil {
+			return Config{}, fmt.Errorf("GINKGOID_SMTP_ALIYUN_DAILY_LIMIT: %w", err)
+		}
+		if cfg.AliyunMailTotalLimit, err = parseIntRange(get("GINKGOID_SMTP_ALIYUN_TOTAL_LIMIT", "1900"), 1, 1000000); err != nil {
+			return Config{}, fmt.Errorf("GINKGOID_SMTP_ALIYUN_TOTAL_LIMIT: %w", err)
 		}
 		if cfg.EmailHMACKey, err = decodeConfigBytes("GINKGOID_EMAIL_HMAC_KEY_B64", get("GINKGOID_EMAIL_HMAC_KEY_B64", ""), 32); err != nil {
 			return Config{}, err
@@ -350,7 +396,7 @@ func ExtractRateLimitKey(remoteAddr string, realIPHeaders []string, trustedProxi
 	return RateLimitKey(clientAddr), nil
 }
 
-// ExtractClientIP reads X-Real-IP only from a configured, trusted proxy.
+// ExtractClientIP 识别请求来源。只有连接来自已配置的可信代理，才读取 X-Real-IP。
 func ExtractClientIP(remoteAddr string, realIPHeaders []string, trustedProxies []netip.Prefix) (netip.Addr, error) {
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
@@ -377,6 +423,7 @@ func ExtractClientIP(remoteAddr string, realIPHeaders []string, trustedProxies [
 	return clientAddr.WithZone(""), nil
 }
 
+// RateLimitKey 用完整 IPv4 地址或 IPv6 的 /64 前缀作为限流键。
 func RateLimitKey(clientAddr netip.Addr) string {
 	if clientAddr.Is4() {
 		return clientAddr.String() + "/32"

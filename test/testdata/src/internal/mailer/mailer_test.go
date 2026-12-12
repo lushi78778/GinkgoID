@@ -1,5 +1,8 @@
 package mailer
 
+// 核对邮件实现的输入、报文与防注入要求。
+// 测试构造可控材料，观察邮件发送边界所接受和拒绝的内容。
+
 import (
 	"bufio"
 	"context"
@@ -9,6 +12,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"strings"
@@ -33,7 +37,7 @@ func TestSMTPMailer_ImplicitTLS(t *testing.T) {
 			go serveMockSMTPS(tls.Server(serverSide, &tls.Config{
 				Certificates: []tls.Certificate{serverCert},
 				MinVersion:   tls.VersionTLS12,
-			}), received)
+			}), received, "250 OK")
 			return clientSide, nil
 		},
 	})
@@ -62,9 +66,42 @@ func TestSMTPMailer_ImplicitTLS(t *testing.T) {
 	}
 }
 
-func serveMockSMTPS(conn net.Conn, received chan<- string) {
+// TestSMTPMailer_FinalReply 验证 SMTP 服务已收正文后，客户端如何区分失败和结果未知。
+func TestSMTPMailer_FinalReply(t *testing.T) {
+	cert, pool := generateSelfSignedCert(t)
+	for _, tc := range []struct {
+		name  string
+		reply string
+		want  error
+	}{
+		{"先确认再断开", "250 OK", nil},
+		{"无最终响应", "", ErrDeliveryUnknown},
+		{"明确拒绝", "550 Rejected", ErrDeliveryRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := New(Config{
+				Addr: "localhost:465", Username: "test", Password: "fixture", From: "test@example.org",
+				TLSConfig: &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12},
+				DialContext: func(context.Context, string, string) (net.Conn, error) {
+					client, server := net.Pipe()
+					go serveMockSMTPS(tls.Server(server, &tls.Config{Certificates: []tls.Certificate{cert}}), make(chan string, 1), tc.reply)
+					return client, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = m.Send(context.Background(), Message{To: "user@example.org", Subject: "test", Body: "fixture"})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("SMTP 结果误分类: %v, 期望 %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func serveMockSMTPS(conn *tls.Conn, received chan<- string, finalReply string) {
 	defer func() {
-		_ = conn.Close()
+		_ = conn.NetConn().Close()
 	}()
 	r := bufio.NewReader(conn)
 	writeLine := func(s string) {
@@ -82,9 +119,11 @@ func serveMockSMTPS(conn net.Conn, received chan<- string) {
 		if inData {
 			if trimmed == "." {
 				inData = false
-				writeLine("250 OK")
 				received <- dataBuf.String()
-				continue
+				if finalReply != "" {
+					writeLine(finalReply)
+				}
+				return
 			}
 			dataBuf.WriteString(line)
 			continue

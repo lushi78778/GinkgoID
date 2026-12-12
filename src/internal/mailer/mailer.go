@@ -1,5 +1,8 @@
 package mailer
 
+// 将业务给出的收件地址、主题和正文通过 SMTP 发送。
+// 应用层决定何时发送和发送什么。传输层负责 TLS、SMTP 交互和消息格式。
+
 import (
 	"context"
 	"crypto/rand"
@@ -10,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 )
@@ -17,6 +21,17 @@ import (
 const (
 	defaultSMTPTimeout       = 8 * time.Second
 	defaultMaxSMTPConcurrent = 8
+)
+
+var (
+	// ErrInvalidMessage 表示邮件输入无效，其他通道也不应发送。
+	ErrInvalidMessage = errors.New("邮件收件人或主题非法")
+	// ErrBusy 表示本地 SMTP 并发配额用尽，拥塞请求不转发到兜底通道。
+	ErrBusy = errors.New("等待 SMTP 发信并发配额超时")
+	// ErrDeliveryUnknown 表示邮件正文已结束，但未取得最终 SMTP 响应。
+	ErrDeliveryUnknown = errors.New("SMTP 投递结果未知")
+	// ErrDeliveryRejected 表示 SMTP 永久拒绝收件人或正文。
+	ErrDeliveryRejected = errors.New("SMTP 永久拒绝邮件")
 )
 
 // Config 描述隐式 TLS（如 465）或强制 STARTTLS（587）SMTP 传输所需的连接与认证参数，见技术文档 §18.5。
@@ -92,7 +107,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 	if msg.To == "" || msg.Subject == "" || hasHeaderBreak(msg.To) || hasHeaderBreak(msg.Subject) {
-		return errors.New("邮件收件人或主题非法")
+		return ErrInvalidMessage
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
@@ -102,7 +117,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	case m.sem <- struct{}{}:
 		defer func() { <-m.sem }()
 	case <-sendCtx.Done():
-		return fmt.Errorf("等待 SMTP 发信并发配额超时: %w", sendCtx.Err())
+		return fmt.Errorf("%w: %w", ErrBusy, sendCtx.Err())
 	}
 
 	tlsCfg := m.tlsConfig
@@ -185,6 +200,9 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("SMTP MAIL FROM: %w", err)
 	}
 	if err := client.Rcpt(msg.To); err != nil {
+		if smtpPermanent(err) {
+			return fmt.Errorf("%w: %w", ErrDeliveryRejected, err)
+		}
 		return fmt.Errorf("SMTP RCPT TO: %w", err)
 	}
 	w, err := client.Data()
@@ -204,12 +222,22 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("写入邮件正文: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("结束邮件正文: %w", err)
+		var reply *textproto.Error
+		if !errors.As(err, &reply) {
+			return fmt.Errorf("%w: %w", ErrDeliveryUnknown, err)
+		}
+		if smtpPermanent(reply) {
+			return fmt.Errorf("%w: %w", ErrDeliveryRejected, err)
+		}
+		return fmt.Errorf("SMTP DATA 被暂时拒绝: %w", err)
 	}
-	if err := client.Quit(); err != nil {
-		return fmt.Errorf("SMTP QUIT: %w", err)
-	}
+	// DATA 已返回成功。关闭连接时的异常不改变服务器已接收邮件的事实。
 	return nil
+}
+
+func smtpPermanent(err error) bool {
+	var reply *textproto.Error
+	return errors.As(err, &reply) && reply.Code >= 500 && reply.Code < 600
 }
 
 func buildMessageID(from string) string {
