@@ -1,6 +1,9 @@
 // Command ginkgoid 是 GinkgoID 统一身份服务的服务端与本地运维 CLI 入口，见技术文档 §14.3。
 package main
 
+// 应用的装配入口。这里按子命令区分 HTTP 服务、健康探测和管理维护操作。
+// 先校验配置并装配存储、签名和服务，再启动路由、周期清理和关闭流程。浏览器功能从 router.New 继续读。
+
 import (
 	"bufio"
 	"context"
@@ -41,6 +44,7 @@ func runFromConfig(args []string) error {
 	if len(args) == 0 {
 		return run(context.Background(), args, nil, os.Stdin, os.Stdout)
 	}
+	// 进程环境只在这里选择配置文件。下方传入的查值函数从该文件读取应用参数。
 	path := os.Getenv("GINKGOID_CONFIG_FILE")
 	if path == "" {
 		path = ".env"
@@ -165,7 +169,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	}
 	logger.Info("已连接 SQLite WAL 数据库", "sqlite_version", sqliteVer)
 
-	if err := st.Migrate(parentCtx, time.Now().UTC().Unix()); err != nil {
+	if err := st.Initialize(parentCtx); err != nil {
 		return err
 	}
 	pendingReview, err := st.RestoreReviewPending(parentCtx)
@@ -315,7 +319,7 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := st.Migrate(ctx, time.Now().UTC().Unix()); err != nil {
+	if err := st.Initialize(ctx); err != nil {
 		_ = st.Close(context.Background())
 		return nil, nil, err
 	}

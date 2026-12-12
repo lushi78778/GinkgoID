@@ -1,5 +1,8 @@
 package service
 
+// 用临时 SQLite 驱动关键 Service 的业务状态变化。
+// 在同一用例里比较正常返回、重放和后续凭据是否有效。
+
 import (
 	"context"
 	"crypto/rand"
@@ -59,8 +62,8 @@ func newTestEnv(t *testing.T, enableOffline, allowReg bool) *testEnv {
 		_ = st.Close(context.Background())
 	})
 	clk := &fakeClock{now: time.Unix(1700000000, 0).UTC()}
-	if err := st.Migrate(ctx, clk.Now().Unix()); err != nil {
-		t.Fatalf("迁移失败: %v", err)
+	if err := st.Initialize(ctx); err != nil {
+		t.Fatalf("初始化失败: %v", err)
 	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -554,6 +557,7 @@ func TestAccountService_RateLimitAndAdminSession(t *testing.T) {
 }
 
 // TestSessionService_BrowserLogoutCascade 验证浏览器级登出撤销历次会话及派生令牌并隔离另一浏览器，见技术文档 §11.3。
+// TestSessionService_BrowserLogoutCascade 对照不同浏览器的会话，检验退出撤销的范围。
 func TestSessionService_BrowserLogoutCascade(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, false, false)

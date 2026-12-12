@@ -1,5 +1,8 @@
 package store
 
+// 验证 SQLite 初始化、事务及条件写入的行为。
+// 直接构造持久化记录，检查同一凭据第二次消费时受影响的行数。
+
 import (
 	"context"
 	"crypto/sha256"
@@ -21,14 +24,14 @@ func openTestStore(t *testing.T) *Store {
 	t.Cleanup(func() {
 		_ = st.Close(context.Background())
 	})
-	if err := st.Migrate(ctx, 1700000000); err != nil {
-		t.Fatalf("执行迁移失败: %v", err)
+	if err := st.Initialize(ctx); err != nil {
+		t.Fatalf("执行初始化失败: %v", err)
 	}
 	return st
 }
 
-// TestOpen_WALAndMigrate 验证真实文件 SQLite 的 WAL 模式、PRAGMA、版本查询与迁移幂等性，见技术文档 §7、§8、§15.1。
-func TestOpen_WALAndMigrate(t *testing.T) {
+// TestOpen_WALAndInitialize 验证真实文件 SQLite 的 WAL 模式、PRAGMA、版本查询和重复初始化行为。
+func TestOpen_WALAndInitialize(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 
@@ -38,9 +41,23 @@ func TestOpen_WALAndMigrate(t *testing.T) {
 	}
 	t.Logf("运行时 SQLite 版本: %s", ver)
 
-	// 重复执行 Migrate 应幂等成功。
-	if err := st.Migrate(ctx, 1700000010); err != nil {
-		t.Fatalf("重复执行 Migrate 失败: %v", err)
+	last, err := st.LastSubjectNumber(ctx)
+	if err != nil || last != 66000 {
+		t.Fatalf("初始主体编号 = %d, err = %v", last, err)
+	}
+	var historyCreated bool
+	if err := st.exec.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schema_migrations')").Scan(&historyCreated); err != nil || historyCreated {
+		t.Fatalf("初始库出现历史版本表: exists = %v, err = %v", historyCreated, err)
+	}
+	if err := st.SetLastSubjectNumber(ctx, last+1); err != nil {
+		t.Fatalf("更新主体编号: %v", err)
+	}
+	if err := st.Initialize(ctx); err != nil {
+		t.Fatalf("重复初始化失败: %v", err)
+	}
+	last, err = st.LastSubjectNumber(ctx)
+	if err != nil || last != 66001 {
+		t.Fatalf("重复初始化后的主体编号 = %d, err = %v", last, err)
 	}
 
 	// 禁止嵌套 WithTx。
@@ -52,7 +69,24 @@ func TestOpen_WALAndMigrate(t *testing.T) {
 	}
 }
 
+// TestInitializeRejectsIncompleteSchema 验证非空库缺少业务表时不会在原库补建。
+func TestInitializeRejectsIncompleteSchema(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.exec.ExecContext(ctx, "DROP TABLE restore_review"); err != nil {
+		t.Fatalf("构造缺少恢复验收表的数据库: %v", err)
+	}
+	if err := st.Initialize(ctx); err == nil {
+		t.Fatal("缺少恢复验收表的数据库应被拒绝")
+	}
+	var exists bool
+	if err := st.exec.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'restore_review')").Scan(&exists); err != nil || exists {
+		t.Fatalf("初始化在原库重建了恢复验收表: exists = %v, err = %v", exists, err)
+	}
+}
+
 // TestStore_CodeAndRefreshCAS 验证授权码单次消费、刷新令牌单活跃约束及回滚原子性，见技术文档 §8.3 与 §11.2。
+// TestStore_CodeAndRefreshCAS 比较首次消费和再次消费的受影响行数。
 func TestStore_CodeAndRefreshCAS(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)

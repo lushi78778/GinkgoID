@@ -1,24 +1,24 @@
 package store
 
+// 建立 SQLite 连接并提供初始化、事务和过期数据清理等共用能力。
+// 传给事务回调的 Store 绑定同一事务。在回调内用它读写，可以把检查与写入放在同一一致性边界。
+
 import (
 	"context"
 	"database/sql"
-	"embed"
+	_ "embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	_ "modernc.org/sqlite" // 注册纯 Go SQLite 驱动。
 )
 
-//go:embed migrations/*.sql
-var migrationsFS embed.FS
+//go:embed schema.sql
+var initialSchema string
 
 // ErrNotFound 表示按主键或唯一条件查询单行记录时未命中。
 var ErrNotFound = errors.New("记录不存在")
@@ -145,6 +145,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
 		}
 	}()
 	txStore := &Store{db: s.db, tx: tx, exec: tx}
+	// 回调只用 txStore 读写。根 Store 可能使用另一条连接，无法看到本事务内尚未提交的数据。
 	if err := fn(txStore); err != nil {
 		return err
 	}
@@ -171,106 +172,46 @@ func (s *Store) WithReadTx(ctx context.Context, fn func(*Store) error) error {
 	return fn(txStore)
 }
 
-type migrationFile struct {
-	version int
-	name    string
-	sql     string
-}
-
-// Migrate 在写事务内按编号顺序应用内置迁移脚本，并检查是否存在未知版本或缺号，见技术文档 §8。
-func (s *Store) Migrate(ctx context.Context, now int64) error {
-	migs, err := loadMigrations()
-	if err != nil {
-		return err
-	}
+// Initialize 在空库内一次性创建当前结构。已有数据库只做检查，保留业务记录。
+func (s *Store) Initialize(ctx context.Context) error {
 	return s.WithTx(ctx, func(tx *Store) error {
-		const createMeta = `CREATE TABLE IF NOT EXISTS schema_migrations (
-			version INTEGER PRIMARY KEY,
-			applied_at INTEGER NOT NULL
-		) STRICT;`
-		if _, err := tx.exec.ExecContext(ctx, createMeta); err != nil {
-			return fmt.Errorf("创建 schema_migrations 表: %w", err)
+		var hasObjects bool
+		const existing = `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')`
+		if err := tx.exec.QueryRowContext(ctx, existing).Scan(&hasObjects); err != nil {
+			return fmt.Errorf("检查数据库是否为空: %w", err)
 		}
-		applied, err := tx.appliedMigrationVersions(ctx)
-		if err != nil {
-			return err
+		if !hasObjects {
+			if _, err := tx.exec.ExecContext(ctx, initialSchema); err != nil {
+				return fmt.Errorf("初始化数据库: %w", err)
+			}
+			return nil
 		}
-		for i, v := range applied {
-			if i >= len(migs) || migs[i].version != v {
-				return fmt.Errorf("数据库包含未知或缺号迁移版本: applied=%v", applied)
-			}
+
+		// 识别当前版本的完整业务表，禁止在旧的局部结构或其他应用的数据库上补表。
+		const missingTable = `WITH required(name) AS (VALUES
+			('users'), ('reserved_usernames'), ('account_subject_sequence'), ('user_login_activity'),
+			('clients'), ('client_email_policies'), ('client_applications'), ('developer_profiles'),
+			('browsers'), ('sessions'), ('user_emails'), ('email_challenges'),
+			('login_totp'), ('login_passkeys'), ('login_recovery_codes'), ('login_challenges'),
+			('privacy_policy_state'), ('authorization_requests'), ('consents'), ('consent_events'),
+			('authorization_codes'), ('access_tokens'), ('refresh_tokens'), ('rate_limits'), ('restore_review')
+		)
+		SELECT name FROM required
+		EXCEPT SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND strict = 1
+		LIMIT 1`
+		var missing string
+		err := tx.exec.QueryRowContext(ctx, missingTable).Scan(&missing)
+		if err == nil {
+			return fmt.Errorf("现有 SQLite 数据库缺少当前 GinkgoID 业务表 %s", missing)
 		}
-		for _, m := range migs[len(applied):] {
-			if _, err := tx.exec.ExecContext(ctx, m.sql); err != nil {
-				return fmt.Errorf("执行迁移 %s: %w", m.name, err)
-			}
-			res, err := tx.exec.ExecContext(ctx,
-				`INSERT INTO schema_migrations(version, applied_at) VALUES (:version, :now)`,
-				sql.Named("version", m.version), sql.Named("now", now))
-			if err != nil {
-				return fmt.Errorf("记录迁移版本 %d: %w", m.version, err)
-			}
-			if _, err := expectSingleRow(res); err != nil {
-				return fmt.Errorf("确认迁移版本 %d 写入: %w", m.version, err)
-			}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("检查数据库业务表: %w", err)
+		}
+		if _, err := tx.LastSubjectNumber(ctx); err != nil {
+			return fmt.Errorf("检查现有数据库主体发号状态: %w", err)
 		}
 		return nil
 	})
-}
-
-func (s *Store) appliedMigrationVersions(ctx context.Context) ([]int, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		return nil, fmt.Errorf("读取已应用迁移版本: %w", err)
-	}
-	defer func() {
-		_ = rows.Close()
-	}()
-	var versions []int
-	for rows.Next() {
-		var v int
-		if err := rows.Scan(&v); err != nil {
-			return nil, fmt.Errorf("扫描迁移版本: %w", err)
-		}
-		versions = append(versions, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历迁移版本: %w", err)
-	}
-	return versions, nil
-}
-
-func loadMigrations() ([]migrationFile, error) {
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
-	if err != nil {
-		return nil, fmt.Errorf("读取内置迁移目录: %w", err)
-	}
-	var migs []migrationFile
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			continue
-		}
-		prefix, _, ok := strings.Cut(entry.Name(), "_")
-		if !ok {
-			return nil, fmt.Errorf("非法迁移文件名 %q", entry.Name())
-		}
-		ver, err := strconv.Atoi(prefix)
-		if err != nil || ver <= 0 {
-			return nil, fmt.Errorf("非法迁移版本号 %q", entry.Name())
-		}
-		raw, err := migrationsFS.ReadFile("migrations/" + entry.Name())
-		if err != nil {
-			return nil, fmt.Errorf("读取迁移文件 %s: %w", entry.Name(), err)
-		}
-		migs = append(migs, migrationFile{version: ver, name: entry.Name(), sql: string(raw)})
-	}
-	slices.SortFunc(migs, func(a, b migrationFile) int { return a.version - b.version })
-	for i, m := range migs {
-		if m.version != i+1 {
-			return nil, fmt.Errorf("内置迁移版本不连续: 期望 %d 实际 %d", i+1, m.version)
-		}
-	}
-	return migs, nil
 }
 
 // PolicyVersion 读取上一次生效的 OP 隐私规则版本，首次启动尚未初始化时返回 ErrNotFound。

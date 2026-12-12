@@ -1,5 +1,8 @@
 package router
 
+// 通过 HTTP 走完真实路由与服务的账号、会话和 OIDC 流程。
+// 可以顺着测试中的响应、Cookie 和跳转一路追到授权码及令牌的后续请求。
+
 import (
 	"context"
 	"crypto"
@@ -60,6 +63,7 @@ func extractInputValue(t *testing.T, html, name string) string {
 }
 
 // TestRouter_FullOIDCCodeFlowAndRefreshReuse 验证完整 HTTP 端到端授权码流程、PKCE、JWKS 验签、UserInfo、刷新轮换与重用检测，见技术文档 §15。
+// TestRouter_FullOIDCCodeFlowAndRefreshReuse 从 HTTP 层跟踪授权、换码和刷新，最后观察重用后的凭据状态。
 func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -70,8 +74,8 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close(context.Background()) })
 
 	now := time.Unix(1700000000, 0).UTC()
-	if err := st.Migrate(ctx, now.Unix()); err != nil {
-		t.Fatalf("迁移失败: %v", err)
+	if err := st.Initialize(ctx); err != nil {
+		t.Fatalf("初始化失败: %v", err)
 	}
 	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
