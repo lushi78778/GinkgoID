@@ -262,6 +262,18 @@ type ApplicationAction struct {
 
 // ManageCredentials 只允许申请人管理获批应用，明文密钥只随当次结果交付。
 func (s *ApplicationService) ManageCredentials(ctx context.Context, in ApplicationAction) (ClientCreated, error) {
+	// 按账号跨应用计数，轮换超限后仍允许暂停应用。领取时的 DNS 复核不重复计数。
+	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, s.rt.nowUnix(), false)
+	if err != nil {
+		return ClientCreated{}, err
+	}
+	bucket, limit := "application-manage", 20
+	if in.Action == "rotate" {
+		bucket, limit = "application-rotate", 6
+	}
+	if err := s.rt.checkRateLimit(ctx, bucket, strconv.FormatInt(user.ID, 10), limit, 60); err != nil {
+		return ClientCreated{}, err
+	}
 	var proof model.ClientApplication
 	result, err := s.manageCredentials(ctx, in, &proof, nil)
 	if !errors.Is(err, ErrDomainUnverified) || proof.ID == "" {

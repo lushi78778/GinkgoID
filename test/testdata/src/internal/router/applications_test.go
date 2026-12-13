@@ -195,6 +195,11 @@ func verifyApplicationLifecycle(t *testing.T,
 	rotated := post(actionPath, credentials, owner)
 	expect(rotated, http.StatusSeeOther)
 	expect(get(rotated.Header().Get("Location"), owner), http.StatusOK)
+	// 第七次轮换受限，仍可更新回调和暂停应用。
+	for i := 1; i < 6; i++ {
+		expect(post(actionPath, credentials, owner), http.StatusSeeOther)
+	}
+	expect(post(actionPath, credentials, owner), http.StatusTooManyRequests)
 	credentials.Set("action", "update_paths")
 	credentials.Set("redirect_paths", "https://other.example.org/callback")
 	expect(post(actionPath, credentials, owner), http.StatusBadRequest)
