@@ -1,6 +1,10 @@
 # GinkgoID OP
 
-GinkgoID 是供多个服务端网站共享登录的单实例 OpenID Provider。用户在 GinkgoID 登录并授权，接入网站随后通过 OIDC 获取身份并建立自己的会话。OP 以 Go 运行，使用 SQLite WAL 存储账号和授权状态，网页由服务端渲染。
+GinkgoID 让多个服务端网站共用账号和登录状态。用户在 OP 选择登录方式、确认授权并管理已授权站点。接入站点用 OIDC 确认身份，按 `iss + sub` 关联本地用户，自行管理本站会话与业务权限。
+
+**1.2.0 开发版** · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
+
+OP 按单实例部署。Go 进程提供网页、协议端点和本地运维命令，SQLite WAL 保存业务状态，独立处置日志参与备份恢复。新接入网站先读开发者指南，维护 OP 的开发者可以从下面的一次授权开始。
 
 | 我想了解 | 从这里开始 |
 | --- | --- |
@@ -11,7 +15,7 @@ GinkgoID 是供多个服务端网站共享登录的单实例 OpenID Provider。�
 | 部署、跑测试或准备封闭验收 | [配置与部署](#配置与部署)、[测试和封闭验收](#测试和封闭验收) |
 | 了解将来如何接入上游身份 | [上游第三方登录设计](#上游第三方登录设计) |
 
-接入方可直接使用[开发者接入指南](docs/GinkgoID-开发者接入指南.md)。对用户开放的文档见[账号服务协议](docs/GinkgoID-账号服务协议.md)和[个人信息处理规则](docs/GinkgoID-个人信息处理规则.md)，发布记录见[变更日志](docs/CHANGELOG.md)。[Demo RP](https://github.com/lushi78778/GinkgoID-Demo-OIDC-RP) 是独立接入站项目。
+接入方可直接使用[开发者接入指南](docs/GinkgoID-开发者接入指南.md)。对用户开放的文档见[账号服务协议](docs/GinkgoID-账号服务协议.md)和[个人信息处理规则](docs/GinkgoID-个人信息处理规则.md)，发布记录见[变更日志](docs/CHANGELOG.md)。页面底部展示 OP 版本和 GitHub 链接。发布前同步更新 [releaseVersion](src/internal/controller/handler.go)，标签推送时由 CI 核对。[Demo RP](https://github.com/lushi78778/GinkgoID-Demo-OIDC-RP) 是独立接入站项目。
 
 ## 用一次登录读懂源码
 
@@ -19,11 +23,12 @@ GinkgoID 是供多个服务端网站共享登录的单实例 OpenID Provider。�
 
 | 代码层 | 建议阅读顺序 |
 | --- | --- |
+| 协议契约 | [api/oidc](src/api/oidc/response.go) 声明 Discovery、令牌和 UserInfo 的公开字段。 |
 | 程序装配 | [main](src/cmd/ginkgoid/main.go) 选择子命令、加载配置和密钥、打开并初始化数据库、装配 Service 和 HTTP 服务。 |
 | HTTP 路由 | [router](src/internal/router/router.go) 将 HTTP 方法和路径关联到 Handler，统一加安全头、限制请求目标长度并拒绝 HEAD。 |
-| HTTP 适配 | [handler](src/internal/handler/handler.go) 解析 Cookie、表单与 JSON，校验同源及 CSRF，将 Service 结果转换为 HTML、JSON 或跳转。看[浏览器入口](src/internal/handler/browser.go)与[协议入口](src/internal/handler/oidc.go)。 |
+| HTTP 适配 | [controller](src/internal/controller) 解析 [Cookie](src/internal/controller/cookies.go)、[表单与 JSON](src/internal/controller/request.go)，校验[同源及 CSRF](src/internal/controller/csrf.go)，将 Service 结果转换为 HTML、JSON 或跳转。按场景看[登录](src/internal/controller/browser.go)、[注册](src/internal/controller/registration.go)、[同意](src/internal/controller/consent.go)、[账户](src/internal/controller/account.go)、[退出](src/internal/controller/browser_session.go)和[协议入口](src/internal/controller/oidc.go)。 |
 | 业务决策 | [service](src/internal/service/doc.go) 判断是否允许某个业务动作，安排跨表写入顺序，使用具体 Store 执行事务。看[账号](src/internal/service/account.go)、[授权](src/internal/service/authorization.go)和[令牌](src/internal/service/token.go)。 |
-| 持久化 | [store](src/internal/store/store.go) 封装 SQLite、初始化与事务，[model](src/internal/model/doc.go) 提供领域数据、有效期常量及格式校验。 |
+| 持久化 | [dao](src/internal/dao/store.go) 封装 SQLite、初始化与事务，[model](src/internal/model/doc.go) 提供领域数据、有效期常量及格式校验。 |
 | 页面 | [模板](src/web/templates)、[静态资源](src/web/static)和[内嵌入口](src/web/embed.go)组成服务端页面。浏览器用 JavaScript 完成初始化和通行密钥交互。 |
 | 测试 | [入口](test/main.go)用 Go overlay 将 [test/testdata](test/testdata) 的测试映射回目标 Go 包。依次看路由集成、Service 和 Store 用例。 |
 
@@ -83,6 +88,12 @@ sequenceDiagram
 
 验证码挑战绑定用途、浏览器和目标邮箱，部分场景还绑定会话、授权流程或原绑定。应用先通过隐式 TLS SMTP 发送八位验证码，成功后才写入短期挑战。若发送成功但写入失败，该邮件的验证码无法使用。每个挑战最多 10 分钟，最多 5 次错误尝试。发信按来源每 10 分钟 10 次、按邮箱每小时 3 次计数。密钥认证值绑定环节、地址和挑战，库中保存 HMAC。对已有归属的地址，发送安全提醒并返回同形的占位句柄。生产环境的投递成功、耗时和反滥用效果应当实测。
 
+### 密码表单与 HTTPS
+
+密码方式通过同源 `POST /login` 提交原始密码，OP 用 bcrypt 校验，账户表保存密码摘要。浏览器开发者工具可以展示加密前的请求载荷，输入框掩码只影响屏幕显示。需要避免提交账号密码时，可选择已登记的通行密钥。
+
+登录页和表单提交都必须使用 HTTPS。部署时核对请求 URL、证书、TLS 终止位置及代理到 OP 的链路。默认 Compose 将 HTTP 服务发布到主机回环地址，跨主机转发应另行保护。代理、应用日志及监控采集不得保存请求正文、Cookie、Authorization 头或含授权码的完整查询串。排障截图和 HAR 文件须脱敏。参考 [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#transmit-passwords-only-over-tls-or-other-strong-transport)。
+
 ### 浏览器端点
 
 | 方法与路径 | 处理内容 |
@@ -132,6 +143,8 @@ sequenceDiagram
 
 `openid` 必须请求。`profile` 控制 UserInfo 中的用户名，ID Token 的实现签发 `iss`、`sub`、`aud`、`exp`、`iat`、`auth_time`、`nonce`。邮箱不在当前协议输出中。授权中的 `prompt=none` 不允许交互，可能得到 `login_required`、`interaction_required` 或 `consent_required`。允许的 prompt 值为 `none`、`login`、`consent`，`none` 须单独使用。`max_age` 为 0–315360000 秒的十进制整数，0 要求新鲜认证。例如 `prompt=none&max_age=0` 返回 `login_required`。不可信回调和不支持的 `response_mode` 在 OP 本地报错。
 
+[协议边界和回归命令](docs/1.2.0-工程设计.md#oidc-协议与认证边界)列出签发、刷新、撤销及主动退出时的检查。Discovery 表示全局能力，站点还受当前获批范围限制。
+
 离线授权同时要求服务功能开启、请求包含 `offline_access` 和显式 `prompt=consent`，并在同意页取得独立离线同意。复用旧在线同意不能签发新的离线许可。首次换码可返回 ID Token、Access Token 和条件签发的 Refresh Token。刷新成功只返回新的访问和刷新令牌及相关响应字段。提交成功而刷新响应在途中丢失时，旧刷新凭据已经消费，RP 应串行刷新并通过重新授权恢复。
 
 | 失败场景 | 入口行为 |
@@ -142,7 +155,7 @@ sequenceDiagram
 | 错误或扩大的刷新 scope | 返回 `400 invalid_scope`。 |
 | UserInfo 缺凭据或已失效 | 返回 `401`，包含 Bearer challenge。scope 不够时为 `403 insufficient_scope`。 |
 
-实现入口见 [OIDC Handler](src/internal/handler/oidc.go)、[授权 Service](src/internal/service/authorization.go)、[令牌 Service](src/internal/service/token.go)与[签名和 PKCE 原语](src/internal/oidc/oidc.go)。协议对接可查 [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html)、[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)、[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)和[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)。
+实现入口见 [OIDC Handler](src/internal/controller/oidc.go)、[授权 Service](src/internal/service/authorization.go)、[令牌 Service](src/internal/service/token.go)与[签名和 PKCE 原语](src/internal/oidc/oidc.go)。协议对接可查 [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html)、[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)、[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)和[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)。
 
 ## 接入申请和管理端
 
@@ -153,9 +166,9 @@ sequenceDiagram
 
 | 管理入口 | 方法 |
 | --- | --- |
-| `/account/developer`、`/account/apps` | GET 查看开发者状态或应用，POST 提交认证或申请更新。 |
+| `/account/developer`、`/account/apps` | GET 查看开发者状态或应用，使用 `?edit=草稿ID` 回填本人待核验申请。POST 保存后换发 TXT。 |
 | `/account/apps/{application_id}`、`/account/apps/credentials/{client_id}` | 前者 POST 提交应用动作，后者 GET 通过一次性凭据句柄展示密钥。 |
-| `/admin/clients`、`/admin/clients/{client_id}` | GET 浏览，POST 创建、修改、轮换或变更生命周期。密钥页面为 `GET /admin/clients/{client_id}/secret`。 |
+| `/admin/clients`、`/admin/clients/{client_id}` | 列表页只读，新增站点走「我的接入申请」。详情页 POST 修改、轮换或变更生命周期。密钥页面为 `GET /admin/clients/{client_id}/secret`。 |
 | `GET /admin/developers`、`POST /admin/developers/{user_id}`、`GET /admin/applications` | 审核开发者、查看应用申请。 |
 | `/admin/api/clients`、`/admin/api/clients/{client_id}` | 集合 GET/POST，单个 GET/PATCH/DELETE，另有 `POST /admin/api/clients/{client_id}/rotate-secret`。JSON 写操作要求同源和 `X-CSRF-Token`，Service 在事务中重新确认管理员角色。 |
 
@@ -163,7 +176,7 @@ sequenceDiagram
 
 ## 数据模型与一致性
 
-完整 DDL 集中在 [schema.sql](src/internal/store/schema.sql)。空库启动或首次执行本地账户运维时，在单个写事务内创建全部表、约束、索引和主体发号初值。再次打开已具备当前业务表的库时保留数据，仅检查结构入口和发号记录。结构不完整的库会被拒绝。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
+完整 DDL 集中在 [schema.sql](src/internal/dao/schema.sql)。空库启动或首次执行本地账户运维时，在单个写事务内创建全部表、约束、索引和主体发号初值。再次打开已具备当前业务表的库时保留数据，仅检查结构入口和发号记录。结构不完整的库会被拒绝。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
 
 | 数据 | 关系和约束 |
 | --- | --- |
@@ -178,6 +191,8 @@ sequenceDiagram
 | `authorization_codes`、`access_tokens`、`refresh_tokens` | 授权码关联账号、客户端、会话和 PKCE 等快照。两类令牌以 `code_id` 归到同次授权。部分唯一索引限制每次授权的当前刷新记录。 |
 | `rate_limits`、`restore_review` | 应用内固定窗口计数和恢复待验收记录。 |
 
+详见[业务事务与错误处理](docs/1.2.0-工程设计.md#业务事务与错误处理)。会话解析和 UserInfo 各自使用一次读快照。需要滑动续期时，先释放读事务，再按取得写锁后的时间更新。查询故障与会话失效分别处理。
+
 `Store.WithTx` 在即时写事务内运行回调。回调用事务版 Store 查询和更新，能看到本事务尚未提交的数据。先完成耗时的密码比较或 DNS 查询，再在写事务内复核快照和权限。
 
 - 消费授权码时，条件更新仅改变仍未消费、未失效且未到期的记录。更新一行才继续。若写入新令牌失败，消费也回滚。数据库存的是授权码和不透明令牌的摘要。
@@ -185,7 +200,7 @@ sequenceDiagram
 - 读取时按到期与撤销状态拒绝凭据。后台清理回收达到保留期限的数据。旧刷新记录帮助在授权期限内区分正常轮换和重用。
 - 浏览器使用 `Secure`、`HttpOnly`、`SameSite=Lax` 的 `__Host-` Cookie。敏感表单校验来源和操作绑定的 HMAC CSRF。路由统一设置 HSTS 和兜底 CSP，页面按需要使用具体策略。代理信任按直连 peer 的 CIDR 识别。
 
-按 [model 常量](src/internal/model/entities.go)，刷新记录按整次授权的截止时间再加 24 小时清理，授权码和限流窗口也有 24 小时宽限。仍有令牌引用的授权码保留到引用清除。证据事件按类型保留，模型定义了 1 年和 3 年窗口；实际运维应核对业务库、独立日志、备份和请求受理各自的留存。参见[清理 SQL](src/internal/store/store.go)。
+按 [model 常量](src/internal/model/entities.go)，刷新记录按整次授权的截止时间再加 24 小时清理，授权码和限流窗口也有 24 小时宽限。仍有令牌引用的授权码保留到引用清除。证据事件按类型保留，模型定义了 1 年和 3 年窗口；实际运维应核对业务库、独立日志、备份和请求受理各自的留存。[清理任务](src/internal/dao/cleanup.go)先读取候选，按每批最多 256 条直接记录提交，删除时重新核对到期和引用条件。参见[执行计划与清理成本](docs/1.2.0-工程设计.md#执行计划与清理成本)。
 
 ## 配置与部署
 
@@ -206,7 +221,7 @@ sequenceDiagram
 | `GINKGOID_ALLOW_REGISTRATION`、`GINKGOID_ENABLE_OFFLINE_ACCESS` | 默认均为 `false`，分别控制自助注册和离线授权。 |
 | `GINKGOID_BCRYPT_COST`、`GINKGOID_BCRYPT_MAX_CONCURRENCY` | 默认 `12`、`2`，取值范围分别为 10–14、1–64。 |
 | `GINKGOID_REGISTER_LIMIT`、`GINKGOID_REGISTER_WINDOW_SECONDS` | 默认每来源 3600 秒 5 次。 |
-| `GINKGOID_LOGIN_LIMIT`、`GINKGOID_LOGIN_WINDOW_SECONDS` | 默认每来源 900 秒 20 次。其他环节另有独立限流。 |
+| `GINKGOID_LOGIN_LIMIT`、`GINKGOID_LOGIN_WINDOW_SECONDS` | 默认每来源 900 秒 20 次，密码登录另按规范化用户名使用相同额度。成功和失败均计数。其他环节另有独立限流。 |
 | `GINKGOID_LOG_LEVEL` | 默认 `info`，支持 `debug`、`info`、`warn`、`error`。 |
 | `GINKGOID_DEMO_URL` | 可选独立体验站 HTTPS 地址，配置后在 OP 首页显示入口。 |
 | `GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER` | 页面页脚的实际备案展示字段。公安备案标准编号含 14 位数字时生成查询链接。 |
@@ -286,10 +301,22 @@ docker compose exec -T ginkgoid /usr/local/bin/ginkgoid healthcheck
 
 ## 测试和封闭验收
 
+### 公开文档与构建
+
+公开页面使用 [docs/generated](docs/generated) 中的 HTML。修改账号服务协议、个人信息处理规则、开发者接入指南或[生成器](docs/internal/docgen)后，在仓库根目录运行以下命令，并把源文和生成结果一起提交。
+
+```sh
+go generate ./docs
+git diff -- docs/generated
+```
+
+普通 Go 构建会直接嵌入现有产物。Docker 构建从三份公开源文重建，CI 按字节核对产物。若本地缺少生成文件，先执行 `(cd docs && go run ./internal/docgen)`。新增公开文章时同步核对源文清单、Dockerfile、嵌入清单和控制器入口。私有部署核对表不参与生成。
+
 ### 本地测试与阅读练习
 
 ```sh
 gofmt -l src docs test
+(cd docs && go run ./internal/docgen -check)
 go vet ./...
 go run ./test -race -count=1
 CGO_ENABLED=0 go build -trimpath -o /tmp/ginkgoid ./src/cmd/ginkgoid
@@ -301,8 +328,9 @@ CGO_ENABLED=0 go build -trimpath -o /tmp/ginkgoid ./src/cmd/ginkgoid
 | --- | --- |
 | 标出浏览器和 RP 后端的请求，追踪授权码从响应进入换码 | [TestRouter_FullOIDCCodeFlowAndRefreshReuse](test/testdata/src/internal/router/integration_test.go)，例如 `go run ./test -run TestRouter_FullOIDCCodeFlowAndRefreshReuse -v`。 |
 | 比较同一浏览器和其他浏览器的会话撤销效果 | [TestSessionService_BrowserLogoutCascade](test/testdata/src/internal/service/service_test.go)。 |
-| 解释受影响行数怎样保证同一记录只消费一次 | [TestStore_CodeAndRefreshCAS](test/testdata/src/internal/store/store_test.go)。 |
+| 解释受影响行数怎样保证同一记录只消费一次 | [TestStore_CodeAndRefreshCAS](test/testdata/src/internal/dao/store_test.go)。 |
 | 画出备份、账号变更与恢复的时间顺序 | [TestRestoreBackupReplaysPrivacyActions](test/testdata/src/internal/service/maintenance_test.go)。 |
+| 核对验证码、跨来源限流、恢复并发及注销回滚 | [账户安全回归测试](test/testdata/src/internal/service/account_security_test.go)和[账户身份与凭据生命周期](docs/1.2.0-工程设计.md#账户身份与凭据生命周期)。 |
 | 跟踪设备挑战、动态验证码和恢复码 | [TestPasskeyRegistrationAndLogin、TestPasswordlessTOTPAndRecovery](test/testdata/src/internal/service/login_methods_test.go)。 |
 
 ### 维护源码的注释约定
