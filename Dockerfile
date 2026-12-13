@@ -5,7 +5,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY src ./src
-COPY docs/embed.go docs/mermaid_svg.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/GinkgoID-开发者接入指南.md ./docs/
+COPY docs/internal/docgen ./docs/internal/docgen
+COPY docs/embed.go docs/GinkgoID-账号服务协议.md docs/GinkgoID-个人信息处理规则.md docs/GinkgoID-开发者接入指南.md ./docs/
+RUN cd docs && go run ./internal/docgen
 # SQLite 使用纯 Go driver，构建不需要 CGO。
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ginkgoid ./src/cmd/ginkgoid
 

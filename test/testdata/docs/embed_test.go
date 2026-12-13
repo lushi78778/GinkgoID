@@ -36,3 +36,17 @@ func TestRenderDeveloperGuideWithTOCAndSVGDiagrams(t *testing.T) {
 		t.Fatal("rendered HTML must not contain inline style attributes (strict CSP)")
 	}
 }
+
+func TestGuideHostAndDocumentBoundary(t *testing.T) {
+	guide, err := RenderDeveloperGuide("[::1]:8443")
+	if err != nil || !strings.Contains(string(guide), `href="https://[::1]:8443/authorize"`) {
+		t.Fatalf("IPv6 链接不正确 %v", err)
+	}
+	guide, err = RenderDeveloperGuide(`a"><b>test</b>`)
+	if err != nil || strings.Contains(string(guide), "<b>test</b>") || !strings.Contains(string(guide), "&lt;b&gt;test&lt;/b&gt;") {
+		t.Fatalf("动态主机名未正确转义 %v", err)
+	}
+	if _, err := RenderArticle("README.md"); err == nil {
+		t.Fatal("非公开源文不能作为站内正文读取")
+	}
+}

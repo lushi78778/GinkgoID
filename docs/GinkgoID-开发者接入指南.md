@@ -8,7 +8,9 @@ GinkgoID 是面向服务器端站点的 OpenID Connect 身份提供方（OP）�
 
 1. **完成开发者认证**：登录并验证邮箱后，前往[开发者认证](/account/developer)提交个人或组织资料，等待管理员审核通过。
 2. **填写应用资料**：进入[我的接入申请](/account/apps)，填写站点名称、精确域名、负责人、公开联系渠道、备案信息、信息处理地址、个人信息处理规则链接、接入用途与权限范围，并按行填写 HTTPS 回调地址。
-3. **DNS TXT 核验**：保存申请后，按页面提示在对应域名下添加 TXT 记录（例如 `app.example.org` 对应 `_ginkgoid-verify.app.example.org`）。解析生效后点击「验证 DNS」，核验通过即自动批准；若填写有误，可在核验前直接删除草稿重填。
+   表单中带 * 的字段必填。填写时页面会检查完整域名、HTTPS 链接、重复回调和预留参数。输入阶段不会上传资料。请选择业务所需的最小权限，仅在需要用户名时申请 `openid profile`。页面提示无法确认备案真实性或域名归属，保存时还会检查站点准入限制。
+
+3. **DNS TXT 核验**：保存申请后，按页面提示在对应域名下添加 TXT 记录（例如 `app.example.org` 对应 `_ginkgoid-verify.app.example.org`）。解析生效后点击「验证 DNS」，核验通过即自动批准。核验前可点击「修改草稿」回填资料，保存后请用新 TXT 记录替换旧记录。核验通过后不能再编辑原草稿。
 4. **启用并保管凭据**：点击「启用应用并领取凭据」，将生成的 Client ID 与一次性显示的 Client Secret 写入 RP 后端的只读密钥文件或秘密管理系统。密钥轮换后需同步更新后端配置并验证换码链路。
 
 > **域名与回调约束**：每份申请仅对应一个精确域名（根域与子域分别申请）。授权与换码请求中的 `redirect_uri` 必须与登记值**逐字符一致**（含协议、端口、路径、尾斜杠与固定查询参数），且不得预置 `code`、`state`、`iss`、`error`、`error_description`、`error_uri` 等响应参数。启用后开发者可自助修改已登记回调的路径；变更域名需重新申请。
@@ -75,6 +77,7 @@ sequenceDiagram
   "grant_types_supported": ["authorization_code"],
   "id_token_signing_alg_values_supported": ["RS256"],
   "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+  "revocation_endpoint_auth_methods_supported": ["client_secret_basic"],
   "code_challenge_methods_supported": ["S256"],
   "authorization_response_iss_parameter_supported": true
 }
@@ -92,7 +95,7 @@ sequenceDiagram
 | `client_id` | 是 | 已启用站点的 Client ID。 |
 | `redirect_uri` | 是 | 与登记值逐字符一致的完整 HTTPS 回调地址。 |
 | `scope` | 是 | 空格分隔，必含 `openid`；需要用户名时请求 `openid profile`（须在获批范围内）。 |
-| `state` | 是 | 高熵防 CSRF 句柄，非空且不超过 512 字节，回调原样带回。 |
+| `state` | 是 | 使用随机生成的非空值，最长 512 字节。回调时按解码后的值核对，缺失或不匹配时终止登录。 |
 | `nonce` | 是 | 高熵防重放句柄，非空且不超过 512 字节，写入 ID Token 的 `nonce` 声明。 |
 | `code_challenge` | 是 | `BASE64URL-NOPAD(SHA256(code_verifier))`，长度固定 43 字符。 |
 | `code_challenge_method` | 是 | 固定为 `S256`。 |
@@ -121,7 +124,7 @@ Host: id.example.org
 | 场景 | 表单参数 | 规则说明 |
 | --- | --- | --- |
 | 授权码换令牌 | `grant_type=authorization_code`、`code`、`redirect_uri`、`code_verifier` | `code_verifier` 为原始 43–128 字符值；授权码有效期 60 秒且仅限单次消费，重放将触发已签发令牌吊销。 |
-| 刷新令牌 | `grant_type=refresh_token`、`refresh_token`、可选 `scope` | 仅在开启离线访问并获授 `refresh_token` 时可用；`scope` 省略时沿用原授权，指定时须为原授权非空子集。 |
+| 刷新令牌 | `grant_type=refresh_token`、`refresh_token`、可选 `scope` | 仅在开启离线访问并获授 `refresh_token` 时可用；`scope` 省略时沿用原授权，空值按省略处理。显式指定须为原授权非空子集。读取 UserInfo 需要保留 `openid`。 |
 
 ```http
 POST /token HTTP/1.1
@@ -167,7 +170,7 @@ Cache-Control: no-store
 
 ## 7. 刷新、主动撤销与退出
 
-若业务确需离线访问，请先确认 Discovery 已公布 `refresh_token` 与 `offline_access` 且站点获批相应范围；发起授权时追加 `scope=... offline_access` 与 `prompt=consent`，并在换码实收 `refresh_token` 后启用轮换刷新。
+自助申请页目前只提供 `openid` 和 `openid profile`。Discovery 展示 OP 的全局能力，单个客户端仍受获批范围限制。若业务确需离线访问，请先确认 Discovery 已公布 `refresh_token` 与 `offline_access` 且站点获批相应范围；发起授权时追加 `scope=... offline_access` 与 `prompt=consent`，并在换码实收 `refresh_token` 后启用轮换刷新。
 
 ```mermaid
 sequenceDiagram
@@ -198,6 +201,8 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=EXAMPLE_REFRESH_TOKEN&scope=openid%20profile
 ```
 
+- 单次刷新传入较小的 `scope` 只会收窄本次访问令牌。后续刷新省略 `scope` 时沿用原授权。若客户端当前获批范围已不能覆盖原授权，需按新的范围重新发起授权。
+- OP 会话自然到期后，已独立取得的离线授权可继续刷新。用户在 OP 主动退出当前浏览器时，该浏览器历次会话关联的刷新令牌会被撤销。
 - 刷新令牌单次闲置上限 30 天，同一次离线授权自首次签发起最长 90 天；到期后须引导用户重新授权。
 - 对同一授权必须**串行刷新**并原子替换本地保存的 Refresh Token；重用已轮换的旧 Refresh Token 将触发整条授权链路的派生令牌撤销。
 
@@ -214,6 +219,7 @@ Content-Type: application/x-www-form-urlencoded
 token=EXAMPLE_REFRESH_TOKEN&token_type_hint=refresh_token
 ```
 
+- 撤销 Access Token 只影响该枚令牌。要结束一次离线授权，请撤销其 Refresh Token，这会同时撤销该授权码派生的访问和刷新令牌。其他授权码对应的授权独立处理。
 - `token_type_hint` 可选（`refresh_token` 或 `access_token`）；无论令牌是否已过期或不存在，只要客户端认证通过均返回 `200 OK`（符合 RFC 7009 §2.2）。
 - 退出本站时，RP 应清除本地 Cookie、会话及服务端存储的令牌，并按需调用 `/revoke`。OP 暂未公布 `end_session_endpoint` 或后台登出通知；用户在 OP 撤回授权后，旧 Access Token 访问 `/userinfo` 会立即返回 `401`，RP 应据此及时结束本地会话。
 
