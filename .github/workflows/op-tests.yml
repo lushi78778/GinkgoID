@@ -20,6 +20,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: 检查 Go 源码格式
+        run: |
+          files=$(gofmt -l src docs test)
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
       - name: 核对公开文档与内嵌页面
         run: cd docs && go run ./internal/docgen -check
       - run: go vet ./...
