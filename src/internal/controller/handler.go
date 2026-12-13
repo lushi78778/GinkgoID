@@ -31,7 +31,7 @@ import (
 )
 
 // releaseVersion 与发布标签一致。服务版本和用户同意的协议、隐私规则版本独立维护。
-const releaseVersion = "v1.2.0-rc.1"
+const releaseVersion = "v1.2.0"
 
 const (
 	cookieSession        = "__Host-ginkgo_session"
