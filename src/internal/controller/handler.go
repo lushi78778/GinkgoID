@@ -30,6 +30,9 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 )
 
+// releaseVersion 与发布标签一致。服务版本和用户同意的协议、隐私规则版本独立维护。
+const releaseVersion = "v1.2.0-rc.1"
+
 const (
 	cookieSession        = "__Host-ginkgo_session"
 	cookieBrowser        = "__Host-ginkgo_browser"
@@ -185,6 +188,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	data["ICPRecordNumber"] = h.cfg.ICPRecordNumber
 	data["PSBRecordNumber"] = h.cfg.PSBRecordNumber
 	data["PSBRecordURL"] = psbRecordURL(h.cfg.PSBRecordNumber)
+	data["ReleaseVersion"] = releaseVersion
 	data["TermsVersion"] = h.cfg.TermsVersion
 	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
 	data["AllowRegistration"] = h.cfg.AllowRegistration

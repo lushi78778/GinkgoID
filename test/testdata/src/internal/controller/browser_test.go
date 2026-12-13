@@ -33,12 +33,14 @@ func TestHomeRecordLinks(t *testing.T) {
 		t.Fatalf("首页状态码为 %d", w.Code)
 	}
 	for _, want := range []string{
+		"GinkgoID " + releaseVersion,
+		`href="https://github.com/lushi78778/GinkgoID" target="_blank" rel="noopener noreferrer"`,
 		`href="/developers"`,
 		`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">某ICP备00000000号-1</a>`,
 		`href="https://beian.mps.gov.cn/#/query/webSearch?code=00000000000000" target="_blank" rel="noopener noreferrer">某公网安备00000000000000号</a>`,
 	} {
 		if !strings.Contains(w.Body.String(), want) {
-			t.Errorf("首页缺少备案链接 %s", want)
+			t.Errorf("首页缺少页脚内容 %s", want)
 		}
 	}
 }
