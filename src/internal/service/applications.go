@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 const maxPendingApplicationsPerUser = 10
@@ -94,7 +94,7 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 	if err != nil {
 		return err
 	}
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
@@ -102,6 +102,22 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 		}
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
+		}
+		// 在同一事务替换本人待核验草稿。新 ID 同时换发 TXT，旧页面和并发核验都无法复用旧证明。
+		if app.ID != "" {
+			old, err := tx.ClientApplicationByID(ctx, app.ID)
+			if errors.Is(err, dao.ErrNotFound) || (err == nil && old.ApplicantID != user.ID) {
+				return ErrApplicationNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if old.Status != "pending" || !unclaimedApplication(old) {
+				return ErrApplicationState
+			}
+			if err := tx.DeleteUnclaimedClientApplication(ctx, old.ID, user.ID); err != nil {
+				return err
+			}
 		}
 		pendingCount, err := tx.CountPendingClientApplications(ctx, user.ID)
 		if err != nil {
@@ -151,7 +167,7 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 		return err
 	}
 	app, err := s.rt.root.ClientApplicationByID(ctx, id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {
+	if errors.Is(err, dao.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {
 		return ErrApplicationNotFound
 	}
 	if err != nil {
@@ -167,7 +183,7 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 	if err := s.verifyApplicationTXT(ctx, app); err != nil {
 		return err
 	}
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
@@ -177,7 +193,7 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 			return err
 		}
 		current, err := tx.ClientApplicationByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && current.ApplicantID != user.ID) {
+		if errors.Is(err, dao.ErrNotFound) || (err == nil && current.ApplicantID != user.ID) {
 			return ErrApplicationNotFound
 		}
 		if err != nil {
@@ -260,7 +276,7 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 
 func (s *ApplicationService) manageCredentials(ctx context.Context, in ApplicationAction, proof *model.ClientApplication, checkedAt *int64) (ClientCreated, error) {
 	var result ClientCreated
-	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 		if err != nil {
@@ -270,7 +286,7 @@ func (s *ApplicationService) manageCredentials(ctx context.Context, in Applicati
 			return err
 		}
 		app, err := tx.ClientApplicationByID(ctx, in.ApplicationID)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {
+		if errors.Is(err, dao.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {
 			return ErrApplicationNotFound
 		}
 		if err != nil {
@@ -352,7 +368,7 @@ func (s *ApplicationService) manageCredentials(ctx context.Context, in Applicati
 	return result, nil
 }
 
-func (s *ApplicationService) updateRedirectPaths(ctx context.Context, tx *store.Store, c *model.Client, paths []string, now int64) error {
+func (s *ApplicationService) updateRedirectPaths(ctx context.Context, tx *dao.Store, c *model.Client, paths []string, now int64) error {
 	if c.VerifiedDomain == "" || len(paths) != len(c.RedirectURIs) {
 		return ErrInvalidInput
 	}
@@ -377,13 +393,15 @@ func (s *ApplicationService) updateRedirectPaths(ctx context.Context, tx *store.
 		return nil
 	}
 	c.RedirectURIs, c.UpdatedAt = uris, now
-	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+	if n, err := tx.UpdateClient(ctx, *c); err != nil {
+		return err
+	} else if n != 1 {
 		return errors.New("更新回调路径失败")
 	}
 	return invalidateClientPendingInTx(ctx, tx, c.ID, now)
 }
 
-func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app model.ClientApplication, now int64) (ClientCreated, error) {
+func (s *ApplicationService) claim(ctx context.Context, tx *dao.Store, app model.ClientApplication, now int64) (ClientCreated, error) {
 	if err := s.validateApplicationURIs(app); err != nil {
 		return ClientCreated{}, err
 	}
@@ -417,7 +435,7 @@ func (s *ApplicationService) claim(ctx context.Context, tx *store.Store, app mod
 	return ClientCreated{Client: clientToView(c), ClientSecret: secret}, nil
 }
 
-func (rt *sharedRuntime) pauseOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
+func (rt *sharedRuntime) pauseOwnedClientsInTx(ctx context.Context, tx *dao.Store, ownerID, now int64) error {
 	apps, err := tx.ListClientApplications(ctx, &ownerID)
 	if err != nil {
 		return err
@@ -437,7 +455,7 @@ func (rt *sharedRuntime) pauseOwnedClientsInTx(ctx context.Context, tx *store.St
 	return nil
 }
 
-func (rt *sharedRuntime) deleteOwnedClientsInTx(ctx context.Context, tx *store.Store, ownerID, now int64) error {
+func (rt *sharedRuntime) deleteOwnedClientsInTx(ctx context.Context, tx *dao.Store, ownerID, now int64) error {
 	apps, err := tx.ListClientApplications(ctx, &ownerID)
 	if err != nil {
 		return err

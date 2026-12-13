@@ -34,7 +34,7 @@ var (
 	ErrDeliveryRejected = errors.New("SMTP 永久拒绝邮件")
 )
 
-// Config 描述隐式 TLS（如 465）或强制 STARTTLS（587）SMTP 传输所需的连接与认证参数，见技术文档 §18.5。
+// Config 描述隐式 TLS（如 465）或强制 STARTTLS（587）SMTP 传输所需的连接与认证参数。
 type Config struct {
 	Addr           string
 	Username       string

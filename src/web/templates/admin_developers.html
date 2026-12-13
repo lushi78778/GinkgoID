@@ -23,7 +23,7 @@
       </dl>
       {{if eq .Status "pending"}}
       <form class="panel-muted space-y-4" action="/admin/developers/{{.UserID}}" method="post">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "csrf_field" .CSRF}}
         <label class="field">审核意见（拒绝时必填）
           <textarea name="note" rows="3" maxlength="512" data-required-on="rejected" data-required-message="拒绝认证时请写明原因。"></textarea>
         </label>
@@ -34,7 +34,7 @@
       </form>
       {{else if eq .Status "approved"}}
       <form class="panel-muted space-y-4" action="/admin/developers/{{.UserID}}" method="post">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "csrf_field" .CSRF}}
         <label class="field">撤销原因（必填）
           <textarea name="note" rows="3" maxlength="512" data-required-on="revoked" data-required-message="撤销认证时请写明原因。"></textarea>
         </label>

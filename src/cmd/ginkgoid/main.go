@@ -1,4 +1,4 @@
-// Command ginkgoid 是 GinkgoID 统一身份服务的服务端与本地运维 CLI 入口，见技术文档 §14.3。
+// Command ginkgoid 是 GinkgoID 统一身份服务的服务端与本地运维 CLI 入口。
 package main
 
 // 应用的装配入口。这里按子命令区分 HTTP 服务、健康探测和管理维护操作。
@@ -22,14 +22,14 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
-	"github.com/lushi78778/GinkgoID/src/internal/handler"
+	"github.com/lushi78778/GinkgoID/src/internal/controller"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/router"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
@@ -168,7 +168,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 		return err
 	}
 
-	st, err := store.Open(parentCtx, cfg.DBPath)
+	st, err := dao.Open(parentCtx, cfg.DBPath)
 	if err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 		return err
 	}
 
-	h, err := handler.New(handler.Config{
+	h, err := controller.New(controller.Config{
 		Issuer:               cfg.Issuer,
 		DemoURL:              cfg.DemoURL,
 		ICPRecordNumber:      cfg.ICPRecordNumber,
@@ -278,7 +278,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// 启动后先执行一次清理，随后每 10 分钟执行一次过期凭据与墓碑清理，见技术文档 §8。
+	// 启动后先执行一次清理，随后每 10 分钟执行一次过期凭据与墓碑清理。
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
@@ -326,7 +326,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	}
 }
 
-func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*store.Store, *service.Services, error) {
+func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*dao.Store, *service.Services, error) {
 	cfg, err := config.Load(lookup, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("加载 CLI 配置: %w", err)
@@ -335,7 +335,7 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := store.Open(ctx, cfg.DBPath)
+	st, err := dao.Open(ctx, cfg.DBPath)
 	if err != nil {
 		return nil, nil, err
 	}

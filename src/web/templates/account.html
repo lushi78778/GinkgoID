@@ -53,7 +53,7 @@
             <td>{{if .HasActiveOffline}}已授权{{else}}无{{end}}</td>
             <td>
               <form method="post" action="/account/consents/{{.ClientID}}/revoke" data-confirm="确认撤回此站点的授权？">
-                <input type="hidden" name="csrf" value="{{.RevokeCSRF}}">
+                {{template "csrf_field" .RevokeCSRF}}
                 <button type="submit" class="btn btn-danger btn-small">撤回</button>
               </form>
             </td>
@@ -99,7 +99,7 @@
   <section class="panel space-y-3" aria-labelledby="account-signout">
     <h2 class="section-title" id="account-signout">退出与注销</h2>
     <form method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
-      <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+      {{template "csrf_field" .LogoutCSRF}}
       <button type="submit" class="btn btn-secondary">退出当前浏览器全部会话</button>
     </form>
     <p class="muted">注销账号或查阅个人数据，请使用<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道。</p>

@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 type passkeyUser struct {
@@ -34,9 +34,14 @@ func (u passkeyUser) WebAuthnDisplayName() string { return u.user.Username }
 // WebAuthnCredentials 返回加载给 WebAuthn 验证的凭据集合。
 func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
-func loadPasskeyUser(ctx context.Context, tx *store.Store, user model.User) (passkeyUser, error) {
+// 注册时冻结项仍占设备名额并列入排除列表；认证时仅加载未冻结凭据。
+func loadPasskeyUser(ctx context.Context, tx *dao.Store, user model.User, registration bool) (passkeyUser, error) {
 	result := passkeyUser{user: user}
-	rows, err := tx.LoginPasskeys(ctx, user.ID)
+	list := tx.LoginPasskeys
+	if registration {
+		list = tx.ListManagedPasskeys
+	}
+	rows, err := list(ctx, user.ID)
 	if err != nil {
 		return result, err
 	}
@@ -66,13 +71,13 @@ func (rt *sharedRuntime) passkeyRP() (*webauthn.WebAuthn, error) {
 	})
 }
 
-func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *store.Store, in LoginMethodInput, user model.User,
+func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *dao.Store, in LoginMethodInput, user model.User,
 	scope [32]byte, preConsumed *webauthn.SessionData, now int64, result *LoginMethodResult) error {
 	rp, err := rt.passkeyRP()
 	if err != nil {
 		return err
 	}
-	account, err := loadPasskeyUser(ctx, tx, user)
+	account, err := loadPasskeyUser(ctx, tx, user, true)
 	if err != nil {
 		return err
 	}
@@ -109,7 +114,7 @@ func (rt *sharedRuntime) registerPasskey(ctx context.Context, tx *store.Store, i
 	if err != nil {
 		return err
 	}
-	return tx.InsertLoginPasskey(ctx, user.ID, store.LoginPasskey{ID: key.ID, Credential: payload, CreatedAt: now})
+	return tx.InsertLoginPasskey(ctx, user.ID, model.LoginPasskey{ID: key.ID, Credential: payload, CreatedAt: now})
 }
 
 func passkeyLoginScope(in LoginInput, username string) [32]byte {
@@ -135,10 +140,10 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 		return LoginMethodResult{}, err
 	}
 	result := LoginMethodResult{PublicOptions: options}
-	err = rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		browser, err := tx.BrowserByHash(ctx, model.HashCredential(in.BrowserCredential))
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrUnauthenticated
 		}
 		if err != nil {
@@ -148,14 +153,11 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 			return ErrUnauthenticated
 		}
 		if in.Tx != "" {
-			flow, err := tx.FlowByHash(ctx, model.HashCredential(in.Tx), model.HashCredential(in.FlowCookie))
-			if errors.Is(err, store.ErrNotFound) {
-				return ErrFlowUnavailable
-			}
+			flow, err := pendingFlow(ctx, tx, in.Tx, in.FlowCookie, now)
 			if err != nil {
 				return err
 			}
-			if flow.FinishedAt != nil || flow.ExpiresAt <= now || (flow.BrowserID != nil && *flow.BrowserID != browser.ID) {
+			if flow.BrowserID != nil && *flow.BrowserID != browser.ID {
 				return ErrFlowUnavailable
 			}
 		}
@@ -165,12 +167,12 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 	return result, err
 }
 
-func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, preConsumed *webauthn.SessionData, now int64) (bool, error) {
+func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *dao.Store, user model.User, in LoginInput, preConsumed *webauthn.SessionData, now int64) (bool, error) {
 	if preConsumed == nil {
 		return false, ErrInvalidCredentials
 	}
 	session := *preConsumed
-	account, err := loadPasskeyUser(ctx, tx, user)
+	account, err := loadPasskeyUser(ctx, tx, user, false)
 	if err != nil {
 		return false, err
 	}
@@ -202,7 +204,7 @@ func (rt *sharedRuntime) verifyPasskeyLogin(ctx context.Context, tx *store.Store
 	if err != nil {
 		return false, err
 	}
-	if err := tx.UpdateLoginPasskey(ctx, user.ID, key.ID, payload); errors.Is(err, store.ErrNotFound) {
+	if err := tx.UpdateLoginPasskey(ctx, user.ID, key.ID, payload); errors.Is(err, dao.ErrNotFound) {
 		return false, ErrInvalidCredentials
 	} else if err != nil {
 		return false, err

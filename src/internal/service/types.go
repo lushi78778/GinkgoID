@@ -16,7 +16,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
-// JournalPort 定义 Service 层消费的独立处置日志窄接口（≤5 个方法），见技术文档 §4 与 §9.1。
+// JournalPort 定义 Service 层消费的独立处置日志窄接口（≤5 个方法）。
 type JournalPort interface {
 	Append(ctx context.Context, entry model.PrivacyJournalEntry) error
 	Pending(ctx context.Context) ([]model.PrivacyJournalEntry, error)
@@ -25,7 +25,7 @@ type JournalPort interface {
 	ReserveSubjectNumber(ctx context.Context, lastInDB int64) (int64, error)
 }
 
-// MailSender 定义邮件发送函数端口，由入口注入并在数据库事务外调用，见技术文档 §18.4。
+// MailSender 定义邮件发送函数端口，由入口注入并在数据库事务外调用。
 type MailSender func(ctx context.Context, msg mailer.Message) error
 
 // Options 保存装配全部 Service 所需的运行配置、密钥与依赖端口。
@@ -74,7 +74,7 @@ type Services struct {
 	Maintenance   *MaintenanceService
 }
 
-// RegisterInput 表示自助注册提交参数，见技术文档 §6.5 与 §18.4。
+// RegisterInput 表示自助注册提交参数。
 type RegisterInput struct {
 	Username       string
 	Password       string
@@ -87,7 +87,7 @@ type RegisterInput struct {
 	RateLimitKey   string
 }
 
-// LoginInput 表示浏览器登录提交参数，见技术文档 §6.5。
+// LoginInput 表示浏览器登录提交参数。
 type LoginInput struct {
 	Method, Code, Challenge, Response string
 	Username                          string
@@ -101,19 +101,19 @@ type LoginInput struct {
 	ClientIP                          netip.Addr
 }
 
-// BootstrapInput 表示本地 CLI 初始化首位管理员参数，见技术文档 §14.3。
+// BootstrapInput 表示本地 CLI 初始化首位管理员参数。
 type BootstrapInput struct {
 	Username string
 	Password string
 }
 
-// CreateUserInput 表示本地 CLI 创建普通账户参数，见技术文档 §14.3。
+// CreateUserInput 表示本地 CLI 创建普通账户参数。
 type CreateUserInput struct {
 	Username string
 	Password string
 }
 
-// ChangeUsernameInput 表示已登录用户修改用户名参数，见技术文档 §8.1。
+// ChangeUsernameInput 表示已登录用户修改用户名参数。
 type ChangeUsernameInput struct {
 	SessionCredential string
 	BrowserCredential string
@@ -155,7 +155,7 @@ type BrowserResult struct {
 	NewCredential string
 }
 
-// LogoutInput 表示浏览器级显式登出参数，见技术文档 §11.3。
+// LogoutInput 表示浏览器级显式登出参数。
 type LogoutInput struct {
 	BrowserCredential string
 	ExpectedGen       int64
@@ -168,7 +168,7 @@ type FlowPair struct {
 	FlowCookie string
 }
 
-// AuthorizationInput 表示初次 GET /authorize 的协议参数，见技术文档 §6.2。
+// AuthorizationInput 表示初次 GET /authorize 的协议参数。
 type AuthorizationInput struct {
 	ResponseType        string
 	ResponseMode        string
@@ -201,7 +201,7 @@ type FlowInput struct {
 	BrowserCredential string
 }
 
-// ConsentInput 表示用户提交同意页决定时的参数，见技术文档 §6.5 与 §9.4。
+// ConsentInput 表示用户提交同意页决定时的参数。
 type ConsentInput struct {
 	Tx                string
 	FlowCookie        string
@@ -279,7 +279,7 @@ type UserConsentView struct {
 	HasActiveOffline bool
 }
 
-// RevokeConsentInput 表示在线或 CLI 撤回指定 RP 授权的参数，见技术文档 §9.4。
+// RevokeConsentInput 表示在线或 CLI 撤回指定 RP 授权的参数。
 type RevokeConsentInput struct {
 	SessionCredential string
 	BrowserCredential string
@@ -288,7 +288,7 @@ type RevokeConsentInput struct {
 	RequestID         string
 }
 
-// CodeInput 表示 POST /token 授权码兑换参数，见技术文档 §6.3。
+// CodeInput 表示 POST /token 授权码兑换参数。
 type CodeInput struct {
 	ClientID     string
 	ClientSecret string
@@ -297,7 +297,7 @@ type CodeInput struct {
 	CodeVerifier string
 }
 
-// RefreshInput 表示 POST /token 刷新令牌参数，见技术文档 §6.3。
+// RefreshInput 表示 POST /token 刷新令牌参数。
 type RefreshInput struct {
 	ClientID     string
 	ClientSecret string
@@ -308,21 +308,21 @@ type RefreshInput struct {
 
 // TokenResult 表示 /token 端点成功签发的明文凭据响应。
 type TokenResult struct {
-	TokenType    string `json:"token_type"`
-	AccessToken  string `json:"access_token"`
-	ExpiresIn    int64  `json:"expires_in"`
-	Scope        string `json:"scope"`
-	IDToken      string `json:"id_token,omitempty"`
-	RefreshToken string `json:"refresh_token,omitempty"`
+	TokenType    string
+	AccessToken  string
+	ExpiresIn    int64
+	Scope        string
+	IDToken      string
+	RefreshToken string
 }
 
 // UserInfoResult 表示 /userinfo 端点按 scope 组装的公开声明。
 type UserInfoResult struct {
-	Sub               string `json:"sub"`
-	PreferredUsername string `json:"preferred_username,omitempty"`
+	Sub               string
+	PreferredUsername string
 }
 
-// ClientInput 表示管理端创建 RP 的输入参数，见技术文档 §6.6。
+// ClientInput 表示管理端创建 RP 的输入参数。
 type ClientInput struct {
 	Name                string
 	RedirectURIs        []string
@@ -333,7 +333,7 @@ type ClientInput struct {
 	AllowedEmailDomains []string
 }
 
-// ClientPatch 表示管理端局部更新 RP 的参数，见技术文档 §6.6。
+// ClientPatch 表示管理端局部更新 RP 的参数。
 type ClientPatch struct {
 	Name                *string
 	RedirectURIs        *[]string
@@ -371,7 +371,7 @@ type ClientCreated struct {
 	ClientSecret string
 }
 
-// SendEmailInput 表示发送注册或账户绑定邮箱验证码的参数，见技术文档 §18.4。
+// SendEmailInput 表示发送注册或账户绑定邮箱验证码的参数。
 type SendEmailInput struct {
 	Email             string
 	Purpose           string
@@ -407,14 +407,14 @@ type UserEmailView struct {
 	VerifiedAt int64
 }
 
-// TransferAdminInput 表示本地 CLI 执行管理员权限交接的参数，见技术文档 §14.3。
+// TransferAdminInput 表示本地 CLI 执行管理员权限交接的参数。
 type TransferAdminInput struct {
 	FromSubject string
 	ToSubject   string
 	ActionID    string
 }
 
-// DeleteUserInput 表示本地 CLI 执行用户注销删除的参数，见技术文档 §14.3 与 §18.6。
+// DeleteUserInput 表示本地 CLI 执行用户注销删除的参数。
 type DeleteUserInput struct {
 	Subject   string
 	RequestID string

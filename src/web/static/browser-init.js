@@ -4,7 +4,7 @@
   "use strict";
   var guardKey = "ginkgoid-browser-init-tried";
   function showFailure(message) {
-    var notice = document.querySelector("[role=status]");
+    var notice = document.querySelector("[data-browser-init-status]");
     if (notice) {
       notice.textContent = message;
       notice.className = "error-box";

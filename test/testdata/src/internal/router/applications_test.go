@@ -255,13 +255,43 @@ func verifyApplicationLifecycle(t *testing.T,
 	}
 	draftPath := draftMatch[1]
 	draftID := strings.TrimPrefix(draftPath, "/account/apps/")
+	// 编辑令牌绑定本人草稿；校验失败保留原申请，提交成功必须更换 DNS 证明。
+	editURL := "/account/apps?edit=" + draftID
+	expect(get(editURL, admin), http.StatusNotFound)
+	editPage := get(editURL, owner)
+	expect(editPage, http.StatusOK)
+	draftForm.Set("edit", draftID)
+	expect(post("/account/apps", draftForm, owner), http.StatusForbidden)
+	draftForm.Set("csrf", formCSRF(editPage, "/account/apps"))
+	draftForm.Set("domain", "wrong.example.org")
+	bad := post("/account/apps", draftForm, owner)
+	expect(bad, http.StatusBadRequest)
+	if !strings.Contains(bad.Body.String(), `value="wrong.example.org"`) {
+		t.Fatal("提交错误时未回填域名")
+	}
+	expect(get(editURL, owner), http.StatusOK)
+	draftForm.Set("domain", "draft.example.org")
+	draftForm.Set("name", "Revised Draft")
+	expect(post("/account/apps", draftForm, owner), http.StatusSeeOther)
+	expect(post("/account/apps", draftForm, owner), http.StatusNotFound)
+	expect(get(editURL, owner), http.StatusNotFound)
+	appsPage = get("/account/apps", owner)
+	draftMatch = regexp.MustCompile(`action="(/account/apps/[^"]+)"`).FindStringSubmatch(appsPage.Body.String())
+	if len(draftMatch) != 2 || draftMatch[1] == draftPath || !strings.Contains(appsPage.Body.String(), "Revised Draft") {
+		t.Fatal("修改未换发 TXT 或未保存新名称")
+	}
+	draftPath = draftMatch[1]
+	draftID = strings.TrimPrefix(draftPath, "/account/apps/")
+	draftForm.Set("edit", draftID)
+	draftForm.Set("csrf", formCSRF(get("/account/apps?edit="+draftID, owner), "/account/apps"))
 	dnsRecords["_ginkgoid-verify.draft.example.org."] = []string{"ginkgoid-verification=" + draftID}
 	draftAction := url.Values{"csrf": {formCSRF(appsPage, draftPath)}, "action": {"verify_dns"}}
 	expect(post(draftPath, draftAction, owner), http.StatusSeeOther)
+	expect(post("/account/apps", draftForm, owner), http.StatusConflict)
 	backdateDNS(draftID)
 	draftAction.Set("action", "delete_draft")
 	expect(post(draftPath, draftAction, owner), http.StatusSeeOther)
-	if strings.Contains(get("/account/apps", owner).Body.String(), "Draft To Delete") {
+	if strings.Contains(get("/account/apps", owner).Body.String(), "Revised Draft") {
 		t.Fatal("待核验草稿删除后仍展示在列表中")
 	}
 

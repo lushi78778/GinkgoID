@@ -1,5 +1,5 @@
 {{/* 复用登录表单中的用户名、流程字段和 CSRF 字段。密码、动态验证码、通行密钥和恢复码各有操作入口。 */}}{{define "login_identity"}}
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{template "csrf_field" .CSRF}}
   {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
   {{if .Username}}
   <input type="hidden" name="step" value="authenticate">
@@ -17,7 +17,7 @@
   {{if .PasswordChanged}}<p class="notice" role="status">密码已修改，请用新密码登录。</p>{{end}}
   {{if .Recovered}}<p class="notice" role="status">密码已重置，请使用新密码登录。如从接入网站而来，请在该网站重新发起登录。</p>{{end}}
   {{if .NeedBrowserInit}}
-    <p class="notice" role="status">正在初始化浏览器会话，请稍候。</p>
+    <p class="notice" role="status" data-browser-init-status>正在初始化浏览器会话，请稍候。</p>
     <noscript><p class="error-box">请启用 JavaScript 和站点 Cookie 后重新加载页面。</p></noscript>
   {{else if .Username}}
     <details name="login-method" open>
@@ -29,7 +29,7 @@
         <label for="login-password">密码</label>
         <div class="field-password">
           <input id="login-password" type="password" name="password" autocomplete="current-password" required>
-          <button class="btn btn-secondary" type="button" aria-controls="login-password" aria-pressed="false" hidden>显示</button>
+          {{template "password_toggle" "login-password"}}
         </div>
       </div>
       <button type="submit" class="btn btn-primary">登录</button>
@@ -68,7 +68,7 @@
           <label for="recovery-new-password">新密码</label>
           <div class="field-password">
             <input id="recovery-new-password" type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="72" required>
-            <button class="btn btn-secondary" type="button" aria-label="显示密码" aria-controls="recovery-new-password" aria-pressed="false" hidden>显示</button>
+            {{template "password_toggle" "recovery-new-password"}}
           </div>
         </div>
         <p class="muted">密码至少 12 个字符，最多 72 字节。</p>
@@ -90,7 +90,7 @@
     {{end}}
     {{if .LogoutCSRF}}
       <form class="rule" method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
-        <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
+        {{template "csrf_field" .LogoutCSRF}}
         <button type="submit" class="btn btn-quiet">退出当前浏览器全部会话</button>
       </form>
     {{end}}

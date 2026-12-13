@@ -131,7 +131,7 @@ func TestSignIDToken_VerifyAndTamper(t *testing.T) {
 	}
 }
 
-// TestParseRSAKeys_Validation 验证 PKCS#8 私钥、SPKI 公钥解析与弱密钥/非 RSA 密钥拒绝，见技术文档 §10。
+// TestParseRSAKeys_Validation 验证 PKCS#8 私钥、SPKI 公钥解析与弱密钥/非 RSA 密钥拒绝。
 func TestParseRSAKeys_Validation(t *testing.T) {
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

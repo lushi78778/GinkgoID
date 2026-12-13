@@ -2,11 +2,11 @@
 <header class="row-between mb-6 sm:mb-8">
   <div class="min-w-0 space-y-2">
     <h1 class="page-title">我的接入申请</h1>
-    <p class="muted">先完成开发者认证。站点通过 DNS 核验后即可启用并领取凭据。</p>
+    <p class="muted">{{if not .CanManage}}先完成开发者认证。{{end}}站点通过 DNS 核验后即可启用并领取凭据。</p>
   </div>
   <div class="button-row">
     <a class="btn btn-secondary" href="/account">返回我的账户</a>
-    {{if .CanManage}}<a class="btn btn-primary" href="#application-form">申请接入</a>{{else}}<a class="btn btn-primary" href="/account/developer">开发者认证</a>{{end}}
+    {{if .CanManage}}<a class="btn btn-primary" href="{{if .Edit}}/account/apps{{end}}#application-form">申请接入</a>{{else}}<a class="btn btn-primary" href="/account/developer">开发者认证</a>{{end}}
   </div>
 </header>
 
@@ -49,8 +49,9 @@
           </div>
         </dl>
         <form method="post" action="/account/apps/{{.ID}}">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          {{template "csrf_field" .CSRF}}
           <div class="button-row">
+            {{if eq .Status "pending"}}<a class="btn btn-secondary" href="/account/apps?edit={{.ID}}#application-form">修改草稿</a>{{end}}
             <button class="btn btn-primary" type="submit" name="action" value="verify_dns">验证 DNS</button>
             <button class="btn btn-danger" type="submit" name="action" value="delete_draft" data-confirm="确定删除此待核验草稿？删除后需重新填写并获取新的 TXT 记录。">删除草稿</button>
           </div>
@@ -63,10 +64,8 @@
           <button class="btn btn-secondary btn-small" type="button" data-copy="app-client-{{.ID}}" aria-label="复制 Client ID" hidden>复制</button>
           <span class="sr-only" role="status"></span>
         </div>
-        {{end}}
-        {{if .ClientID}}
         <form class="space-y-3" method="post" action="/account/apps/{{.ID}}">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          {{template "csrf_field" .CSRF}}
           <input type="hidden" name="action" value="update_paths">
           <div>
             <p class="muted">当前回调地址</p>
@@ -85,7 +84,7 @@
         <p class="muted">恢复后，用户需要重新授权。</p>
         {{end}}
         <form method="post" action="/account/apps/{{.ID}}">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          {{template "csrf_field" .CSRF}}
           <div class="button-row">
             {{if .ClientID}}
               {{if .ClientDisabled}}
@@ -109,39 +108,46 @@
 
   {{if .CanManage}}
   <section class="panel space-y-5" id="application-form" aria-labelledby="new-application-title">
-    <h2 class="section-title" id="new-application-title">申请接入</h2>
-    <form class="space-y-5" method="post" action="/account/apps">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <h2 class="section-title" id="new-application-title">{{if .Edit}}修改草稿{{else}}申请接入{{end}}</h2>
+    {{if .Edit}}<p class="notice">保存修改后将生成新的 TXT 记录，请替换原记录后再验证。</p>{{end}}
+    <p class="field-help">带 * 的项目必填。保存后可在核验前修改，核验通过后资料锁定。</p>
+    {{if .FormError}}<p class="error-box" role="alert" tabindex="-1" autofocus>{{.FormError}}</p>{{end}}
+    <form class="space-y-5" method="post" action="/account/apps" data-application>
+      {{if .Edit}}<input type="hidden" name="edit" value="{{.Edit}}">{{end}}
+      {{template "csrf_field" .CSRF}}
       <fieldset class="space-y-3">
         <legend class="font-semibold">网站与负责人</legend>
         <div class="form-grid">
-          <label class="field">网站名称 <input name="name" maxlength="128" required></label>
-          <label class="field">完整域名 <input name="domain" placeholder="app.example.com" autocapitalize="none" spellcheck="false" maxlength="236" aria-describedby="domain-help" required></label>
+          <label class="field">网站名称 * <input name="name" maxlength="128" value="{{.Draft.name}}" required></label>
+          <label class="field">完整域名 * <input name="domain" placeholder="app.example.com" autocapitalize="none" spellcheck="false" maxlength="236" aria-describedby="domain-help" value="{{.Draft.domain}}" required></label>
           <p id="domain-help" class="muted sm:col-span-2">每份申请只对应一个域名。子域名单独申请，回调地址必须使用同一域名。</p>
-          <label class="field">负责人姓名 <input name="responsible_name" maxlength="128" required></label>
-          <label class="field">公开联系渠道 <input name="contact" maxlength="256" required></label>
-          <label class="field">ICP备案号 <input name="icp_record_number" maxlength="128" required></label>
-          <label class="field">公安联网备案号 <input name="psb_record_number" maxlength="128" required></label>
+          <label class="field">负责人姓名 * <input name="responsible_name" maxlength="128" value="{{.Draft.responsible_name}}" required></label>
+          <label class="field">公开联系渠道 * <input name="contact" maxlength="256" value="{{.Draft.contact}}" required></label>
+          <label class="field">ICP备案号 * <input name="icp_record_number" maxlength="128" value="{{.Draft.icp_record_number}}" required></label>
+          <label class="field">公安联网备案号 * <input name="psb_record_number" maxlength="128" value="{{.Draft.psb_record_number}}" required></label>
         </div>
       </fieldset>
       <fieldset class="space-y-3">
         <legend class="font-semibold">信息处理与授权</legend>
         <div class="form-grid">
-          <label class="field sm:col-span-2">信息处理地址 <textarea name="processing_address" rows="2" maxlength="512" required></textarea></label>
-          <label class="field sm:col-span-2">个人信息处理规则链接 <input type="url" name="privacy_policy_url" autocapitalize="none" spellcheck="false" maxlength="2048" required></label>
-          <label class="field sm:col-span-2">HTTPS 回调地址（每行一条） <textarea name="redirect_uris" rows="3" autocapitalize="none" spellcheck="false" required></textarea></label>
-          <label class="field sm:col-span-2">接入用途 <textarea name="purpose" rows="2" maxlength="512" required></textarea></label>
+          <label class="field sm:col-span-2">信息处理地址 * <textarea name="processing_address" rows="2" maxlength="512" required>{{.Draft.processing_address}}</textarea></label>
+          <label class="field sm:col-span-2">个人信息处理规则链接（HTTPS） * <input type="url" name="privacy_policy_url" autocapitalize="none" spellcheck="false" maxlength="2048" value="{{.Draft.privacy_policy_url}}" required></label>
+          <label class="field sm:col-span-2">HTTPS 回调地址（每行一条） * <textarea name="redirect_uris" rows="3" autocapitalize="none" spellcheck="false" placeholder="https://app.example.com/callback" aria-describedby="callback-help" required>{{.Draft.redirect_uris}}</textarea></label>
+          <p id="callback-help" class="field-help sm:col-span-2">最多 10 条，域名须完全一致，可指定端口。请填写实际回调地址，不能含通配符、片段或预留响应参数。</p>
+          <label class="field sm:col-span-2">接入用途 * <textarea name="purpose" rows="2" maxlength="512" required>{{.Draft.purpose}}</textarea></label>
           <div class="field sm:col-span-2">
-            <label for="application-scope">权限范围</label>
-            <select id="application-scope" name="scope" required>
-              <option value="openid">账号标识和认证时间（openid）</option>
-              <option value="openid profile">账号标识、认证时间和用户名（openid profile）</option>
+            <label for="application-scope">权限范围 *</label>
+            <select id="application-scope" aria-describedby="scope-help" name="scope" required>
+              <option value="openid">openid</option>
+              <option value="openid profile"{{if eq .Draft.scope "openid profile"}} selected{{end}}>openid profile</option>
             </select>
+            <p class="field-help" id="scope-help">openid 提供账号标识和认证时间。仅在需要用户名时选择 openid profile。</p>
           </div>
         </div>
       </fieldset>
-      <label class="check"><input type="checkbox" name="separate_handler"><span>网站是独立个人信息处理者</span></label>
-      <button class="btn btn-primary" type="submit">保存并获取 TXT 核验记录</button>
+      <label class="check"><input type="checkbox" name="separate_handler"{{if .Draft.separate_handler}} checked{{end}}><span>网站是独立个人信息处理者（按实际情况勾选）</span></label>
+      <button class="btn btn-primary" type="submit">{{if .Edit}}保存修改并换发 TXT{{else}}保存并获取 TXT 核验记录{{end}}</button>
+      {{if .Edit}}<a class="btn btn-secondary" href="/account/apps">取消修改</a>{{end}}
     </form>
   </section>
   {{else}}

@@ -1,0 +1,331 @@
+package service
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+)
+
+// BootstrapAdmin 在首位管理员尚未存在时通过本地 CLI 创建待验证邮箱的管理员账户。
+func (s *AccountService) BootstrapAdmin(ctx context.Context, in BootstrapInput) error {
+	username, err := model.NormalizeUsername(in.Username)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	if err := model.ValidatePassword(in.Password); err != nil {
+		return ErrInvalidInput
+	}
+	pwHash, err := s.rt.hashPassword(ctx, in.Password, false)
+	if err != nil {
+		return err
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		exists, err := tx.AdminExists(ctx)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return ErrAdminExists
+		}
+		reserved, err := s.rt.isUsernameReserved(ctx, tx, username, now)
+		if err != nil {
+			return err
+		}
+		if reserved {
+			return ErrUsernameUnavailable
+		}
+		subject, err := s.allocateSubject(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.CreateUser(ctx, model.User{
+			Subject:         subject,
+			Username:        username,
+			PasswordHash:    pwHash,
+			IsAdmin:         true,
+			TermsVersion:    s.rt.opts.TermsVersion,
+			TermsAcceptedAt: now,
+			CreatedAt:       now,
+		})
+		if errors.Is(err, dao.ErrConflict) {
+			return ErrUsernameUnavailable
+		}
+		return err
+	})
+}
+
+// CreateUser 通过本地 CLI 创建待验证邮箱的普通账户并记录协议接受版本。
+func (s *AccountService) CreateUser(ctx context.Context, in CreateUserInput) (string, error) {
+	username, err := model.NormalizeUsername(in.Username)
+	if err != nil {
+		return "", ErrInvalidInput
+	}
+	if err := model.ValidatePassword(in.Password); err != nil {
+		return "", ErrInvalidInput
+	}
+	pwHash, err := s.rt.hashPassword(ctx, in.Password, false)
+	if err != nil {
+		return "", err
+	}
+	var subject string
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		reserved, err := s.rt.isUsernameReserved(ctx, tx, username, now)
+		if err != nil {
+			return err
+		}
+		if reserved {
+			return ErrUsernameUnavailable
+		}
+		subject, err = s.allocateSubject(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.CreateUser(ctx, model.User{
+			Subject:         subject,
+			Username:        username,
+			PasswordHash:    pwHash,
+			IsAdmin:         false,
+			TermsVersion:    s.rt.opts.TermsVersion,
+			TermsAcceptedAt: now,
+			CreatedAt:       now,
+		})
+		if errors.Is(err, dao.ErrConflict) {
+			return ErrUsernameUnavailable
+		}
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return subject, nil
+}
+
+// ResetPassword 通过本地 CLI 重置指定用户密码并在同一事务撤销全部会话、未消费码与派生令牌。
+func (s *AccountService) ResetPassword(ctx context.Context, rawUsername, newPassword string) error {
+	username, err := model.NormalizeUsername(rawUsername)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	if err := model.ValidatePassword(newPassword); err != nil {
+		return ErrInvalidInput
+	}
+	pwHash, err := s.rt.hashPassword(ctx, newPassword, false)
+	if err != nil {
+		return err
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		u, err := tx.UserByUsername(ctx, username)
+		if errors.Is(err, dao.ErrNotFound) {
+			return ErrInvalidInput
+		}
+		if err != nil {
+			return err
+		}
+		return resetPasswordInTx(ctx, tx, u.ID, pwHash, now)
+	})
+}
+
+// RevokeUserSessions 通过本地 CLI 撤销指定用户的全部会话、未消费码与派生令牌（保留密码）。
+func (s *AccountService) RevokeUserSessions(ctx context.Context, rawUsername string) error {
+	username, err := model.NormalizeUsername(rawUsername)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		u, err := tx.UserByUsername(ctx, username)
+		if errors.Is(err, dao.ErrNotFound) {
+			return ErrInvalidInput
+		}
+		if err != nil {
+			return err
+		}
+		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
+	})
+}
+
+// DisableUser 通过本地 CLI 停用账户并撤销其全部凭据，拒绝停用最后一位启用管理员。
+func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) error {
+	username, err := model.NormalizeUsername(rawUsername)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		u, err := tx.UserByUsername(ctx, username)
+		if errors.Is(err, dao.ErrNotFound) {
+			return ErrInvalidInput
+		}
+		if err != nil {
+			return err
+		}
+		if u.IsAdmin && u.DisabledAt == nil {
+			cnt, err := tx.ActiveAdminCount(ctx)
+			if err != nil {
+				return err
+			}
+			if cnt <= 1 {
+				return ErrLastAdmin
+			}
+		}
+		if _, err := tx.DisableUser(ctx, u.ID, now); err != nil {
+			return err
+		}
+		if err := s.rt.pauseOwnedClientsInTx(ctx, tx, u.ID, now); err != nil {
+			return err
+		}
+		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
+	})
+}
+
+// TransferAdmin 在单个写事务内将管理员权限从启用管理员交接给已验证邮箱的启用普通账户，并撤销双方旧凭据。
+func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInput) error {
+	if in.FromSubject == "" || in.ToSubject == "" || in.FromSubject == in.ToSubject || in.ActionID == "" {
+		return ErrInvalidInput
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		fromUser, err := tx.UserBySubject(ctx, in.FromSubject)
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
+			return err
+		}
+		if err != nil || !fromUser.IsAdmin || fromUser.DisabledAt != nil {
+			return ErrInvalidInput
+		}
+		toUser, err := tx.UserBySubject(ctx, in.ToSubject)
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
+			return err
+		}
+		if err != nil || toUser.IsAdmin || toUser.DisabledAt != nil {
+			return ErrInvalidInput
+		}
+		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
+			return err
+		}
+		// 先授予再撤销，避免任何中间态无管理员。
+		if n, err := tx.SetUserAdmin(ctx, toUser.ID, true); err != nil {
+			return err
+		} else if n != 1 {
+			return errors.New("授予新管理员权限失败")
+		}
+		if n, err := tx.SetUserAdmin(ctx, fromUser.ID, false); err != nil {
+			return err
+		} else if n != 1 {
+			return errors.New("撤销原管理员权限失败")
+		}
+		if err := revokeUserCredentialsInTx(ctx, tx, fromUser.ID, now); err != nil {
+			return err
+		}
+		return revokeUserCredentialsInTx(ctx, tx, toUser.ID, now)
+	})
+}
+
+// DeleteUser 在事务内清理业务数据、保留用户名冷却指纹，提交前写 pending，提交后再写 completed。
+func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) error {
+	if in.Subject == "" || in.RequestID == "" {
+		return ErrInvalidInput
+	}
+	var entry model.PrivacyJournalEntry
+	if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		target, err := tx.UserBySubject(ctx, in.Subject)
+		if errors.Is(err, dao.ErrNotFound) {
+			return ErrInvalidInput
+		}
+		if err != nil {
+			return err
+		}
+
+		unVer, unMAC := s.rt.usernameMACActive(target.Username)
+		if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
+			return err
+		}
+		if err := s.rt.deleteUserInTx(ctx, tx, target, now, false); err != nil {
+			return err
+		}
+		if s.rt.opts.Journal == nil {
+			return nil
+		}
+		subVer, subMAC := s.rt.journalSubjectMAC(target.PrivacySubject)
+		entry = model.PrivacyJournalEntry{
+			ActionID:           "user_delete:" + in.RequestID,
+			Action:             "user_delete",
+			Status:             "pending",
+			KeyVersion:         subVer,
+			SubjectMAC:         subMAC,
+			UsernameKeyVersion: unVer,
+			UsernameMAC:        hex.EncodeToString(unMAC[:]),
+			RequestID:          in.RequestID,
+			OccurredAt:         now,
+		}
+		jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		// 提交删除前先持久化准备记录。这样即使进程刚提交数据库就终止，恢复时仍可重放处置。
+		return s.rt.opts.Journal.Append(jctx, entry)
+	}); err != nil {
+		return err
+	}
+
+	if s.rt.opts.Journal != nil {
+		entry.Status = "completed"
+		// 删除已提交，完成标记独立于调用方取消信号，并限制最长等待时间。
+		jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := s.rt.opts.Journal.Append(jctx, entry); err != nil {
+			s.rt.opts.Logger.Error("写入注销完成日志失败", "request_id", in.RequestID, "err", err)
+		}
+	}
+	return nil
+}
+
+func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *dao.Store, target model.User, now int64, allowLastAdmin bool) error {
+	if !allowLastAdmin && target.IsAdmin && target.DisabledAt == nil {
+		n, err := tx.ActiveAdminCount(ctx)
+		if err != nil {
+			return err
+		}
+		if n <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	for ver, key := range rt.opts.PrivacyKeys.Keys {
+		mac := model.DerivePrivacyMAC(key, purposeConsentSubject, target.PrivacySubject)
+		if _, err := tx.DeleteUserConsentEvents(ctx, ver, mac, now); err != nil {
+			return err
+		}
+	}
+	if err := rt.deleteOwnedClientsInTx(ctx, tx, target.ID, now); err != nil {
+		return err
+	}
+	return tx.DeleteUser(ctx, target.ID)
+}
+
+func revokeUserCredentialsInTx(ctx context.Context, tx *dao.Store, userID, now int64) error {
+	if _, err := tx.RevokeUserSessions(ctx, userID, now); err != nil {
+		return err
+	}
+	if _, err := tx.InvalidateUserCodes(ctx, userID, now); err != nil {
+		return err
+	}
+	sel := model.TokenSelector{UserID: &userID}
+	if err := tx.RevokeGrantTokens(ctx, sel, now); err != nil {
+		return err
+	}
+	if _, err := tx.AbortUserFlows(ctx, userID, now); err != nil {
+		return err
+	}
+	if err := tx.DeleteUserEmailChallenges(ctx, userID); err != nil {
+		return err
+	}
+	if err := tx.DeleteLoginChallengesByUserID(ctx, userID); err != nil {
+		return err
+	}
+	return nil
+}

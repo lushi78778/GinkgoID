@@ -13,14 +13,19 @@
     const field = control.querySelector("input");
     const toggle = control.querySelector("button");
     if (!field || !toggle) continue;
-    toggle.setAttribute("aria-label", "显示密码");
-    toggle.removeAttribute("aria-pressed");
-    toggle.hidden = false;
-    toggle.addEventListener("click", function () {
-      const visible = field.type === "password";
+
+    // 切换和历史恢复共用同一状态更新，按钮名称描述下一步动作。
+    function setVisible(visible) {
       field.type = visible ? "text" : "password";
       toggle.textContent = visible ? "隐藏" : "显示";
       toggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+    }
+    toggle.hidden = false;
+    toggle.addEventListener("click", function () {
+      setVisible(field.type === "password");
+    });
+    window.addEventListener("pagehide", function (event) {
+      if (event.persisted) setVisible(false);
     });
   }
 
@@ -78,6 +83,17 @@
     }
     form.dataset.submitting = "";
     form.setAttribute("aria-busy", "true");
+  });
+
+  // 浏览器可能将整页保留在前进后退缓存中。移除凭据和二维码，避免恢复页面时再次展示。
+  window.addEventListener("pagehide", function (event) {
+    if (!event.persisted) return;
+    for (const panel of document.querySelectorAll("[data-sensitive]")) {
+      panel.textContent = "已离开凭据页，敏感内容已清除。";
+    }
+    for (const field of document.querySelectorAll('[data-password-control] input, input[type="password"], input[autocomplete="one-time-code"]')) {
+      field.value = "";
+    }
   });
 
   window.addEventListener("pageshow", function () {

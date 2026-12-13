@@ -6,11 +6,10 @@ package service
 import (
 	"bytes"
 	"context"
-	"errors"
 	"strconv"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 // ChangePasswordInput 携带会话凭据、浏览器凭据、限流键和新旧密码。
@@ -39,17 +38,14 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 		return err
 	}
 	if err := rt.comparePassword(ctx, auth.PasswordHash, in.Current); err != nil {
-		if errors.Is(err, ErrBcryptBusy) {
-			return err
-		}
-		return ErrInvalidCredentials
+		return err
 	}
 	hash, err := rt.hashPassword(ctx, in.New, true)
 	if err != nil {
 		return err
 	}
 
-	return rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, in.Session, in.Browser, now, false)
 		if err != nil {
@@ -70,4 +66,15 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 		}
 		return revokeUserCredentialsInTx(ctx, tx, fresh.ID, now)
 	})
+}
+
+// 恢复码重置与本地运维重置都清除旧登录方式。主动改密已确认原密码，保留已绑定的登录方式。
+func resetPasswordInTx(ctx context.Context, tx *dao.Store, userID int64, hash []byte, now int64) error {
+	if _, err := tx.UpdateUserPassword(ctx, userID, hash); err != nil {
+		return err
+	}
+	if err := tx.ClearUserLoginMethods(ctx, userID); err != nil {
+		return err
+	}
+	return revokeUserCredentialsInTx(ctx, tx, userID, now)
 }

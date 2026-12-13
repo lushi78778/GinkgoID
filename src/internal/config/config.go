@@ -21,7 +21,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
-// EmailMode 表示邮箱准入校验策略，见技术文档 §18.3。
+// EmailMode 表示邮箱准入校验策略。
 type EmailMode string
 
 const (
@@ -31,13 +31,13 @@ const (
 	EmailModeAllowedDomains EmailMode = "allowed_domains"
 )
 
-// PrivacyKeyRing 表示版本化隐私 HMAC 密钥环，见技术文档 §14.1。
+// PrivacyKeyRing 表示版本化隐私 HMAC 密钥环。
 type PrivacyKeyRing struct {
 	Active string
 	Keys   map[string][]byte
 }
 
-// Config 保存经校验的 GinkgoID 运行时与 CLI 配置，见技术文档 §14.1 与 §18.5。
+// Config 保存经校验的 GinkgoID 运行时与 CLI 配置。
 type Config struct {
 	DemoURL              string
 	Issuer               string
@@ -323,7 +323,7 @@ func (cfg *Config) applySMTPProvider(provider string) error {
 	return nil
 }
 
-// ValidateIssuer 校验 issuer 为规范化 HTTPS origin（不含末尾斜杠、path、query、fragment 或 userinfo），见技术文档 §14.1。
+// ValidateIssuer 校验 issuer 为规范化 HTTPS origin（不含末尾斜杠、path、query、fragment 或 userinfo）。
 func ValidateIssuer(raw string) error {
 	if raw == "" {
 		return errors.New("issuer 不能为空")
@@ -386,7 +386,7 @@ func decodeConfigBytes(name, encoded string, minBytes int) ([]byte, error) {
 	return data, nil
 }
 
-// ExtractRateLimitKey 按技术文档 §13.2 提取并归并限流来源标识：
+// ExtractRateLimitKey 提取并归并限流来源标识：
 // 先对 TCP peer 调用 Unmap()，命中可信代理 CIDR 时要求单值合法 X-Real-IP；IPv4 按 /32，IPv6 按 /64 归并。
 func ExtractRateLimitKey(remoteAddr string, realIPHeaders []string, trustedProxies []netip.Prefix) (string, error) {
 	clientAddr, err := ExtractClientIP(remoteAddr, realIPHeaders, trustedProxies)

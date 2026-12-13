@@ -11,7 +11,7 @@
   {{else}}
   {{if .Profile.ReviewNote}}<p class="error-box" role="status">{{.Profile.ReviewNote}}</p>{{end}}
   <form class="space-y-4" method="post" action="/account/developer">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{template "csrf_field" .CSRF}}
     <label class="field">主体类型
       <select name="kind" required>
         <option value="individual" {{if eq .Profile.Kind "individual"}}selected{{end}}>个人</option>

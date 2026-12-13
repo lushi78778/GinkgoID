@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lushi78778/GinkgoID/src/internal/store"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 )
 
 func TestHealthcheckAddress(t *testing.T) {
@@ -29,7 +29,7 @@ func TestHealthcheckAddress(t *testing.T) {
 	}
 }
 
-// TestCLI_BootstrapUserAndMaintenance 验证本地 CLI 管理员引导、重复引导拒绝、建号、重置密码与凭据失效，见技术文档 §14.3。
+// TestCLI_BootstrapUserAndMaintenance 验证本地 CLI 管理员引导、重复引导拒绝、建号、重置密码与凭据失效。
 func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -78,7 +78,7 @@ func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	if err := run(ctx, []string{"maintenance", "restore-backup"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("恢复时明确提供空处置日志应成功，实际 %v", err)
 	}
-	st, err := store.Open(ctx, env["GINKGOID_DB_PATH"])
+	st, err := dao.Open(ctx, env["GINKGOID_DB_PATH"])
 	if err != nil {
 		t.Fatal(err)
 	}

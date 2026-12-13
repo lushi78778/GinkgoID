@@ -6,6 +6,8 @@ package service
 import (
 	"errors"
 	"fmt"
+
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 )
 
 // ErrInvalidInput 表示用例参数缺失、冲突或超出约定边界。
@@ -94,4 +96,12 @@ func (e *RateLimitError) Error() string {
 // Unwrap 允许调用方通过 errors.Is(err, ErrRateLimited) 识别限流错误。
 func (e *RateLimitError) Unwrap() error {
 	return ErrRateLimited
+}
+
+// RejectedLoginMethod 统一归类登录方式校验失败，避免 HTTP 层依赖数据库错误。
+func RejectedLoginMethod(err error) bool {
+	return errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidInput) ||
+		errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrEmailRequired) ||
+		errors.Is(err, ErrEmailNotAllowed) || errors.Is(err, ErrFlowUnavailable) ||
+		errors.Is(err, dao.ErrNotFound) || errors.Is(err, dao.ErrConflict)
 }

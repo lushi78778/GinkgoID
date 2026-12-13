@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 func TestAccountService_MigrateLegacyTestSubject(t *testing.T) {
@@ -43,7 +43,7 @@ func TestAccountService_MigrateLegacyTestSubject(t *testing.T) {
 	if err != nil || u.ID != userID || !u.IsAdmin || u.PrivacySubject != oldSubject {
 		t.Fatalf("账号关联未保留: %+v, err = %v", u, err)
 	}
-	if _, err := env.st.UserBySubject(ctx, oldSubject); !errors.Is(err, store.ErrNotFound) {
+	if _, err := env.st.UserBySubject(ctx, oldSubject); !errors.Is(err, dao.ErrNotFound) {
 		t.Fatalf("旧 sub 仍可查询: %v", err)
 	}
 	if email, err := env.st.UserEmailByUserID(ctx, userID); err != nil || email.BindingID != bindingID {
@@ -55,7 +55,7 @@ func TestAccountService_MigrateLegacyTestSubject(t *testing.T) {
 	}
 
 	rollback := errors.New("模拟 SQLite 提交前失败")
-	err = env.st.WithTx(ctx, func(tx *store.Store) error {
+	err = env.st.WithTx(ctx, func(tx *dao.Store) error {
 		n, err := account.allocateSubject(ctx, tx)
 		if err != nil || n != "066003" {
 			t.Fatalf("回滚前分配 sub = %q, err = %v", n, err)
@@ -95,7 +95,7 @@ func TestAccountService_RegistrationAssignsSubjectAfterEmailVerification(t *test
 	if err := env.svcs.Account.Register(ctx, in); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("错误验证码应拒绝注册, err = %v", err)
 	}
-	if _, err := env.st.UserByUsername(ctx, in.Username); !errors.Is(err, store.ErrNotFound) {
+	if _, err := env.st.UserByUsername(ctx, in.Username); !errors.Is(err, dao.ErrNotFound) {
 		t.Fatalf("未验证邮箱不应建号, err = %v", err)
 	}
 	in.EmailCode = code

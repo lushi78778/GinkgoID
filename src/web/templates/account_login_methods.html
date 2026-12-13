@@ -1,5 +1,5 @@
 {{/* 登录方式设置复用确认密码表单。通行密钥通过数据属性交给前端脚本分两步提交。 */}}{{define "confirm_password"}}
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{template "csrf_field" .CSRF}}
   <label class="field">当前密码
     <input type="password" name="current_password" autocomplete="current-password" required>
   </label>
@@ -9,30 +9,30 @@
   <header class="space-y-2">
     <a class="link" href="/account">返回我的账户</a>
     <h1 class="page-title">登录方式</h1>
-    <p class="muted">设置后，登录时可直接使用动态验证码或通行密钥。</p>
+    <p class="muted">{{if .CanEnrollTOTP}}设置后，登录时可直接使用动态验证码或通行密钥。{{else}}管理员可使用密码或通行密钥登录，不能使用动态验证码直接登录。{{end}}</p>
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
-  <section class="panel space-y-4">
+  <section class="panel space-y-4"{{if .TOTPSecret}} data-sensitive{{end}}>
     <h2 class="section-title" id="totp">动态验证码</h2>
-    {{if .Result.TOTPSecret}}
+    {{if .TOTPSecret}}
       <p>在验证器中扫描二维码，再输入当前的 6 位验证码。设置请求有效期为 5 分钟。</p>
       {{if .TOTPQR}}<img src="{{.TOTPQR}}" width="192" height="192" alt="动态验证码设置二维码">{{end}}
       <details{{if not .TOTPQR}} open{{end}}>
         <summary class="method-summary">手动输入密钥</summary>
         <p class="muted">类型选基于时间（TOTP），算法 SHA-1，6 位，每 30 秒更新。</p>
         <div class="copy-row" data-copy-group>
-          <code id="totp-setup-key">{{.Result.TOTPSecret}}</code>
+          <code id="totp-setup-key">{{.TOTPSecret}}</code>
           <button class="btn btn-secondary btn-small" type="button" data-copy="totp-setup-key" hidden>复制密钥</button>
           <span class="muted" data-copy-status role="status"></span>
         </div>
       </details>
       <form class="space-y-4" method="post" action="/account/login-methods">
         <input type="hidden" name="action" value="totp-finish">
-        <input type="hidden" name="challenge" value="{{.Result.Challenge}}">
+        <input type="hidden" name="challenge" value="{{.Challenge}}">
         <label class="field">当前验证码
           <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
         </label>
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "csrf_field" .CSRF}}
         <div class="button-row">
           <button class="btn btn-primary" type="submit">确认启用</button>
           <a class="link" href="/account/login-methods">取消</a>
@@ -48,11 +48,13 @@
         <button class="btn btn-danger" name="action" value="totp-remove" type="submit">关闭动态验证码</button>
       </form>
       </details>
-    {{else}}
+    {{else if .CanEnrollTOTP}}
       <form class="space-y-4" method="post" action="/account/login-methods">
         {{template "confirm_password" .}}
         <button class="btn btn-secondary" name="action" value="totp-begin" type="submit">设置动态验证码</button>
       </form>
+    {{else}}
+      <p class="muted">管理员账户不提供此设置。</p>
     {{end}}
   </section>
   <section class="panel space-y-4">
@@ -68,6 +70,7 @@
         </form>
       </details>
     {{end}}
+    {{if .CanAddPasskey}}
     <details>
     <summary class="method-summary">添加通行密钥</summary>
     <form class="method-form" method="post" action="/account/login-methods" data-passkey="register">
@@ -79,13 +82,16 @@
       <noscript><p class="muted">添加通行密钥需要启用 JavaScript。</p></noscript>
     </form>
     </details>
+    {{else}}
+    <p class="notice">通行密钥已达上限，冻结的密钥也占用名额。请先移除不再使用的密钥。</p>
+    {{end}}
   </section>
-  <section class="panel space-y-4">
+  <section class="panel space-y-4"{{if .RecoveryCodes}} data-sensitive{{end}}>
     <h2 class="section-title" id="recovery-codes-settings">恢复码</h2>
-    {{if .Result.RecoveryCodes}}
+    {{if .RecoveryCodes}}
       <p class="notice">请将这些恢复码保存在安全的地方。离开此页后无法再次查看。用其中任意一枚重置密码后，其余恢复码也会失效。</p>
       <div data-copy-group>
-        <pre id="recovery-codes">{{range .Result.RecoveryCodes}}{{.}}{{"\n"}}{{end}}</pre>
+        <pre id="recovery-codes">{{range .RecoveryCodes}}{{.}}{{"\n"}}{{end}}</pre>
         <button class="btn btn-secondary btn-small" type="button" data-copy="recovery-codes" hidden>复制全部恢复码</button>
         <span class="muted" data-copy-status role="status"></span>
       </div>

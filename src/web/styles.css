@@ -12,7 +12,6 @@
   --color-soft: #f5f7f5;
   --color-brand: #235341;
   --color-brand-dark: #183b2e;
-  --color-forest: #183b2e;
 }
 
 @layer base {
@@ -40,7 +39,7 @@
   .policy-body { @apply space-y-4 break-words leading-relaxed; }
   .policy-body pre { @apply overflow-x-auto whitespace-pre rounded-lg border border-line bg-soft p-4 text-[13px] leading-relaxed; }
   .policy-body pre code { @apply bg-transparent p-0; overflow-wrap: normal; }
-  .policy-body :not(pre) > code { @apply rounded bg-soft px-1.5 py-0.5 text-[0.88em] text-forest; }
+  .policy-body :not(pre) > code { @apply rounded bg-soft px-1.5 py-0.5 text-[0.88em] text-brand-dark; }
   .policy-body h2 { @apply mt-9 border-t border-line pt-6 text-xl font-semibold tracking-tight text-ink; }
   .policy-body h3 { @apply mt-6 text-base font-semibold text-ink; }
   .policy-body blockquote { @apply rounded-r-lg border-l-4 border-brand bg-soft px-4 py-3 text-sm leading-relaxed text-ink; }
@@ -72,7 +71,7 @@
   .btn-primary { @apply border-brand bg-brand text-white hover:border-brand-dark hover:bg-brand-dark; }
   .btn-secondary { @apply border-stroke bg-white text-ink hover:border-brand hover:bg-soft; }
   .btn-danger { @apply border-red-300 bg-white text-red-800 hover:bg-red-50; }
-  .btn-small { @apply min-h-9 px-3 py-1.5; }
+  .btn-small { @apply min-h-11 sm:min-h-9 px-3 py-1.5; }
   .btn-quiet { @apply text-brand hover:bg-soft; }
   form[data-submitting] .btn[type="submit"] { @apply cursor-wait opacity-65; }
 
@@ -82,6 +81,11 @@
       leading-normal text-ink outline-none
       placeholder:text-muted focus:border-brand focus:ring-1 focus:ring-brand;
   }
+  /* 允许长域名、回调地址与权限选项在窄屏内收缩。 */
+  fieldset, .field > * { min-width: 0; }
+  .field [aria-invalid="true"] { @apply border-red-700; }
+  .field-error { @apply text-sm font-normal text-red-800; }
+  .field-error:empty { position: absolute; }
   .field textarea { @apply resize-y; }
   .field-help { @apply text-sm font-normal leading-relaxed text-muted; }
   .field-password { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2; }
@@ -90,7 +94,7 @@
   .check input { @apply mt-0.5; }
 
   .notice, .error-box { @apply border-l-2 px-3 py-2 text-sm leading-relaxed; overflow-wrap: anywhere; }
-  .notice { @apply border-stroke bg-soft text-forest; }
+  .notice { @apply border-stroke bg-soft text-brand-dark; }
   .error-box { @apply border-red-200 bg-red-50 text-red-900; }
   .danger-panel { @apply border-red-200; }
   .empty { @apply text-sm text-muted; }

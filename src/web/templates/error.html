@@ -9,10 +9,6 @@
   <div class="button-row">
     {{if .RecoveryURL}}
     <a class="btn btn-primary" href="{{.RecoveryURL}}">{{.RecoveryLabel}}</a>
-    {{else if or (eq .ErrorCode "domain_unverified") (eq .ErrorCode "dns_unavailable") (eq .ErrorCode "developer_approval_required")}}
-    <a class="btn btn-primary" href="/account/apps">返回我的接入申请</a>
-    {{else if or (eq .ErrorCode "csrf_failed") (eq .ErrorCode "login_required") (eq .ErrorCode "unauthenticated")}}
-    <a class="btn btn-primary" href="/login">重新登录</a>
     {{end}}
     <a class="btn btn-secondary" href="/">返回首页</a>
   </div>

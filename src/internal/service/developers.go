@@ -8,8 +8,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 // ErrDeveloperApprovalRequired 表示普通账号需要先取得开发者认证。
@@ -22,7 +22,7 @@ func (s *ApplicationService) DeveloperAccess(ctx context.Context, session, brows
 		return model.DeveloperProfile{}, false, err
 	}
 	profile, err := s.rt.root.DeveloperProfile(ctx, user.ID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		email, err := s.rt.root.UserEmailByUserID(ctx, user.ID)
 		if err != nil {
 			return model.DeveloperProfile{}, false, err
@@ -52,7 +52,7 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 			return ErrInvalidInput
 		}
 	}
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
@@ -87,18 +87,18 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 		len(note) > 512 || ((decision == "rejected" || decision == "revoked") && note == "") {
 		return ErrInvalidInput
 	}
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, reviewer, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
 		target, err := tx.UserByID(ctx, userID)
-		if errors.Is(err, store.ErrNotFound) || target.DisabledAt != nil {
-			return ErrApplicationNotFound
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
+		}
+		if err != nil || target.DisabledAt != nil {
+			return ErrApplicationNotFound
 		}
 		if decision == "revoked" {
 			n, err := tx.RevokeDeveloperProfile(ctx, userID, reviewer.ID, note, now)
@@ -129,7 +129,7 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 	})
 }
 
-func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *store.Store, user model.User) error {
+func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *dao.Store, user model.User) error {
 	if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *store.Sto
 		return nil
 	}
 	p, err := tx.DeveloperProfile(ctx, user.ID)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && p.Status != "approved") {
+	if errors.Is(err, dao.ErrNotFound) || (err == nil && p.Status != "approved") {
 		return ErrDeveloperApprovalRequired
 	}
 	return err

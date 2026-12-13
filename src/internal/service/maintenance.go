@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
-// MaintenanceService 负责启动前状态校正、独立处置日志重放、定时清理及备份恢复凭据失效，见技术文档 §14.3。
+// MaintenanceService 负责启动前状态校正、独立处置日志重放、定时清理及备份恢复凭据失效。
 type MaintenanceService struct {
 	rt *sharedRuntime
 }
@@ -29,7 +29,7 @@ func (s *MaintenanceService) ResetRateLimits(ctx context.Context) (int64, error)
 	return s.rt.root.ResetRateLimits(ctx)
 }
 
-// RunStartupChecks 在 HTTP 监听前顺序执行待重放处置日志、OP 隐私规则版本升级处置与离线能力关闭校正，见技术文档 §14.3。
+// RunStartupChecks 在 HTTP 监听前顺序执行待重放处置日志、OP 隐私规则版本升级处置与离线能力关闭校正。
 func (s *MaintenanceService) RunStartupChecks(ctx context.Context) error {
 	if err := s.replayPendingJournal(ctx); err != nil {
 		return fmt.Errorf("重放待执行隐私处置日志: %w", err)
@@ -45,7 +45,7 @@ func (s *MaintenanceService) RunStartupChecks(ctx context.Context) error {
 	return nil
 }
 
-// RunCleanup 执行周期性过期数据与墓碑清理，见技术文档 §8。
+// RunCleanup 执行周期性过期数据与墓碑清理。
 func (s *MaintenanceService) RunCleanup(ctx context.Context) error {
 	now := s.rt.nowUnix()
 	return s.rt.root.Cleanup(ctx, model.CleanupLimits{
@@ -56,9 +56,9 @@ func (s *MaintenanceService) RunCleanup(ctx context.Context) error {
 	})
 }
 
-// InvalidateCredentials 执行恢复前全量凭据失效命令（maintenance invalidate-credentials），见技术文档 §14.3。
+// InvalidateCredentials 执行恢复前全量凭据失效命令（maintenance invalidate-credentials）。
 func (s *MaintenanceService) InvalidateCredentials(ctx context.Context) error {
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		return tx.InvalidateAllCredentials(ctx, s.rt.nowUnix())
 	})
 }
@@ -99,7 +99,7 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 		return seqErr
 	}
 
-	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		// 恢复时先检查快照结构，再对当前数据库重放独立记录，最后撤销备份里的旧凭据。
 		if err := tx.CheckIntegrity(ctx); err != nil {
 			return err
@@ -165,7 +165,7 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 	}
 	for _, entry := range pending {
 		finished := true
-		if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+		if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 			idx, err := s.buildSubjectIndex(ctx, tx, []model.PrivacyJournalEntry{entry})
 			if err != nil {
 				return err
@@ -182,7 +182,7 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 				}
 				if userID != 0 {
 					current, err := tx.UserEmailByUserID(ctx, userID)
-					if err != nil && !errors.Is(err, store.ErrNotFound) {
+					if err != nil && !errors.Is(err, dao.ErrNotFound) {
 						return err
 					}
 					finished = err != nil || bindingID != current.BindingID
@@ -226,7 +226,7 @@ func journalBindingID(entry model.PrivacyJournalEntry) ([16]byte, error) {
 	return [16]byte(decoded), nil
 }
 
-func (s *MaintenanceService) buildSubjectIndex(ctx context.Context, tx *store.Store, entries []model.PrivacyJournalEntry) (subjectMACIndex, error) {
+func (s *MaintenanceService) buildSubjectIndex(ctx context.Context, tx *dao.Store, entries []model.PrivacyJournalEntry) (subjectMACIndex, error) {
 	versions := make(map[string][]byte)
 	for _, entry := range entries {
 		key, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]
@@ -251,7 +251,7 @@ func (s *MaintenanceService) buildSubjectIndex(ctx context.Context, tx *store.St
 	return idx, nil
 }
 
-func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.Store, entry model.PrivacyJournalEntry, idx subjectMACIndex, now int64, restoring bool) error {
+func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Store, entry model.PrivacyJournalEntry, idx subjectMACIndex, now int64, restoring bool) error {
 	if _, ok := s.rt.opts.PrivacyKeys.Keys[entry.KeyVersion]; !ok {
 		return fmt.Errorf("处置日志引用了未知隐私密钥版本 %q", entry.KeyVersion)
 	}
@@ -323,10 +323,10 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *store.St
 }
 
 func (s *MaintenanceService) reconcilePrivacyPolicyVersion(ctx context.Context) error {
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		prev, err := tx.PolicyVersion(ctx)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return tx.SetPolicyVersion(ctx, s.rt.opts.PrivacyPolicyVersion)
 		}
 		if err != nil {
@@ -335,7 +335,7 @@ func (s *MaintenanceService) reconcilePrivacyPolicyVersion(ctx context.Context) 
 		if prev == s.rt.opts.PrivacyPolicyVersion {
 			return nil
 		}
-		// OP 隐私规则版本变化时，清空全部 RP 在线同意、中止待办流程、使未消费码失效并撤销全部令牌，见技术文档 §9.4。
+		// OP 隐私规则版本变化时，清空全部 RP 在线同意、中止待办流程、使未消费码失效并撤销全部令牌。
 		if _, err := tx.ClearAllConsents(ctx); err != nil {
 			return err
 		}
@@ -353,7 +353,7 @@ func (s *MaintenanceService) reconcilePrivacyPolicyVersion(ctx context.Context) 
 }
 
 func (s *MaintenanceService) revokeOfflineOnDisable(ctx context.Context) error {
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		if err := tx.RevokeOfflineGrantTokens(ctx, now); err != nil {
 			return err

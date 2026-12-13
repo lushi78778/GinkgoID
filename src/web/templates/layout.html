@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} - GinkgoID</title>
-  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
-  <script src="/static/ui.js?v={{.AssetVersion}}" defer></script>
-  {{if .PasskeyScript}}<script src="/static/passkeys.js?v={{.AssetVersion}}" defer></script>{{end}}
+  <link rel="stylesheet" href="/static/app.css?v={{(index .Assets "app.css").Version}}">
+  <script src="/static/ui.js?v={{(index .Assets "ui.js").Version}}" defer></script>
+  {{if and (eq .Page "applications") .CanManage}}<script src="/static/applications.js?v={{(index .Assets "applications.js").Version}}" defer></script>{{end}}
+  {{if .PasskeyScript}}<script src="/static/passkeys.js?v={{(index .Assets "passkeys.js").Version}}" defer></script>{{end}}
 </head>
 <body class="flex min-h-screen flex-col"{{if .BrowserReady}} data-browser-ready{{end}}>
   <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>
@@ -41,7 +42,9 @@
     </div>
   </footer>
   {{if .NeedBrowserInit}}
-  <script src="/static/browser-init.js?v={{.AssetVersion}}" defer></script>
+  <script src="/static/browser-init.js?v={{(index .Assets "browser-init.js").Version}}" defer></script>
   {{end}}
 </body>
 </html>{{end}}
+{{define "csrf_field"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
+{{define "password_toggle"}}<button class="btn btn-secondary" type="button" aria-label="显示密码" aria-controls="{{.}}" hidden>显示</button>{{end}}

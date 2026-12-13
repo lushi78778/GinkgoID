@@ -54,7 +54,7 @@ func TestJournalLockHonorsContext(t *testing.T) {
 	}
 }
 
-// TestJournal_AppendAndPending 验证处置日志追加、fsync 与待重放过滤逻辑，见技术文档 §14.3。
+// TestJournal_AppendAndPending 验证处置日志追加、fsync 与待重放过滤逻辑。
 func TestJournal_AppendAndPending(t *testing.T) {
 	ctx := context.Background()
 	logPath := filepath.Join(t.TempDir(), "actions.log")

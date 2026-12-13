@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -39,13 +39,13 @@ const (
 
 type sharedRuntime struct {
 	opts      Options
-	root      *store.Store
+	root      *dao.Store
 	bcryptSem chan struct{}
 	dummyHash []byte
 }
 
-// NewServices 校验装配选项，并从根 Store 绑定各用例的查询和事务依赖，见技术文档 §9.2。
-func NewServices(ctx context.Context, st *store.Store, opts Options) (*Services, error) {
+// NewServices 校验装配选项，并从根 Store 绑定各用例的查询和事务依赖。
+func NewServices(ctx context.Context, st *dao.Store, opts Options) (*Services, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func NewServices(ctx context.Context, st *store.Store, opts Options) (*Services,
 		return nil, errors.New("隐私密钥环缺少有效活动密钥")
 	}
 
-	// 预生成同 cost 虚拟 bcrypt 摘要，使未知用户登录耗时与真实用户一致，见技术文档 §13.2。
+	// 预生成同 cost 虚拟 bcrypt 摘要，使未知用户登录耗时与真实用户一致。
 	dummy, err := bcrypt.GenerateFromPassword([]byte("ginkgoid-dummy-password-for-timing"), opts.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("生成虚拟密码摘要: %w", err)
@@ -157,7 +157,7 @@ func (rt *sharedRuntime) randEightDigits() (string, error) {
 	return fmt.Sprintf("%08d", n.Int64()), nil
 }
 
-// withBcryptPermit 使用进程级并发信号量限制 HTTP bcrypt 运算，短时排队超时后返回 ErrBcryptBusy，见技术文档 §13.2。
+// withBcryptPermit 使用进程级并发信号量限制 HTTP bcrypt 运算，短时排队超时后返回 ErrBcryptBusy。
 func (rt *sharedRuntime) withBcryptPermit(ctx context.Context, fn func() error) error {
 	select {
 	case rt.bcryptSem <- struct{}{}:
@@ -201,22 +201,35 @@ func (rt *sharedRuntime) hashPassword(ctx context.Context, password string, useP
 }
 
 func (rt *sharedRuntime) comparePassword(ctx context.Context, hash []byte, password string) error {
+	// 登录和所有二次密码确认都执行相同的编码与长度检查，避免超长输入进入比较。
+	if model.ValidatePasswordEncoding(password) != nil {
+		return ErrInvalidCredentials
+	}
 	return rt.withBcryptPermit(ctx, func() error {
-		return bcrypt.CompareHashAndPassword(hash, []byte(password))
+		err := bcrypt.CompareHashAndPassword(hash, []byte(password))
+		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+			return ErrInvalidCredentials
+		}
+		if err != nil {
+			return errors.New("账户密码摘要无法校验")
+		}
+		return nil
 	})
 }
 
-// checkRateLimit 在独立事务中原子递增固定窗口限流计数，超限时返回 RateLimitError，见技术文档 §13.2。
+// checkRateLimit 在独立事务中原子递增固定窗口限流计数，超限时返回 RateLimitError。
 func (rt *sharedRuntime) checkRateLimit(ctx context.Context, bucket, key string, limit int, windowSec int64) error {
-	if key == "" {
+	if key == "" || windowSec <= 0 || limit <= 0 {
 		return ErrInvalidInput
 	}
-	now := rt.nowUnix()
-	winStart := now - (now % windowSec)
-	winEnd := winStart + windowSec
+	var now, winEnd int64
 	fullKey := bucket + ":" + key
 	var count int64
-	err := rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		// 等待写锁期间可能跨窗口，计数与 Retry-After 使用同一事务时刻。
+		now = rt.nowUnix()
+		winStart := now - now%windowSec
+		winEnd = winStart + windowSec
 		var err error
 		count, err = tx.IncrementRateLimit(ctx, fullKey, winStart, winEnd)
 		return err
@@ -255,7 +268,7 @@ func (rt *sharedRuntime) usernameMACActive(username string) (string, [32]byte) {
 	return ver, model.DerivePrivacyMAC(key, purposeUsernameReserve, username)
 }
 
-func (rt *sharedRuntime) isUsernameReserved(ctx context.Context, tx *store.Store, username string, now int64) (bool, error) {
+func (rt *sharedRuntime) isUsernameReserved(ctx context.Context, tx *dao.Store, username string, now int64) (bool, error) {
 	for ver, key := range rt.opts.PrivacyKeys.Keys {
 		mac := model.DerivePrivacyMAC(key, purposeUsernameReserve, username)
 		reserved, err := tx.UsernameReserved(ctx, ver, mac, now)
@@ -297,7 +310,7 @@ func writeLP(w io.Writer, s string) {
 	_, _ = w.Write([]byte(s))
 }
 
-// isDomainAllowedGlobal 检查邮箱域是否符合全局准入模式，见技术文档 §18.3。
+// isDomainAllowedGlobal 检查邮箱域是否符合全局准入模式。
 func (rt *sharedRuntime) isDomainAllowedGlobal(domain string) bool {
 	if rt.opts.EmailMode != config.EmailModeAllowedDomains {
 		return true
@@ -317,9 +330,9 @@ func (rt *sharedRuntime) isDomainAllowedForClient(domain string, clientDomains [
 }
 
 // checkUserEmailForClient 核查账户是否具备已验证邮箱且符合全局与目标 RP 域名策略。
-func (rt *sharedRuntime) checkUserEmailForClient(ctx context.Context, st *store.Store, userID int64, clientDomains []string) error {
+func (rt *sharedRuntime) checkUserEmailForClient(ctx context.Context, st *dao.Store, userID int64, clientDomains []string) error {
 	email, err := st.UserEmailByUserID(ctx, userID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return ErrEmailRequired
 	}
 	if err != nil {
@@ -332,12 +345,12 @@ func (rt *sharedRuntime) checkUserEmailForClient(ctx context.Context, st *store.
 }
 
 // verifyActiveSessionInTx 在当前事务中核验会话与浏览器关联 Cookie 的一致性与有效性。
-func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.Store, sessCred, browserCred string, now int64, allowSetup bool) (model.Session, model.User, model.Browser, error) {
+func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *dao.Store, sessCred, browserCred string, now int64, allowSetup bool) (model.Session, model.User, model.Browser, error) {
 	if sessCred == "" || browserCred == "" {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	browser, err := tx.BrowserByHash(ctx, model.HashCredential(browserCred))
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	if err != nil {
@@ -347,7 +360,7 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	sess, err := tx.SessionByHash(ctx, model.HashCredential(sessCred))
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	if err != nil {
@@ -361,17 +374,17 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *store.
 		return model.Session{}, model.User{}, model.Browser{}, ErrEmailRequired
 	}
 	user, err := tx.UserByID(ctx, sess.UserID)
-	if errors.Is(err, store.ErrNotFound) || user.DisabledAt != nil {
-		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, dao.ErrNotFound) {
 		return model.Session{}, model.User{}, model.Browser{}, err
+	}
+	if err != nil || user.DisabledAt != nil {
+		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	return sess, user, browser, nil
 }
 
-// verifyAdminInTx 在写事务中复核正式会话、管理员角色与全局邮箱策略，见技术文档 §12。
-func (rt *sharedRuntime) verifyAdminInTx(ctx context.Context, tx *store.Store, actor AdminActor, now int64) (model.Session, model.User, error) {
+// verifyAdminInTx 在写事务中复核正式会话、管理员角色与全局邮箱策略。
+func (rt *sharedRuntime) verifyAdminInTx(ctx context.Context, tx *dao.Store, actor AdminActor, now int64) (model.Session, model.User, error) {
 	sess, user, _, err := rt.verifyActiveSessionInTx(ctx, tx, actor.SessionCredential, actor.BrowserCredential, now, false)
 	if err != nil {
 		return model.Session{}, model.User{}, err
@@ -380,17 +393,17 @@ func (rt *sharedRuntime) verifyAdminInTx(ctx context.Context, tx *store.Store, a
 		return model.Session{}, model.User{}, ErrForbidden
 	}
 	if err := rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
-		return model.Session{}, model.User{}, ErrForbidden
+		return model.Session{}, model.User{}, emailPolicyError(err, ErrForbidden)
 	}
 	return sess, user, nil
 }
 
-func (rt *sharedRuntime) matchClientSecret(c model.Client, rawSecret string) bool {
+func matchClientSecret(digest [32]byte, rawSecret string) bool {
 	if rawSecret == "" {
 		return false
 	}
 	h := model.HashCredential(rawSecret)
-	return subtle.ConstantTimeCompare(h[:], c.SecretHash[:]) == 1
+	return subtle.ConstantTimeCompare(h[:], digest[:]) == 1
 }
 
 func buildConsentSnapshotJSON(fields map[string]any) string {
@@ -459,4 +472,19 @@ func parsePromptTokens(raw string) (map[string]bool, error) {
 		return nil, ErrInvalidInput
 	}
 	return out, nil
+}
+
+// emailPolicyError 仅将业务准入拒绝映射为当前用例的拒绝结果，保留数据库故障与请求取消原因。
+func emailPolicyError(err, denied error) error {
+	if errors.Is(err, ErrEmailRequired) || errors.Is(err, ErrEmailNotAllowed) {
+		return denied
+	}
+	return err
+}
+
+// 使用规范化用户名的带密钥摘要，已注册与未注册名称都限流，避免把用户名写入计数表。
+func (rt *sharedRuntime) accountRateKey(username string) string {
+	_, key := rt.activePrivacyKey()
+	mac := model.DerivePrivacyMAC(key, "account-rate-limit", username)
+	return hex.EncodeToString(mac[:])
 }

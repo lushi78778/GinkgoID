@@ -1,0 +1,351 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+)
+
+func TestRegistrationChallengeBoundaries(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, true)
+	rt := env.svcs.Account.rt
+	rt.opts.RegisterLimit = 20
+	in := RegisterInput{Username: "newuser", Password: "registration-test-123", AcceptTerms: true, AgeConfirm: true, RateLimitKey: "test", FlowOrFormKey: "form"}
+	ch, err := env.svcs.Email.SendRegistrationEmail(ctx, SendEmailInput{Email: "new@example.org", FlowOrFormKey: in.FlowOrFormKey, RateLimitKey: in.RateLimitKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.EmailChallenge = ch.Challenge
+	correct := env.lastCode(t)
+	in.EmailCode = correct
+	reject := func() {
+		t.Helper()
+		if err := env.svcs.Account.Register(ctx, in); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("无效挑战应拒绝注册 %v", err)
+		}
+	}
+	in.FlowOrFormKey = "other"
+	reject()
+	in.FlowOrFormKey = "form"
+	original := rt.opts.PrivacyPolicyVersion
+	rt.opts.PrivacyPolicyVersion = "updated"
+	reject()
+	rt.opts.PrivacyPolicyVersion = original
+	// 即使密码计算资源不可用，错误验证码也应正常扣减次数。
+	for len(rt.bcryptSem) < cap(rt.bcryptSem) {
+		rt.bcryptSem <- struct{}{}
+	}
+	in.EmailCode = "00000000"
+	if in.EmailCode == correct {
+		in.EmailCode = "11111111"
+	}
+	for range model.EmailChallengeMaxFailures {
+		reject()
+	}
+	for len(rt.bcryptSem) > 0 {
+		<-rt.bcryptSem
+	}
+	row, err := env.st.EmailChallengeByHash(ctx, model.HashCredential(ch.Challenge))
+	if err != nil || row.FailedAttempts != model.EmailChallengeMaxFailures || row.UsedAt != nil {
+		t.Fatalf("挑战失败次数未正确提交 %v", err)
+	}
+	in.EmailCode = correct
+	reject()
+	if _, err := env.st.UserByUsername(ctx, in.Username); !errors.Is(err, dao.ErrNotFound) {
+		t.Fatal("超限后创建了账号")
+	}
+}
+
+func TestBindEmailLogoutDuringDelivery(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	env.svcs.Email.rt.opts.SendMail = func(ctx context.Context, _ mailer.Message) error {
+		return env.svcs.Session.Logout(ctx, LogoutInput{BrowserCredential: browser, ExpectedGen: 0})
+	}
+	sent, err := env.svcs.Email.SendBindEmail(ctx, SendEmailInput{Email: "replace@example.org", SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: session, CurrentPassword: "owner-password-123", RateLimitKey: "bind"})
+	if !errors.Is(err, ErrUnauthenticated) || sent.Challenge != "" {
+		t.Fatalf("投递期间退出后仍签发挑战 %v", err)
+	}
+}
+
+func TestPasswordEncodingAndAccountLimits(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	svc := env.svcs.Account
+	password := strings.Repeat("密", 24)
+	if _, err := svc.CreateUser(ctx, CreateUserInput{Username: "alice", Password: password}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := env.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.rt.opts.LoginLimit = 2
+	input := LoginInput{Username: "Alice", Password: password + "x", RateLimitKey: "first", BrowserCredential: b.NewCredential}
+	if _, err := svc.Login(ctx, input); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("超长密码未拒绝 %v", err)
+	}
+	input.RateLimitKey = "second"
+	input.Password = password + "\x00"
+	if _, err := svc.Login(ctx, input); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("密码含 NUL 未拒绝 %v", err)
+	}
+	input.RateLimitKey = "third"
+	input.Username = "alice"
+	input.Password = password
+	var limit *RateLimitError
+	if _, err := svc.Login(ctx, input); !errors.As(err, &limit) || limit.Bucket != "login-password-account" || limit.RetryAfterSeconds < 1 {
+		t.Fatalf("切换来源后账号限流不符 %v", err)
+	}
+	env.clock.Advance(time.Duration(limit.RetryAfterSeconds) * time.Second)
+	if _, err := svc.Login(ctx, input); err != nil {
+		t.Fatalf("窗口结束后合法的 72 字节密码登录失败 %v", err)
+	}
+	if err := svc.rt.checkRateLimit(ctx, "test", "key", 1, 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("无效窗口未拒绝")
+	}
+}
+
+func TestRecoveryAtomicReset(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	settings := LoginMethodInput{Action: "recovery-generate", Session: session, Browser: browser, Password: "owner-password-123", RateKey: "settings"}
+	codes, err := a.ChangeLoginMethod(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoverOne := func(i int) error {
+		return a.RecoverPassword(ctx, "owner", codes.RecoveryCodes[i], "new-owner-password-123", "recovery")
+	}
+	// 模拟密码写入未命中。恢复码消费、凭据撤销和密码变更必须一起回滚。
+	env.execTestSQL(t, `CREATE TRIGGER skip_password BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(IGNORE); END`)
+	if err := recoverOne(0); err == nil {
+		t.Fatal("未写入密码却报告重置成功")
+	}
+	env.execTestSQL(t, "DROP TRIGGER skip_password")
+	view, err := a.LoginMethods(ctx, session, browser)
+	if err != nil || view.RecoveryCount != recoveryCodeCount {
+		t.Fatalf("失败后旧会话或恢复码丢失 %v", err)
+	}
+	done := make(chan error, 2)
+	start := make(chan struct{})
+	for i := range 2 {
+		go func() { <-start; done <- recoverOne(i) }()
+	}
+	close(start)
+	first, second := <-done, <-done
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrInvalidCredentials) {
+		t.Fatalf("两个不同恢复码并发重置必须只有一次成功 %v %v", first, second)
+	}
+	if _, err := a.LoginMethods(ctx, session, browser); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("重置后原会话仍可用")
+	}
+	if err := recoverOne(2); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal("剩余恢复码仍可用")
+	}
+}
+
+func TestRecoveryAccountLimit(t *testing.T) {
+	env := newTestEnv(t, false, false)
+	for i := range 11 {
+		err := env.svcs.Account.RecoverPassword(context.Background(), "unknown", "AAAAAAAAAAAAAAAAAAAAAA", "replacement-password", strconv.Itoa(i))
+		if i < 10 {
+			if !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("来源 %d 的恢复请求错误 %v", i, err)
+			}
+		} else {
+			var limited *RateLimitError
+			if !errors.As(err, &limited) || limited.Bucket != "recovery-account" {
+				t.Fatalf("恢复限流未按用户名合并 %v", err)
+			}
+		}
+	}
+}
+
+func TestPasskeyChallengeAndFrozenLimit(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	svc := env.svcs.Account
+	in := LoginInput{Username: "owner", BrowserCredential: browser, RateLimitKey: "test"}
+	start, err := svc.BeginPasskeyLogin(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := passkeyLoginScope(in, in.Username)
+	consume := func(key [32]byte) error {
+		var data map[string]any
+		return svc.rt.consumeLoginChallenge(ctx, key, "passkey-login", start.Challenge, &data)
+	}
+	in.ExpectedGen++
+	if !errors.Is(consume(passkeyLoginScope(in, in.Username)), ErrInvalidCredentials) {
+		t.Fatal("跨浏览器代次消费挑战")
+	}
+	env.clock.Advance(loginMethodTTL * time.Second)
+	if !errors.Is(consume(scope), ErrInvalidCredentials) {
+		t.Fatal("到期挑战仍能消费")
+	}
+	env.execTestSQL(t, `WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<10)
+ INSERT INTO login_passkeys(id,user_id,credential,created_at,cloned_at)
+ SELECT CAST(n AS BLOB),u.id,CAST('{}' AS BLOB),1,2 FROM numbers CROSS JOIN users u WHERE u.username='owner'`)
+	view, err := svc.LoginMethods(ctx, session, browser)
+	if err != nil || len(view.Passkeys) != maxPasskeys || view.CanAddPasskey {
+		t.Fatalf("冻结设备管理列表 %v", err)
+	}
+	_, err = svc.ChangeLoginMethod(ctx, LoginMethodInput{Action: "passkey-register-begin", Session: session, Browser: browser, Password: "owner-password-123", RateKey: "test"})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("冻结设备未计入名额 %v", err)
+	}
+}
+
+func TestAccountDeletionRollbackAndReservation(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	owner, err := env.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := DeleteUserInput{Subject: owner.Subject, RequestID: "delete-test"}
+	if err := a.DeleteUser(ctx, op); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("未保护最后一名管理员 %v", err)
+	}
+	if _, err := a.CreateUser(ctx, CreateUserInput{Username: "other", Password: "other-password-123"}); err != nil {
+		t.Fatal(err)
+	}
+	env.execTestSQL(t, `UPDATE users SET is_admin=1 WHERE username='other';
+ CREATE TRIGGER skip_delete BEFORE DELETE ON users BEGIN SELECT RAISE(IGNORE); END`)
+	if err := a.DeleteUser(ctx, op); err == nil {
+		t.Fatal("主记录未删除却报告成功")
+	}
+	if _, err := env.svcs.Session.ResolveSession(ctx, session, browser, false); err != nil {
+		t.Fatalf("删除失败后关联数据未回滚 %v", err)
+	}
+	if _, err := env.st.UserEmailByUserID(ctx, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.execTestSQL(t, "DROP TRIGGER skip_delete")
+	if err := a.DeleteUser(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.st.UserBySubject(ctx, owner.Subject); !errors.Is(err, dao.ErrNotFound) {
+		t.Fatal("注销后用户主记录仍存在")
+	}
+	if _, err := env.st.UserEmailByUserID(ctx, owner.ID); !errors.Is(err, dao.ErrNotFound) {
+		t.Fatal("注销后邮箱绑定仍存在")
+	}
+	if _, err := env.svcs.Session.ResolveSession(ctx, session, browser, false); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("注销后旧会话仍可用")
+	}
+	if _, err := a.CreateUser(ctx, CreateUserInput{Username: "Owner", Password: "another-password-123"}); !errors.Is(err, ErrUsernameUnavailable) {
+		t.Fatalf("注销后用户名未保留 %v", err)
+	}
+	rows, err := a.rt.opts.Journal.ReadAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	for _, row := range rows {
+		if row.Action == "user_delete" {
+			states = append(states, row.Status)
+		}
+	}
+	if strings.Join(states, ",") != "pending,completed" {
+		t.Fatalf("注销日志顺序 %v", states)
+	}
+}
+
+func TestRegistrationRejectsEndedFlow(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, true)
+	_, browser, rp := env.setupVerifiedAdminAndRP(t)
+	step, err := env.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
+		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
+		Scope: "openid", CodeChallenge: oidc.ComputeS256Challenge(strings.Repeat("a", 43)), CodeChallengeMethod: "S256",
+		BrowserCredential: browser, State: "state", Nonce: "nonce", RateLimitKey: "test",
+	})
+	if err != nil || step.Kind != StepNeedLogin {
+		t.Fatalf("初始化授权流程 %v", err)
+	}
+	sent, err := env.svcs.Email.SendRegistrationEmail(ctx, SendEmailInput{Email: "flow@example.org", FlowOrFormKey: step.FlowCookie, Tx: step.Tx, RateLimitKey: "register"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.WithTx(ctx, func(tx *dao.Store) error {
+		flow, err := pendingFlow(ctx, tx, step.Tx, step.FlowCookie, env.clock.Now().Unix())
+		if err != nil {
+			return err
+		}
+		return finishPendingFlow(ctx, tx, flow.ID, env.clock.Now().Unix())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = env.svcs.Account.Register(ctx, RegisterInput{Username: "flowuser", Password: "test-password-123", EmailChallenge: sent.Challenge, EmailCode: env.lastCode(t), AcceptTerms: true, AgeConfirm: true, Tx: step.Tx, FlowOrFormKey: step.FlowCookie, RateLimitKey: "register"})
+	if !errors.Is(err, ErrFlowUnavailable) {
+		t.Fatalf("旧授权流程仍能完成注册 %v", err)
+	}
+}
+
+func TestPasswordChangeAndOperatorReset(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	settings := LoginMethodInput{Action: "recovery-generate", Password: "owner-password-123", Session: session, Browser: browser, RateKey: "settings"}
+	codes, err := a.ChangeLoginMethod(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := env.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.ChangePassword(ctx, ChangePasswordInput{Session: session, Browser: browser, Current: settings.Password, New: "owner-updated-123", RateKey: "change"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LoginMethods(ctx, session, browser); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("改密后原会话仍可用")
+	}
+	if count, err := env.st.LoginRecoveryCount(ctx, user.ID); err != nil || count != recoveryCodeCount {
+		t.Fatal("主动改密误删恢复码")
+	}
+	if err := a.ResetPassword(ctx, "owner", "operator-reset-123"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecoverPassword(ctx, "owner", codes.RecoveryCodes[0], "different-password", "recovery"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("运维重置后恢复码仍可用 %v", err)
+	}
+}
+
+func TestTOTPWindowAndReplay(t *testing.T) {
+	secret := []byte("12345678901234567890")
+	const now = 3000
+	for _, tc := range []struct {
+		step, last int64
+		want       bool
+	}{
+		{98, -1, false}, {99, -1, true}, {100, 99, true}, {101, -1, false}, {99, 99, false}, {100, 100, false},
+	} {
+		got, ok := matchingTOTPStep(secret, totpCode(secret, tc.step), now, tc.last)
+		if ok != tc.want || ok && got != tc.step {
+			t.Errorf("时间步 %d，已使用 %d，匹配结果 %v", tc.step, tc.last, ok)
+		}
+	}
+}

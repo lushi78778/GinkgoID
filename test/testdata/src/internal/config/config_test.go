@@ -32,7 +32,7 @@ func mapLookup(m map[string]string) func(string) (string, bool) {
 	}
 }
 
-// TestLoad_Validation 验证环境变量加载、默认值及越界拒绝，见技术文档 §14.1 与 §18.5。
+// TestLoad_Validation 验证环境变量加载、默认值及越界拒绝。
 func TestLoad_Validation(t *testing.T) {
 	cfg, err := Load(mapLookup(baseServeEnv()), true)
 	if err != nil {
@@ -147,7 +147,7 @@ func TestLoad_ResendWithAliyun(t *testing.T) {
 	}
 }
 
-// TestExtractRateLimitKey_ProxyAndUnmap 验证 IPv4 映射解包、可信代理匹配与 IPv6 /64 归并，见技术文档 §13.2。
+// TestExtractRateLimitKey_ProxyAndUnmap 验证 IPv4 映射解包、可信代理匹配与 IPv6 /64 归并。
 func TestExtractRateLimitKey_ProxyAndUnmap(t *testing.T) {
 	trusted := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 

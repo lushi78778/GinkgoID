@@ -19,7 +19,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
-// Journal 封装独立处置日志文件的排他追加与读取操作，见技术文档 §14.3。
+// Journal 封装独立处置日志文件的排他追加与读取操作。
 type Journal struct {
 	path string
 }

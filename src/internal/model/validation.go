@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-// 以下常量定义授权回调 URI 的限制，见技术文档 §13.1。
+// 以下常量定义授权回调 URI 的限制。
 const (
 	MaxRedirectURIs      = 10
 	MaxRedirectURILength = 2048
@@ -69,6 +69,17 @@ func isLowerAlnum(c byte) bool {
 
 // ValidatePassword 校验密码满足合法 UTF-8、无 NUL、至少 12 个 Unicode 码点且不超过 72 字节（bcrypt 上限）。
 func ValidatePassword(raw string) error {
+	if err := ValidatePasswordEncoding(raw); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(raw) < 12 {
+		return errors.New("密码至少需要 12 个字符")
+	}
+	return nil
+}
+
+// ValidatePasswordEncoding 也适用于旧密码确认。最低字符数只在设置新密码时要求。
+func ValidatePasswordEncoding(raw string) error {
 	if len(raw) > 72 {
 		return errors.New("密码字节长度不能超过 72")
 	}
@@ -78,13 +89,10 @@ func ValidatePassword(raw string) error {
 	if strings.IndexByte(raw, 0) >= 0 {
 		return errors.New("密码不能包含 NUL 字符")
 	}
-	if utf8.RuneCountInString(raw) < 12 {
-		return errors.New("密码至少需要 12 个字符")
-	}
 	return nil
 }
 
-// NormalizeEmail 校验普通 ASCII 邮箱地址（dot-atom 本地部分与 ASCII DNS 域名），保留本地大小写并将域名转小写，见技术文档 §18.3。
+// NormalizeEmail 校验普通 ASCII 邮箱地址（dot-atom 本地部分与 ASCII DNS 域名），保留本地大小写并将域名转小写。
 func NormalizeEmail(raw string) (string, string, error) {
 	if len(raw) == 0 || len(raw) > 254 {
 		return "", "", errors.New("邮箱地址长度非法")
@@ -223,7 +231,7 @@ func MaskEmail(address string) string {
 	return local[:1] + "***" + local[len(local)-1:] + "@" + domain
 }
 
-// ValidateRedirectURI 校验单条 RP 回调地址符合绝对 HTTPS URI 及技术文档 §13.1 全部安全约束。
+// ValidateRedirectURI 校验单条 RP 回调地址符合绝对 HTTPS URI 及回调地址安全约束。
 func ValidateRedirectURI(raw string) error {
 	if len(raw) == 0 || len(raw) > MaxRedirectURILength {
 		return errors.New("回调 URI 长度非法")
@@ -416,8 +424,13 @@ func RemoveScope(scopeStr, target string) string {
 	return strings.Join(out, " ")
 }
 
-// ValidateTokenSelector 校验 TokenSelector 恰选择一个合法撤销维度，见技术文档 §8.3。
+// ValidateTokenSelector 校验 TokenSelector 恰选择一个合法撤销维度。
 func ValidateTokenSelector(sel TokenSelector) error {
+	for _, id := range []*int64{sel.CodeID, sel.UserID, sel.SessionID, sel.PairUserID} {
+		if id != nil && *id <= 0 {
+			return errors.New("撤销目标的内部编号必须为正数")
+		}
+	}
 	count := 0
 	if sel.CodeID != nil {
 		count++
@@ -463,7 +476,7 @@ func HashCredential(raw string) [32]byte {
 	return sha256.Sum256([]byte(raw))
 }
 
-// DerivePrivacyMAC 使用独立用途标签对值计算长度编码的 HMAC-SHA256 指纹，见技术文档 §14.1。
+// DerivePrivacyMAC 使用独立用途标签对值计算长度编码的 HMAC-SHA256 指纹。
 func DerivePrivacyMAC(key []byte, purpose string, parts ...string) [32]byte {
 	mac := hmac.New(sha256.New, key)
 	writeLenPrefixed(mac, purpose)

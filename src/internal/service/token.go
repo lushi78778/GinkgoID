@@ -6,16 +6,13 @@ package service
 import (
 	"context"
 	"errors"
-	"net/url"
-	"slices"
-	"strings"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
-// TokenService 实现 OAuth/OIDC 授权码兑换、刷新令牌轮换与重用检测以及 UserInfo，见技术文档 §6.3、§6.4、§11.2。
+// TokenService 实现 OAuth/OIDC 授权码兑换、刷新令牌轮换与重用检测以及 UserInfo。
 type TokenService struct {
 	rt *sharedRuntime
 }
@@ -34,10 +31,8 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 	}
 
 	// 只读预检客户端密钥，避免伪造凭据流量进入 BEGIN IMMEDIATE 全局写锁。
-	if preClient, preErr := s.rt.root.ClientByID(ctx, in.ClientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, in.ClientSecret))) {
-		return TokenResult{}, ErrInvalidClient
-	} else if preErr != nil {
-		return TokenResult{}, preErr
+	if err := s.precheckClient(ctx, in.ClientID, in.ClientSecret); err != nil {
+		return TokenResult{}, err
 	}
 
 	rawAccess, err := s.rt.randBase64URL(32)
@@ -50,20 +45,17 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 	}
 
 	var result TokenResult
-	var bizErr error
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	var replayUserID *int64
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
-		client, err := tx.ClientByID(ctx, in.ClientID)
-		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil || !s.rt.matchClientSecret(client, in.ClientSecret) {
-			return ErrInvalidClient
-		}
+		client, err := s.authenticateClient(ctx, tx, in.ClientID, in.ClientSecret)
 		if err != nil {
 			return err
 		}
 
 		codeHash := model.HashCredential(in.Code)
 		grant, err := tx.CodeByHash(ctx, codeHash)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrInvalidGrant
 		}
 		if err != nil {
@@ -76,24 +68,20 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 		// RFC 6749 §4.1.2：经验证的已消费授权码重放时，在同一事务撤销该授权全部派生凭据并先提交，再返回 invalid_grant。
 		if grant.UsedAt != nil {
 			sel := model.TokenSelector{CodeID: &grant.ID}
-			if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
+			if err := tx.RevokeGrantTokens(ctx, sel, now); err != nil {
 				return err
 			}
-			if _, err := tx.RevokeRefreshTokens(ctx, sel, now); err != nil {
-				return err
-			}
-			s.rt.opts.Logger.Warn("检测到已消费授权码重放，已撤销派生凭据", "user_id", grant.UserID, "client_id", client.ID)
+			replayUserID = &grant.UserID
 			// 业务结果是拒绝兑换，但撤销动作必须保存。事务回调先成功，外层再返回协议错误。
-			bizErr = ErrInvalidGrant
 			return nil
 		}
 
-		if grant.InvalidatedAt != nil || grant.ExpiresAt <= now || grant.UserDisabledAt != nil ||
-			!hasRedirectURI(client.RedirectURIs, in.RedirectURI) || !s.isRedirectHostAllowed(in.RedirectURI) {
+		if !allowsScope(client.AuthorizedScope, grant.Scope) || grant.InvalidatedAt != nil || grant.ExpiresAt <= now || grant.UserDisabledAt != nil ||
+			!hasRedirectURI(client.RedirectURIs, in.RedirectURI) || !s.rt.isRedirectHostAllowed(in.RedirectURI) {
 			return ErrInvalidGrant
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, grant.UserID, client.AllowedEmailDomains); err != nil {
-			return ErrInvalidGrant
+			return emailPolicyError(err, ErrInvalidGrant)
 		}
 
 		// 条件更新只允许仍可用的码被消费一次。行数为 1 后才创建派生令牌。
@@ -120,7 +108,9 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			if !s.rt.opts.EnableOfflineAccess {
 				return ErrInvalidGrant
 			}
-			if !s.verifyOfflineConsentInTx(ctx, tx, grant, now) {
+			if ok, err := s.verifyOfflineConsentInTx(ctx, tx, grant, now); err != nil {
+				return err
+			} else if !ok {
 				return errors.New("离线授权码缺少有效离线同意证据")
 			}
 			if err := tx.InsertRefreshToken(ctx, model.RefreshToken{
@@ -161,8 +151,9 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 	if err != nil {
 		return TokenResult{}, err
 	}
-	if bizErr != nil {
-		return TokenResult{}, bizErr
+	if replayUserID != nil {
+		s.rt.opts.Logger.Warn("检测到已消费授权码重放，已撤销派生凭据", "user_id", *replayUserID, "client_id", in.ClientID)
+		return TokenResult{}, ErrInvalidGrant
 	}
 	return result, nil
 }
@@ -182,10 +173,8 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 	}
 
 	// 只读预检客户端密钥，避免伪造凭据流量争抢全局写锁。
-	if preClient, preErr := s.rt.root.ClientByID(ctx, in.ClientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, in.ClientSecret))) {
-		return TokenResult{}, ErrInvalidClient
-	} else if preErr != nil {
-		return TokenResult{}, preErr
+	if err := s.precheckClient(ctx, in.ClientID, in.ClientSecret); err != nil {
+		return TokenResult{}, err
 	}
 
 	rawAccess, err := s.rt.randBase64URL(32)
@@ -198,24 +187,21 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 	}
 
 	var result TokenResult
-	var bizErr error
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	var replayUserID *int64
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
-		client, err := tx.ClientByID(ctx, in.ClientID)
-		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil || !s.rt.matchClientSecret(client, in.ClientSecret) {
-			return ErrInvalidClient
-		}
+		client, err := s.authenticateClient(ctx, tx, in.ClientID, in.ClientSecret)
 		if err != nil {
 			return err
 		}
 
 		rtHash := model.HashCredential(in.RefreshToken)
 		grant, err := tx.RefreshByHash(ctx, rtHash)
-		if errors.Is(err, store.ErrNotFound) || grant.ClientID != client.ID {
-			return ErrInvalidGrant
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
+		}
+		if err != nil || grant.ClientID != client.ID {
+			return ErrInvalidGrant
 		}
 		if grant.RevokedAt != nil || grant.GrantExpiresAt <= now || grant.UserDisabledAt != nil {
 			return ErrInvalidGrant
@@ -224,22 +210,19 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 		// RFC 9700 §4.14.2：已轮换且原授权仍有效的旧刷新令牌被重用时，撤销同次授权全部凭据并提交。
 		if grant.RotatedAt != nil {
 			sel := model.TokenSelector{CodeID: &grant.CodeID}
-			if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
+			if err := tx.RevokeGrantTokens(ctx, sel, now); err != nil {
 				return err
 			}
-			if _, err := tx.RevokeRefreshTokens(ctx, sel, now); err != nil {
-				return err
-			}
-			s.rt.opts.Logger.Warn("检测到刷新令牌重用，已撤销同次授权凭据", "user_id", grant.UserID, "client_id", client.ID)
-			bizErr = ErrTokenReused
+			replayUserID = &grant.UserID
 			return nil
 		}
 
-		if grant.ExpiresAt <= now {
+		// 先处理重放，再核对原授权上限。单次收窄不能使越界的原授权重新生效。
+		if !allowsScope(client.AuthorizedScope, grant.Scope) || grant.ExpiresAt <= now {
 			return ErrInvalidGrant
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, grant.UserID, client.AllowedEmailDomains); err != nil {
-			return ErrInvalidGrant
+			return emailPolicyError(err, ErrInvalidGrant)
 		}
 
 		accessScope := grant.Scope
@@ -297,8 +280,9 @@ func (s *TokenService) RotateRefreshToken(ctx context.Context, in RefreshInput) 
 	if err != nil {
 		return TokenResult{}, err
 	}
-	if bizErr != nil {
-		return TokenResult{}, bizErr
+	if replayUserID != nil {
+		s.rt.opts.Logger.Warn("检测到刷新令牌重用，已撤销同次授权凭据", "user_id", *replayUserID, "client_id", in.ClientID)
+		return TokenResult{}, ErrTokenReused
 	}
 	return result, nil
 }
@@ -308,22 +292,16 @@ func (s *TokenService) UserInfo(ctx context.Context, credential string) (UserInf
 	if credential == "" {
 		return UserInfoResult{}, ErrInvalidAccessToken
 	}
-	now := s.rt.nowUnix()
+	// 单条联表查询提供一致快照，准入和公开字段由服务决定。
 	id, err := s.rt.root.AccessIdentityByHash(ctx, model.HashCredential(credential))
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return UserInfoResult{}, ErrInvalidAccessToken
 	}
 	if err != nil {
 		return UserInfoResult{}, err
 	}
-	if id.RevokedAt != nil || id.ExpiresAt <= now || id.ClientDisabledAt != nil || id.UserDisabledAt != nil {
-		return UserInfoResult{}, ErrInvalidAccessToken
-	}
-	client, err := s.rt.root.ClientByID(ctx, id.ClientID)
-	if err != nil || client.DisabledAt != nil {
-		return UserInfoResult{}, ErrInvalidAccessToken
-	}
-	if err := s.rt.checkUserEmailForClient(ctx, s.rt.root, id.UserID, client.AllowedEmailDomains); err != nil {
+	if id.RevokedAt != nil || id.ExpiresAt <= s.rt.nowUnix() || id.ClientDisabledAt != nil || id.UserDisabledAt != nil ||
+		!allowsScope(id.AuthorizedScope, id.Scope) || !s.rt.isDomainAllowedForClient(id.EmailDomain, id.AllowedEmailDomains) {
 		return UserInfoResult{}, ErrInvalidAccessToken
 	}
 	if !model.HasScope(id.Scope, "openid") {
@@ -342,67 +320,70 @@ func (s *TokenService) RevokeToken(ctx context.Context, clientID, clientSecret, 
 	if clientID == "" || clientSecret == "" {
 		return ErrInvalidClient
 	}
-	if preClient, preErr := s.rt.root.ClientByID(ctx, clientID); errors.Is(preErr, store.ErrNotFound) || (preErr == nil && (preClient.DisabledAt != nil || !s.rt.matchClientSecret(preClient, clientSecret))) {
-		return ErrInvalidClient
-	} else if preErr != nil {
-		return preErr
+	if err := s.precheckClient(ctx, clientID, clientSecret); err != nil {
+		return err
 	}
 	if rawToken == "" {
 		return ErrInvalidInput
 	}
 	hash := model.HashCredential(rawToken)
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
-		client, err := tx.ClientByID(ctx, clientID)
-		if errors.Is(err, store.ErrNotFound) || client.DisabledAt != nil || !s.rt.matchClientSecret(client, clientSecret) {
-			return ErrInvalidClient
-		}
+		client, err := s.authenticateClient(ctx, tx, clientID, clientSecret)
 		if err != nil {
 			return err
 		}
 		if rtGrant, err := tx.RefreshByHash(ctx, hash); err == nil && rtGrant.ClientID == client.ID {
 			sel := model.TokenSelector{CodeID: &rtGrant.CodeID}
-			if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
-				return err
-			}
-			_, err := tx.RevokeRefreshTokens(ctx, sel, now)
-			return err
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return tx.RevokeGrantTokens(ctx, sel, now)
+		} else if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
-		if accessID, err := tx.AccessIdentityByHash(ctx, hash); err == nil && accessID.ClientID == client.ID {
-			_, err := tx.RevokeAccessTokenByHash(ctx, hash, now)
-			return err
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		return nil
+		// 在同一条更新中验证归属。未知、已撤销或属于其他客户端时命中零行，均按幂等成功处理。
+		_, err = tx.RevokeAccessTokenByHash(ctx, hash, client.ID, now)
+		return err
 	})
 }
 
-func (s *TokenService) verifyOfflineConsentInTx(ctx context.Context, tx *store.Store, grant model.CodeGrant, now int64) bool {
+func (s *TokenService) verifyOfflineConsentInTx(ctx context.Context, tx *dao.Store, grant model.CodeGrant, now int64) (bool, error) {
 	if len(grant.OfflineConsentEventID) != 16 {
-		return false
+		return false, nil
 	}
 	var eventID [16]byte
 	copy(eventID[:], grant.OfflineConsentEventID)
 	for ver, key := range s.rt.opts.PrivacyKeys.Keys {
 		subMAC := model.DerivePrivacyMAC(key, purposeConsentSubject, grant.PrivacySubject)
 		ok, err := tx.HasValidOfflineConsentEvent(ctx, eventID, grant.ClientID, ver, subMAC, now)
-		if err == nil && ok {
-			return true
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-func (s *TokenService) isRedirectHostAllowed(rawURI string) bool {
-	if len(s.rt.opts.RPRedirectHosts) == 0 {
-		return true
+// precheckClient 不解码回调和策略 JSON，仅阻止无效凭据占用写锁。
+func (s *TokenService) precheckClient(ctx context.Context, id, secret string) error {
+	digest, err := s.rt.root.ActiveClientSecretHash(ctx, id)
+	if err != nil && !errors.Is(err, dao.ErrNotFound) {
+		return err
 	}
-	u, err := url.Parse(rawURI)
-	if err != nil {
-		return false
+	if err != nil || !matchClientSecret(digest, secret) {
+		return ErrInvalidClient
 	}
-	return slices.Contains(s.rt.opts.RPRedirectHosts, strings.ToLower(u.Hostname()))
+	return nil
+}
+
+// authenticateClient 在写事务中重新读取当前客户端，避免沿用预检后已轮换的密钥。
+func (s *TokenService) authenticateClient(ctx context.Context, st *dao.Store, id, secret string) (model.Client, error) {
+	client, err := st.ClientByID(ctx, id)
+	if err != nil && !errors.Is(err, dao.ErrNotFound) {
+		return model.Client{}, err
+	}
+	if err != nil || client.DisabledAt != nil || !matchClientSecret(client.SecretHash, secret) {
+		return model.Client{}, ErrInvalidClient
+	}
+	return client, nil
 }

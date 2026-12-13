@@ -10,11 +10,11 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
-func (s *AccountService) allocateSubject(ctx context.Context, tx *store.Store) (string, error) {
+func (s *AccountService) allocateSubject(ctx context.Context, tx *dao.Store) (string, error) {
 	last, err := tx.LastSubjectNumber(ctx)
 	if err != nil {
 		return "", err
@@ -42,9 +42,9 @@ func (s *AccountService) MigrateTestSubject(ctx context.Context, rawUsername str
 		return "", ErrInvalidInput
 	}
 	var subject string
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		user, err := tx.UserByUsername(ctx, username)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrInvalidInput
 		}
 		if err != nil {

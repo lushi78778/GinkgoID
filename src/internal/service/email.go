@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 const (
@@ -27,7 +27,7 @@ const (
 	emailSendAddrWinSec  = 3600
 )
 
-// EmailVerificationService 编排注册与账户侧的必需邮箱验证码发送、校验与换绑处置，见技术文档 §18.4。
+// EmailVerificationService 编排注册与账户侧的必需邮箱验证码发送、校验与换绑处置。
 type EmailVerificationService struct {
 	rt *sharedRuntime
 }
@@ -40,7 +40,7 @@ func (s *EmailVerificationService) CurrentUserEmail(ctx context.Context, sessCre
 		return UserEmailView{}, err
 	}
 	email, err := s.rt.root.UserEmailByUserID(ctx, sess.UserID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return UserEmailView{Bound: false}, nil
 	}
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *EmailVerificationService) CurrentUserEmail(ctx context.Context, sessCre
 	}, nil
 }
 
-// SendRegistrationEmail 校验注册开关、来源/邮箱限流与允许域，生成并发送注册验证码邮件，见技术文档 §18.4。
+// SendRegistrationEmail 校验注册开关、来源/邮箱限流与允许域，生成并发送注册验证码邮件。
 func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in SendEmailInput) (SendEmailResult, error) {
 	if !s.rt.opts.AllowRegistration {
 		return SendEmailResult{}, ErrRegistrationClosed
@@ -79,24 +79,9 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	}
 
 	now := s.rt.nowUnix()
-	expiresAt := now + model.EmailChallengeTTL
-	var flowTxHash []byte
-	if in.Tx != "" {
-		if !model.ValidateBase64URL32(in.Tx) || !model.ValidateBase64URL32(in.FlowOrFormKey) {
-			return SendEmailResult{}, ErrFlowUnavailable
-		}
-		txH := model.HashCredential(in.Tx)
-		flow, err := s.rt.root.FlowByHash(ctx, txH, model.HashCredential(in.FlowOrFormKey))
-		if errors.Is(err, store.ErrNotFound) || flow.FinishedAt != nil || flow.ExpiresAt <= now {
-			return SendEmailResult{}, ErrFlowUnavailable
-		}
-		if err != nil {
-			return SendEmailResult{}, err
-		}
-		if flow.ExpiresAt < expiresAt {
-			expiresAt = flow.ExpiresAt
-		}
-		flowTxHash = txH[:]
+	expiresAt, flowTxHash, err := s.emailChallengeWindow(ctx, in.Tx, in.FlowOrFormKey, now)
+	if err != nil {
+		return SendEmailResult{}, err
 	}
 
 	occupied, err := s.rt.root.UserEmailExistsByAddress(ctx, addr)
@@ -108,7 +93,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 		return SendEmailResult{}, err
 	}
 	if occupied {
-		// 已占用邮箱发送安全提醒并返回同格式占位句柄，消除枚举侧信道。
+		// 已占用邮箱发送安全提醒并返回同格式占位句柄，避免通过响应内容直接区分邮箱是否已注册。
 		if err := s.sendSecurityNotice(ctx, addr); err != nil {
 			return SendEmailResult{}, err
 		}
@@ -127,7 +112,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 		return SendEmailResult{}, err
 	}
 
-	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
 		if expiresAt <= txNow {
 			return ErrFlowUnavailable
@@ -153,7 +138,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 }
 
-// SendBindEmail 校验会话、当前密码与限流后，向目标邮箱发送首次绑定或换绑验证码，见技术文档 §18.4。
+// SendBindEmail 校验会话、当前密码与限流后，向目标邮箱发送首次绑定或换绑验证码。
 func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEmailInput) (SendEmailResult, error) {
 	if s.rt.opts.SendMail == nil {
 		return SendEmailResult{}, ErrMailerUnavailable
@@ -184,34 +169,19 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		return SendEmailResult{}, err
 	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, user.ID)
-	if err != nil {
+	if errors.Is(err, dao.ErrNotFound) {
 		return SendEmailResult{}, ErrUnauthenticated
 	}
+	if err != nil {
+		return SendEmailResult{}, err
+	}
 	if err := s.rt.comparePassword(ctx, authUser.PasswordHash, in.CurrentPassword); err != nil {
-		if errors.Is(err, ErrBcryptBusy) {
-			return SendEmailResult{}, ErrBcryptBusy
-		}
-		return SendEmailResult{}, ErrInvalidCredentials
+		return SendEmailResult{}, err
 	}
 
-	expiresAt := now + model.EmailChallengeTTL
-	var flowTxHash []byte
-	if in.Tx != "" {
-		if !model.ValidateBase64URL32(in.Tx) || !model.ValidateBase64URL32(in.FlowOrFormKey) {
-			return SendEmailResult{}, ErrFlowUnavailable
-		}
-		txH := model.HashCredential(in.Tx)
-		flow, err := s.rt.root.FlowByHash(ctx, txH, model.HashCredential(in.FlowOrFormKey))
-		if errors.Is(err, store.ErrNotFound) || flow.FinishedAt != nil || flow.ExpiresAt <= now {
-			return SendEmailResult{}, ErrFlowUnavailable
-		}
-		if err != nil {
-			return SendEmailResult{}, err
-		}
-		if flow.ExpiresAt < expiresAt {
-			expiresAt = flow.ExpiresAt
-		}
-		flowTxHash = txH[:]
+	expiresAt, flowTxHash, err := s.emailChallengeWindow(ctx, in.Tx, in.FlowOrFormKey, now)
+	if err != nil {
+		return SendEmailResult{}, err
 	}
 
 	if err := s.rt.checkRateLimit(ctx, "email-account", strconv.FormatInt(user.ID, 10), 5, 600); err != nil {
@@ -223,7 +193,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if curEmail, err := s.rt.root.UserEmailByUserID(ctx, user.ID); err == nil {
 		expectedBinding = append([]byte(nil), curEmail.BindingID[:]...)
 		currentAddr = curEmail.Address
-	} else if !errors.Is(err, store.ErrNotFound) {
+	} else if !errors.Is(err, dao.ErrNotFound) {
 		return SendEmailResult{}, err
 	}
 	if strings.EqualFold(currentAddr, addr) {
@@ -257,10 +227,18 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		return SendEmailResult{}, err
 	}
 
-	if err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
 		if expiresAt <= txNow {
 			return ErrFlowUnavailable
+		}
+		// 邮件投递在事务外进行，期间用户可能已经退出或修改密码。
+		current, _, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
+		if err != nil {
+			return err
+		}
+		if current.ID != sess.ID || current.UserID != user.ID {
+			return ErrUnauthenticated
 		}
 		if err := tx.DeletePendingChallengesForTarget(ctx, browserHash, model.EmailPurposeBind, addr); err != nil {
 			return err
@@ -288,7 +266,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
 }
 
-// ConfirmBindEmail 原子消费邮箱验证码挑战并完成首次绑定或换绑处置，返回是否为换绑（换绑清除授权 tx），见技术文档 §18.4。
+// ConfirmBindEmail 原子消费邮箱验证码挑战并完成首次绑定或换绑处置，返回是否为换绑（换绑清除授权 tx）。
 func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in ConfirmBindEmailInput) (bool, error) {
 	if !model.ValidateBase64URL32(in.Challenge) || len(in.Code) != 8 || in.FlowOrFormKey == "" {
 		return false, ErrInvalidInput
@@ -309,41 +287,22 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 	var journalEntry *model.PrivacyJournalEntry
 
 	chHash := model.HashCredential(in.Challenge)
-	browserHash := model.HashCredential(in.FlowOrFormKey)
-	legacyHash := model.HashCredential(in.LegacyFormKey)
+	proof := emailProof{hash: chHash, purpose: model.EmailPurposeBind, key: in.FlowOrFormKey, legacy: in.LegacyFormKey, flow: in.Tx, code: in.Code}
 	var wrongCode bool
 	var isRebind bool
 
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
 		txSess, txUser, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
 		if err != nil {
 			return err
 		}
-		ch, err := tx.EmailChallengeByHash(ctx, chHash)
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrInvalidInput
-		}
+		ch, err := s.rt.readEmailChallenge(ctx, tx, proof, txNow)
 		if err != nil {
 			return err
 		}
-		matchesBrowser := ch.BrowserHash == browserHash ||
-			(in.Tx == "" && in.LegacyFormKey != "" && ch.BrowserHash == legacyHash)
-		if ch.Purpose != model.EmailPurposeBind || ch.UsedAt != nil || ch.ExpiresAt <= txNow ||
-			ch.FailedAttempts >= model.EmailChallengeMaxFailures || !matchesBrowser ||
-			ch.UserID == nil || *ch.UserID != txUser.ID || ch.SessionID == nil || *ch.SessionID != txSess.ID {
+		if ch.UserID == nil || *ch.UserID != txUser.ID || ch.SessionID == nil || *ch.SessionID != txSess.ID {
 			return ErrInvalidInput
-		}
-		if in.Tx != "" {
-			txH := model.HashCredential(in.Tx)
-			if !bytes.Equal(ch.FlowTxHash, txH[:]) {
-				return ErrInvalidInput
-			}
-		} else if len(ch.FlowTxHash) > 0 {
-			return ErrInvalidInput
-		}
-		if !s.rt.isDomainAllowedGlobal(ch.Domain) {
-			return ErrEmailNotAllowed
 		}
 
 		// 复核原 binding_id 与发信时一致。
@@ -351,20 +310,16 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 		if cur, err := tx.UserEmailByUserID(ctx, txUser.ID); err == nil {
 			curBindingBytes = cur.BindingID[:]
 			isRebind = true
-		} else if !errors.Is(err, store.ErrNotFound) {
+		} else if !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
 		if !bytes.Equal(curBindingBytes, ch.ExpectedBindingID) {
 			return ErrInvalidInput
 		}
 
-		expectedMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeBind, ch.Address, in.Code)
-		if subtle.ConstantTimeCompare(expectedMAC[:], ch.CodeMAC[:]) != 1 {
-			if _, incErr := tx.IncrementEmailChallengeFailure(ctx, chHash, txNow); incErr != nil {
-				return incErr
-			}
+		if !s.rt.emailCodeMatches(ch, proof) {
 			wrongCode = true
-			return nil
+			return recordEmailFailure(ctx, tx, chHash, txNow)
 		}
 
 		n, err := tx.ConsumeEmailChallenge(ctx, chHash, txNow)
@@ -383,7 +338,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			PolicyVersion: ch.PolicyVersion,
 			VerifiedAt:    txNow,
 		}); err != nil {
-			if errors.Is(err, store.ErrConflict) {
+			if errors.Is(err, dao.ErrConflict) {
 				return ErrInvalidInput
 			}
 			return err
@@ -507,7 +462,7 @@ func (s *EmailVerificationService) reserveMailBudget(ctx context.Context, primar
 	dayStart := now - (now+offset)%day
 	burstStart := now - now%600
 	opts := s.rt.opts
-	return s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		for _, budget := range []struct {
 			key        string
 			start, end int64
@@ -536,4 +491,72 @@ func (s *EmailVerificationService) reserveMailBudget(ctx context.Context, primar
 		}
 		return nil
 	})
+}
+
+// emailChallengeWindow 注册和绑邮箱共用同一时限。附属于授权流程的验证码不能比流程存活更久。
+func (s *EmailVerificationService) emailChallengeWindow(ctx context.Context, handle, cookie string, now int64) (int64, []byte, error) {
+	expiresAt := now + model.EmailChallengeTTL
+	if handle == "" {
+		return expiresAt, nil, nil
+	}
+	flow, err := pendingFlow(ctx, s.rt.root, handle, cookie, now)
+	if err != nil {
+		return 0, nil, err
+	}
+	return min(expiresAt, flow.ExpiresAt), flow.TxHash[:], nil
+}
+
+// emailProof 只在当前请求内使用。旧版表单键只适用于没有授权交易的换绑请求。
+type emailProof struct {
+	hash                             [32]byte
+	purpose, key, legacy, flow, code string
+}
+
+// 注册预检、注册提交与绑定确认共用用途、浏览器、规则版本和到期检查。
+// 关联授权时还要确认交易没有被退出或取消，单独匹配交易摘要不足以证明流程仍可用。
+func (rt *sharedRuntime) readEmailChallenge(ctx context.Context, st *dao.Store, p emailProof, now int64) (model.EmailChallenge, error) {
+	ch, err := st.EmailChallengeByHash(ctx, p.hash)
+	if errors.Is(err, dao.ErrNotFound) {
+		return model.EmailChallenge{}, ErrInvalidInput
+	}
+	if err != nil {
+		return model.EmailChallenge{}, err
+	}
+	legacy := p.purpose == model.EmailPurposeBind && p.flow == "" && p.legacy != "" && ch.BrowserHash == model.HashCredential(p.legacy)
+	if ch.Purpose != p.purpose || ch.PolicyVersion != rt.opts.PrivacyPolicyVersion || ch.UsedAt != nil || ch.ExpiresAt <= now ||
+		ch.FailedAttempts >= model.EmailChallengeMaxFailures || (!legacy && ch.BrowserHash != model.HashCredential(p.key)) {
+		return model.EmailChallenge{}, ErrInvalidInput
+	}
+	if p.flow != "" {
+		h := model.HashCredential(p.flow)
+		if !bytes.Equal(ch.FlowTxHash, h[:]) {
+			return model.EmailChallenge{}, ErrInvalidInput
+		}
+		if _, err := pendingFlow(ctx, st, p.flow, p.key, now); err != nil {
+			return model.EmailChallenge{}, err
+		}
+	} else if len(ch.FlowTxHash) != 0 {
+		return model.EmailChallenge{}, ErrInvalidInput
+	}
+	if !rt.isDomainAllowedGlobal(ch.Domain) {
+		return model.EmailChallenge{}, ErrEmailNotAllowed
+	}
+	return ch, nil
+}
+
+func (rt *sharedRuntime) emailCodeMatches(ch model.EmailChallenge, p emailProof) bool {
+	expected := rt.computeEmailCodeMAC(p.hash, p.purpose, ch.Address, p.code)
+	return subtle.ConstantTimeCompare(expected[:], ch.CodeMAC[:]) == 1
+}
+
+// 错码计数必须提交成功，外层才向调用方返回校验失败。
+func recordEmailFailure(ctx context.Context, tx *dao.Store, hash [32]byte, now int64) error {
+	n, err := tx.IncrementEmailChallengeFailure(ctx, hash, now)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrInvalidInput
+	}
+	return nil
 }

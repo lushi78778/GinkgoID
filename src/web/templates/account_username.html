@@ -4,7 +4,7 @@
   <h1 class="page-title">修改用户名</h1>
   <p class="muted">当前用户名 {{.Username}}。修改后，接入站点仍会关联同一个账号。</p>
   <form class="space-y-4" method="post" action="/account/username">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{template "csrf_field" .CSRF}}
     <input type="hidden" name="current_username" autocomplete="username" value="{{.Username}}">
     <label class="field">新用户名
       <input name="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required>

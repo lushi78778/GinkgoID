@@ -6,13 +6,13 @@ package router
 import (
 	"net/http"
 
-	"github.com/lushi78778/GinkgoID/src/internal/handler"
+	"github.com/lushi78778/GinkgoID/src/internal/controller"
 )
 
-const maxRequestTargetBytes = 8 << 10 // 8 KiB，见技术文档 §6。
+const maxRequestTargetBytes = 8 << 10 // 8 KiB。
 
-// New 注册 GinkgoID 的全部 HTTP 路由并返回挂载全局中间件后的 http.Handler，见技术文档 §6 与 §13.1。
-func New(h *handler.Handler) http.Handler {
+// New 注册 GinkgoID 的全部 HTTP 路由并返回挂载全局中间件后的 http.Handler。
+func New(h *controller.Handler) http.Handler {
 	mux := http.NewServeMux()
 
 	// 健康检查端点。
@@ -71,7 +71,6 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("GET /admin/developers", h.AdminDevelopersGet)
 	mux.HandleFunc("POST /admin/developers/{user_id}", h.AdminDeveloperReviewPost)
 	mux.HandleFunc("GET /admin/applications", h.AdminApplicationsGet)
-	mux.HandleFunc("POST /admin/clients", h.AdminClientsPost)
 	mux.HandleFunc("GET /admin/clients/{client_id}", h.AdminClientDetailGet)
 	mux.HandleFunc("GET /admin/clients/{client_id}/secret", h.AdminClientSecretGet)
 	mux.HandleFunc("POST /admin/clients/{client_id}", h.AdminClientDetailPost)
@@ -83,7 +82,8 @@ func New(h *handler.Handler) http.Handler {
 	mux.HandleFunc("POST /admin/api/clients/{client_id}/rotate-secret", h.AdminAPIClientRotatePost)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 统一安全响应头，见技术文档 §13.1。
+		// 动态响应及错误、跳转默认禁止缓存。静态资源、发现文档和公钥端点自行声明公开缓存。
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -96,7 +96,7 @@ func New(h *handler.Handler) http.Handler {
 			return
 		}
 
-		// 显式拦截 HEAD，防止 ServeMux 将 HEAD 分派到会创建授权流程的 GET，见技术文档 §6。
+		// 显式拦截 HEAD，防止 ServeMux 将 HEAD 分派到会创建授权流程的 GET。
 		if r.Method == http.MethodHead {
 			w.Header().Set("Allow", "GET, POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

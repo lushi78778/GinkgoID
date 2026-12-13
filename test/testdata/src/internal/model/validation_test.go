@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestNormalizeUsername_Rules 验证用户名规范化及边界约束，见技术文档 §13.2。
+// TestNormalizeUsername_Rules 验证用户名规范化及边界约束。
 func TestNormalizeUsername_Rules(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -41,7 +41,7 @@ func TestNormalizeUsername_Rules(t *testing.T) {
 	}
 }
 
-// TestValidatePassword_Rules 验证密码 UTF-8、长度与 NUL 规则，见技术文档 §13.2。
+// TestValidatePassword_Rules 验证密码 UTF-8、长度与 NUL 规则。
 func TestValidatePassword_Rules(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -66,7 +66,7 @@ func TestValidatePassword_Rules(t *testing.T) {
 	}
 }
 
-// TestNormalizeEmail_Rules 验证邮箱格式、域大小写归并与禁止形态，见技术文档 §18.3。
+// TestNormalizeEmail_Rules 验证邮箱格式、域大小写归并与禁止形态。
 func TestNormalizeEmail_Rules(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -101,7 +101,7 @@ func TestNormalizeEmail_Rules(t *testing.T) {
 	}
 }
 
-// TestValidateRedirectURIs_Boundaries 验证 redirect_uri 协议安全约束与主机白名单，见技术文档 §13.1 与 §18.3。
+// TestValidateRedirectURIs_Boundaries 验证 redirect_uri 协议安全约束与主机白名单。
 func TestValidateRedirectURIs_Boundaries(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -136,7 +136,7 @@ func TestValidateRedirectURIs_Boundaries(t *testing.T) {
 	}
 }
 
-// TestScopeHelpers_Rules 验证 scope 解析、固定顺序过滤与子集判断，见 RFC 6749 §3.3 与技术文档 §6.2。
+// TestScopeHelpers_Rules 验证 scope 解析、固定顺序过滤与子集判断，见 RFC 6749 §3.3。
 func TestScopeHelpers_Rules(t *testing.T) {
 	scopes, err := ParseScopeList("profile openid unknown_scope offline_access")
 	if err != nil {
@@ -162,7 +162,7 @@ func TestScopeHelpers_Rules(t *testing.T) {
 	}
 }
 
-// TestValidateTokenSelector_Rules 验证 TokenSelector 单目标互斥约束，见技术文档 §8.3。
+// TestValidateTokenSelector_Rules 验证 TokenSelector 单目标互斥约束。
 func TestValidateTokenSelector_Rules(t *testing.T) {
 	id := int64(1)
 	cid := "rp1"
@@ -180,5 +180,28 @@ func TestValidateTokenSelector_Rules(t *testing.T) {
 	}
 	if err := ValidateTokenSelector(TokenSelector{PairUserID: &id, PairClientID: &cid}); err != nil {
 		t.Errorf("完整组合目标不应报错: %v", err)
+	}
+}
+
+func TestAuthorizationRequestPendingAt(t *testing.T) {
+	flow := AuthorizationRequest{ExpiresAt: 100}
+	if !flow.PendingAt(99) || flow.PendingAt(100) || flow.PendingAt(101) {
+		t.Fatal("到期当秒必须失效")
+	}
+	finished := int64(98)
+	flow.FinishedAt = &finished
+	if flow.PendingAt(99) {
+		t.Fatal("已结束流程不能继续")
+	}
+}
+
+func TestTokenSelectorRejectsNonPositiveIDs(t *testing.T) {
+	client := "rp"
+	for _, id := range []int64{-1, 0} {
+		for _, sel := range []TokenSelector{{CodeID: &id}, {UserID: &id}, {SessionID: &id}, {PairUserID: &id, PairClientID: &client}} {
+			if ValidateTokenSelector(sel) == nil {
+				t.Fatal("拒绝零值或负数撤销目标")
+			}
+		}
 	}
 }

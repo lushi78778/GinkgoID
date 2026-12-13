@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
-// ClientService 管理管理员对 RP 的查询、登记、修改、轮换 secret 与停用，见技术文档 §6.6、§9.4 与 §12.1。
+// ClientService 管理管理员对 RP 的查询、登记、修改、轮换 secret 与停用。
 type ClientService struct {
 	rt *sharedRuntime
 }
@@ -43,7 +43,7 @@ func (s *ClientService) GetClient(ctx context.Context, actor AdminActor, id stri
 		return ClientView{}, err
 	}
 	c, err := s.rt.root.ClientByID(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return ClientView{}, ErrClientNotFound
 	}
 	if err != nil {
@@ -81,7 +81,7 @@ func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in C
 	}
 
 	var created model.Client
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
@@ -113,7 +113,7 @@ func (s *ClientService) CreateClient(ctx context.Context, actor AdminActor, in C
 	return ClientCreated{Client: clientToView(created), ClientSecret: clientSecret}, nil
 }
 
-// UpdateClient 在事务内复核管理员权限并更新 RP；告知或邮箱策略变化时递增版本并撤销旧同意与凭据，见技术文档 §9.4 与 §18.3。
+// UpdateClient 在事务内复核管理员权限并更新 RP；告知或邮箱策略变化时递增版本并撤销旧同意与凭据。
 func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id string, in ClientPatch) (ClientView, error) {
 	hasOtherFields := in.Name != nil || in.RedirectURIs != nil || in.Purpose != nil ||
 		in.Contact != nil || in.PrivacyPolicyURL != nil || in.SeparateHandler != nil ||
@@ -151,14 +151,14 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 	}
 
 	var updated model.Client
-	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
 		c, err := tx.ClientByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrClientNotFound
 		}
 		if err != nil {
@@ -229,7 +229,9 @@ func (s *ClientService) UpdateClient(ctx context.Context, actor AdminActor, id s
 		}
 		c.UpdatedAt = now
 
-		if n, err := tx.UpdateClient(ctx, c); err != nil || n != 1 {
+		if n, err := tx.UpdateClient(ctx, c); err != nil {
+			return err
+		} else if n != 1 {
 			return errors.New("更新 RP 失败")
 		}
 		if emailPolicyChanged {
@@ -273,14 +275,14 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 		return ClientCreated{}, err
 	}
 	var updated model.Client
-	err = s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, adminUser, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
 		c, err := tx.ClientByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrClientNotFound
 		}
 		if err != nil {
@@ -305,14 +307,14 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 // SetClientLifecycle 允许管理员暂停、恢复或删除 RP。
 func (s *ClientService) SetClientLifecycle(ctx context.Context, actor AdminActor, id, action string) (ClientView, error) {
 	var updated model.Client
-	err := s.rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		_, user, err := s.rt.verifyAdminInTx(ctx, tx, actor, now)
 		if err != nil {
 			return err
 		}
 		c, err := tx.ClientByID(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return ErrClientNotFound
 		}
 		if err != nil {
@@ -331,16 +333,18 @@ func (s *ClientService) SetClientLifecycle(ctx context.Context, actor AdminActor
 	return clientToView(updated), nil
 }
 
-func setClientSecretInTx(ctx context.Context, tx *store.Store, c *model.Client, secret string, now int64) error {
+func setClientSecretInTx(ctx context.Context, tx *dao.Store, c *model.Client, secret string, now int64) error {
 	c.SecretHash = model.HashCredential(secret)
 	c.UpdatedAt = now
-	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+	if n, err := tx.UpdateClient(ctx, *c); err != nil {
+		return err
+	} else if n != 1 {
 		return errors.New("轮换 RP secret 失败")
 	}
 	return nil
 }
 
-func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *store.Store, c *model.Client, action string, admin bool, now int64) error {
+func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *dao.Store, c *model.Client, action string, admin bool, now int64) error {
 	switch action {
 	case "pause":
 		if c.DisabledAt == nil {
@@ -368,7 +372,9 @@ func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *store.Store, 
 		return ErrInvalidInput
 	}
 	c.UpdatedAt = now
-	if n, err := tx.UpdateClient(ctx, *c); err != nil || n != 1 {
+	if n, err := tx.UpdateClient(ctx, *c); err != nil {
+		return err
+	} else if n != 1 {
 		return errors.New("更新 RP 状态失败")
 	}
 	if action == "resume" {
@@ -377,7 +383,7 @@ func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *store.Store, 
 	return revokeClientAuthorizationsInTx(ctx, tx, c.ID, now)
 }
 
-func revokeClientAuthorizationsInTx(ctx context.Context, tx *store.Store, clientID string, now int64) error {
+func revokeClientAuthorizationsInTx(ctx context.Context, tx *dao.Store, clientID string, now int64) error {
 	if _, err := tx.ClearClientConsents(ctx, clientID); err != nil {
 		return err
 	}
@@ -385,16 +391,10 @@ func revokeClientAuthorizationsInTx(ctx context.Context, tx *store.Store, client
 		return err
 	}
 	sel := model.TokenSelector{ClientID: &clientID}
-	if _, err := tx.RevokeAccessTokens(ctx, sel, now); err != nil {
-		return err
-	}
-	if _, err := tx.RevokeRefreshTokens(ctx, sel, now); err != nil {
-		return err
-	}
-	return nil
+	return tx.RevokeGrantTokens(ctx, sel, now)
 }
 
-func invalidateClientPendingInTx(ctx context.Context, tx *store.Store, clientID string, now int64) error {
+func invalidateClientPendingInTx(ctx context.Context, tx *dao.Store, clientID string, now int64) error {
 	if _, err := tx.AbortClientFlows(ctx, clientID, now); err != nil {
 		return err
 	}

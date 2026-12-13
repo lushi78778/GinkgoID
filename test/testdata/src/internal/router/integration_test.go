@@ -23,14 +23,15 @@ import (
 	"testing"
 	"time"
 
+	api "github.com/lushi78778/GinkgoID/src/api/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
-	"github.com/lushi78778/GinkgoID/src/internal/handler"
+	"github.com/lushi78778/GinkgoID/src/internal/controller"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
@@ -62,12 +63,12 @@ func extractInputValue(t *testing.T, html, name string) string {
 	return m[1]
 }
 
-// TestRouter_FullOIDCCodeFlowAndRefreshReuse 验证完整 HTTP 端到端授权码流程、PKCE、JWKS 验签、UserInfo、刷新轮换与重用检测，见技术文档 §15。
+// TestRouter_FullOIDCCodeFlowAndRefreshReuse 验证完整 HTTP 端到端授权码流程、PKCE、JWKS 验签、UserInfo、刷新轮换与重用检测。
 // TestRouter_FullOIDCCodeFlowAndRefreshReuse 从 HTTP 层跟踪授权、换码和刷新，最后观察重用后的凭据状态。
 func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "e2e.db"))
+	st, err := dao.Open(ctx, filepath.Join(dir, "e2e.db"))
 	if err != nil {
 		t.Fatalf("打开 SQLite 失败: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("初始化 Services 失败: %v", err)
 	}
 
-	h, err := handler.New(handler.Config{
+	h, err := controller.New(controller.Config{
 		Issuer:               "https://id.example.org",
 		TermsVersion:         "2026-v1",
 		PrivacyPolicyVersion: "2026-p1",
@@ -265,7 +266,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 
 	settings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), jar)
-	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), "添加通行密钥") ||
+	if settings.Code != http.StatusOK || strings.Contains(settings.Body.String(), `value="totp-begin"`) || !strings.Contains(settings.Body.String(), "添加通行密钥") ||
 		!strings.Contains(settings.Body.String(), "生成恢复码") {
 		t.Fatalf("登录方式设置页未正确渲染: %d", settings.Code)
 	}
@@ -322,6 +323,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("普通用户登录失败: %d", rec.Code)
 	}
 	userSettings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), userJar)
+	if !strings.Contains(userSettings.Body.String(), `value="totp-begin"`) {
+		t.Fatal("普通账号应可设置动态验证码")
+	}
 	userSettingsCSRF := extractInputValue(t, userSettings.Body.String(), "csrf")
 	postUserSettings := func(values url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/account/login-methods", strings.NewReader(values.Encode()))
@@ -353,7 +357,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	now = now.Add(time.Minute)
 	remoteAddr = "192.0.2.8:12345"
 	for _, password := range []string{"wrong-password", "owner-password-123"} {
-		recLogin := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
+		recLogin := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login?reauth=1", nil), jar)
 		form := url.Values{"username": {"owner"}, "password": {password}, "csrf": {extractInputValue(t, recLogin.Body.String(), "csrf")}}
 		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
 		req.Header.Set("Origin", "https://id.example.org")
@@ -376,8 +380,20 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("两次成功登录应保留完整 IP，排除认证失败的请求: code=%d", recAccount.Code)
 	}
 
+	for _, path := range []string{"/", "/login"} {
+		rec := doReq(httptest.NewRequest("GET", "https://id.example.org"+path, nil), jar)
+		if rec.Code != 303 || rec.Header().Get("Location") != "/account" {
+			t.Fatalf("已登录访问 %s 未跳转", path)
+		}
+	}
 	// 通过管理页面读取 API CSRF，验证重复键 JSON 被拒绝，并创建 RP。
 	recAdminPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/admin/clients", nil), jar)
+	if strings.Contains(recAdminPage.Body.String(), "新增 RP") || !strings.Contains(recAdminPage.Body.String(), `href="/account/apps"`) {
+		t.Fatal("管理页应引导到我的接入申请")
+	}
+	if rec := doReq(httptest.NewRequest("POST", "https://id.example.org/admin/clients", nil), jar); rec.Code != 405 {
+		t.Fatalf("管理页旧建站入口仍可提交: %d", rec.Code)
+	}
 	apiCSRFMatch := regexp.MustCompile(`id="admin-api-csrf">([^<]+)</code>`).FindStringSubmatch(recAdminPage.Body.String())
 	if len(apiCSRFMatch) != 2 {
 		t.Fatalf("管理页未输出 API CSRF")
@@ -471,15 +487,15 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if recTok.Code != http.StatusOK || recTok.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("换码失败: code=%d cc=%q body=%s", recTok.Code, recTok.Header().Get("Cache-Control"), recTok.Body.String())
 	}
-	var tok1 service.TokenResult
+	var tok1 api.TokenResult
 	if err := json.Unmarshal(recTok.Body.Bytes(), &tok1); err != nil {
 		t.Fatalf("解析 token 响应失败: %v", err)
 	}
-	verifyIDTokenViaJWKS(t, app, tok1.IDToken, rpResp.ClientID, "rp-nonce-1")
+	verifyIDTokenViaJWKS(t, app, tok1.IDToken, rpResp.ClientID, "rp-nonce-1", now.Unix())
 
 	// 6. GET 与空 body POST /userinfo 均返回正确声明。
 	reqUI := httptest.NewRequest(http.MethodPost, "https://id.example.org/userinfo", nil)
-	reqUI.Header.Set("Authorization", "Bearer "+tok1.AccessToken)
+	reqUI.Header.Set("Authorization", "bEaReR   "+tok1.AccessToken)
 	recUI := doReq(reqUI, nil)
 	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), `"preferred_username":"owner"`) ||
 		!strings.Contains(recUI.Body.String(), `"sub":"066001"`) ||
@@ -488,7 +504,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 
 	// 7. 刷新轮换 + 重用检测。
-	refForm1 := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok1.RefreshToken}}
+	refForm1 := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok1.RefreshToken}, "scope": {""}}
 	reqRef1 := httptest.NewRequest(http.MethodPost, "https://id.example.org/token", strings.NewReader(refForm1.Encode()))
 	reqRef1.Header.Set("Authorization", basicAuth)
 	reqRef1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -496,8 +512,10 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if recRef1.Code != http.StatusOK {
 		t.Fatalf("首次刷新失败: code=%d body=%s", recRef1.Code, recRef1.Body.String())
 	}
-	var tok2 service.TokenResult
-	_ = json.Unmarshal(recRef1.Body.Bytes(), &tok2)
+	var tok2 api.TokenResult
+	if err := json.Unmarshal(recRef1.Body.Bytes(), &tok2); err != nil || tok2.Scope != tok1.Scope || tok2.IDToken != "" || tok2.RefreshToken == "" || tok2.RefreshToken == tok1.RefreshToken {
+		t.Fatal("刷新结果未保持原范围或轮换凭据")
+	}
 	t.Run("令牌撤销复核客户端归属", func(t *testing.T) {
 		other := httptest.NewRequest(http.MethodPost, "https://id.example.org/admin/api/clients", strings.NewReader(createJSON))
 		other.Header.Set("Origin", "https://id.example.org")
@@ -577,7 +595,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		req.Header.Set("Authorization", basicAuth)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := doReq(req, nil)
-		var response service.TokenResult
+		var response api.TokenResult
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.AccessToken == "" {
 			t.Fatalf("换码失败: %d", rec.Code)
 		}
@@ -802,7 +820,7 @@ func verifyAuthorizationPost(t *testing.T, doReq func(*http.Request, cookieJar) 
 	}
 }
 
-func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, wantNonce string) {
+func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, wantNonce string, now int64) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://id.example.org/jwks.json", nil))
@@ -820,11 +838,13 @@ func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, want
 	}
 	hdrBytes, _ := base64.RawURLEncoding.DecodeString(parts[0])
 	var hdr map[string]string
-	_ = json.Unmarshal(hdrBytes, &hdr)
+	if err := json.Unmarshal(hdrBytes, &hdr); err != nil || hdr["alg"] != "RS256" || hdr["kid"] == "" || hdr["typ"] != "JWT" {
+		t.Fatal("ID Token 签名头不符")
+	}
 
 	var pub *rsa.PublicKey
 	for _, k := range jwks.Keys {
-		if k.KeyID == hdr["kid"] {
+		if k.KeyID == hdr["kid"] && k.Use == "sig" && k.KeyType == "RSA" && k.Algorithm == "RS256" {
 			nBytes, _ := base64.RawURLEncoding.DecodeString(k.Modulus)
 			eBytes, _ := base64.RawURLEncoding.DecodeString(k.Exponent)
 			pub = &rsa.PublicKey{
@@ -844,7 +864,12 @@ func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, want
 
 	payloadBytes, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims oidc.IDClaims
-	_ = json.Unmarshal(payloadBytes, &claims)
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims.Issued != now || claims.Expires != now+model.IDTokenTTL || claims.AuthTime <= 0 || claims.AuthTime > claims.Issued {
+		t.Fatal("ID Token 时间声明不符")
+	}
 	if claims.Issuer != "https://id.example.org" || claims.Subject != "066001" || len(claims.Audience) != 1 ||
 		claims.Audience[0] != wantAud || claims.Nonce != wantNonce {
 		t.Fatalf("ID Token claims 不符: %+v", claims)

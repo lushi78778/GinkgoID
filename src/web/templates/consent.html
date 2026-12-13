@@ -22,7 +22,7 @@
     <p class="notice">该站点为独立个人信息处理者。点击「允许授权」即表示同意向该接收方提供以上信息。</p>
   {{end}}
   <form class="space-y-4" method="post" action="/consent">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{template "csrf_field" .CSRF}}
     <input type="hidden" name="tx" value="{{.Flow.Tx}}">
     <input type="hidden" name="snapshot_notice_version" value="{{.Flow.NoticeVersion}}">
     <input type="hidden" name="snapshot_policy_version" value="{{.Flow.PolicyVersion}}">

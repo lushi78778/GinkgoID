@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 // TestRestoreBackupReplaysPrivacyActions 用旧业务快照和后来的处置记录验证恢复结果。
@@ -83,7 +83,7 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 	}
 	// 旧绑定仍在时，常规启动不能把数据库提交前的崩溃误判为成功换绑。
 	startupCopy := backupForRestoreTest(t, snapshotA)
-	startupDB, err := store.Open(ctx, startupCopy)
+	startupDB, err := dao.Open(ctx, startupCopy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(ctx, tc.path)
+			st, err := dao.Open(ctx, tc.path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,14 +145,14 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 				}
 			}
 			binding, err := st.UserEmailByUserID(ctx, owner.ID)
-			if tc.email == "" && !errors.Is(err, store.ErrNotFound) {
+			if tc.email == "" && !errors.Is(err, dao.ErrNotFound) {
 				t.Fatalf("恢复后旧邮箱应失效，实际 %v", err)
 			}
 			if tc.email != "" && (err != nil || binding.Address != tc.email) {
 				t.Fatalf("恢复后新邮箱应保留，实际 %v", err)
 			}
 			for _, id := range []string{deletedSub, pendingSub} {
-				if _, err := st.UserBySubject(ctx, id); !errors.Is(err, store.ErrNotFound) {
+				if _, err := st.UserBySubject(ctx, id); !errors.Is(err, dao.ErrNotFound) {
 					t.Fatalf("恢复后注销用户不应可用，实际 %v", err)
 				}
 			}

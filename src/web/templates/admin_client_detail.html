@@ -14,7 +14,7 @@
     <p class="empty">恢复此 RP 后可以维护站点配置。</p>
     {{else}}
     <form class="form-grid" method="post" action="/admin/clients/{{.Client.ClientID}}">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{template "csrf_field" .CSRF}}
       <input type="hidden" name="action" value="update">
       <label class="field sm:col-span-2">名称 <input type="text" name="name" value="{{.Client.Name}}" maxlength="128" required></label>
       <label class="field sm:col-span-2">回调 URI（每行一条）
@@ -57,7 +57,7 @@
       <h2 class="section-title" id="client-sensitive-title">客户端管理</h2>
       <p class="muted">暂停会撤销现有授权。恢复后，用户需重新授权。</p>
       <form class="button-row" method="post" action="/admin/clients/{{.Client.ClientID}}">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "csrf_field" .CSRF}}
         {{if .Client.DisabledAt}}
         <button type="submit" name="action" value="resume" class="btn btn-primary">恢复 RP</button>
         {{else}}

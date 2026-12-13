@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// TestSMTPMailer_ImplicitTLS 验证隐式 TLS SMTP 发信流程与换行头注入拦截，见技术文档 §18.5。
+// TestSMTPMailer_ImplicitTLS 验证隐式 TLS SMTP 发信流程与换行头注入拦截。
 func TestSMTPMailer_ImplicitTLS(t *testing.T) {
 	serverCert, certPool := generateSelfSignedCert(t)
 	received := make(chan string, 1)

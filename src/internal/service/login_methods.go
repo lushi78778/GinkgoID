@@ -22,8 +22,8 @@ import (
 	"strings"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 const (
@@ -40,6 +40,8 @@ var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // LoginMethodSettings 汇总账户页可见的登录方式、通行密钥状态和剩余恢复码数量。
 type LoginMethodSettings struct {
+	CanEnrollTOTP bool
+	CanAddPasskey bool
 	TOTP          bool
 	Passkeys      []LoginPasskeyView
 	RecoveryCount int
@@ -71,20 +73,22 @@ type LoginMethodResult struct {
 // LoginMethods 在同一个只读快照中检查会话并读取登录方式设置。
 func (s *AccountService) LoginMethods(ctx context.Context, session, browser string) (LoginMethodSettings, error) {
 	var view LoginMethodSettings
-	err := s.rt.root.WithReadTx(ctx, func(tx *store.Store) error {
+	err := s.rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, s.rt.nowUnix(), false)
 		if err != nil {
 			return err
 		}
+		view.CanEnrollTOTP = !user.IsAdmin
 		_, err = tx.LoginTOTP(ctx, user.ID)
 		view.TOTP = err == nil
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
 		keys, err := tx.ListManagedPasskeys(ctx, user.ID)
 		if err != nil {
 			return err
 		}
+		view.CanAddPasskey = len(keys) < maxPasskeys
 		for _, key := range keys {
 			view.Passkeys = append(view.Passkeys, LoginPasskeyView{ID: base64.RawURLEncoding.EncodeToString(key.ID), CreatedAt: key.CreatedAt, Frozen: key.ClonedAt != nil})
 		}
@@ -118,10 +122,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 			return result, err
 		}
 		if err := rt.comparePassword(ctx, auth.PasswordHash, in.Password); err != nil {
-			if errors.Is(err, ErrBcryptBusy) {
-				return result, err
-			}
-			return result, ErrInvalidCredentials
+			return result, err
 		}
 		passwordHash = auth.PasswordHash
 	}
@@ -131,13 +132,13 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	var passkeySession *webauthn.SessionData
 	if in.Action == "passkey-register-finish" {
 		var sessData webauthn.SessionData
-		if err := rt.consumeLoginChallenge(ctx, scope, "passkey-register", in.Challenge, rt.nowUnix(), &sessData); err != nil {
+		if err := rt.consumeLoginChallenge(ctx, scope, "passkey-register", in.Challenge, &sessData); err != nil {
 			return LoginMethodResult{}, err
 		}
 		passkeySession = &sessData
 	}
 
-	err = rt.root.WithTx(ctx, func(tx *store.Store) error {
+	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, in.Session, in.Browser, now, false)
 		if err != nil {
@@ -189,7 +190,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	return result, err
 }
 
-func removeLoginMethod(ctx context.Context, tx *store.Store, in LoginMethodInput, userID int64) error {
+func removeLoginMethod(ctx context.Context, tx *dao.Store, in LoginMethodInput, userID int64) error {
 	switch in.Action {
 	case "totp-remove":
 		return tx.DeleteLoginTOTP(ctx, userID)
@@ -216,10 +217,13 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 		base64.RawURLEncoding.EncodeToString(decoded) != code || model.ValidatePassword(newPassword) != nil {
 		return ErrInvalidInput
 	}
+	if err := rt.checkRateLimit(ctx, "recovery-account", rt.accountRateKey(userName), 10, 900); err != nil {
+		return err
+	}
 	// 先只读预检用户状态与恢复码摘要，避免伪造请求无谓占用全局 bcrypt 并发信号量。
 	codeHash := model.HashCredential(code)
 	preUser, err := rt.root.UserByUsername(ctx, userName)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && preUser.DisabledAt != nil) {
+	if errors.Is(err, dao.ErrNotFound) || (err == nil && preUser.DisabledAt != nil) {
 		return ErrInvalidCredentials
 	}
 	if err != nil {
@@ -239,29 +243,23 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 	if err != nil {
 		return err
 	}
-	return rt.root.WithTx(ctx, func(tx *store.Store) error {
+	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		u, err := tx.UserByUsername(ctx, userName)
-		if errors.Is(err, store.ErrNotFound) || u.DisabledAt != nil {
-			return ErrInvalidCredentials
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
+		}
+		if err != nil || u.ID != preUser.ID || u.DisabledAt != nil {
+			return ErrInvalidCredentials
 		}
 		if err := rt.checkUserEmailForClient(ctx, tx, u.ID, nil); err != nil {
 			return err
 		}
-		if err := tx.UseLoginRecoveryCode(ctx, u.ID, codeHash); errors.Is(err, store.ErrNotFound) {
+		if err := tx.UseLoginRecoveryCode(ctx, u.ID, codeHash); errors.Is(err, dao.ErrNotFound) {
 			return ErrInvalidCredentials
 		} else if err != nil {
 			return err
 		}
-		if _, err := tx.UpdateUserPassword(ctx, u.ID, hash); err != nil {
-			return err
-		}
-		if err := tx.ClearUserLoginMethods(ctx, u.ID); err != nil {
-			return err
-		}
-		return revokeUserCredentialsInTx(ctx, tx, u.ID, rt.nowUnix())
+		return resetPasswordInTx(ctx, tx, u.ID, hash, rt.nowUnix())
 	})
 }
 
@@ -275,7 +273,7 @@ func loginChallengeScope(parts ...string) [32]byte {
 	return sum
 }
 
-func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, purpose string, value any, now int64, userID *int64) (string, error) {
+func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *dao.Store, scope [32]byte, purpose string, value any, now int64, userID *int64) (string, error) {
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -287,12 +285,12 @@ func (rt *sharedRuntime) saveLoginChallenge(ctx context.Context, tx *store.Store
 	return handle, tx.InsertLoginChallenge(ctx, model.HashCredential(handle), scope, purpose, payload, now+loginMethodTTL, userID)
 }
 
-func takeLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, purpose, handle string, now int64, into any) error {
+func takeLoginChallenge(ctx context.Context, tx *dao.Store, scope [32]byte, purpose, handle string, now int64, into any) error {
 	if !model.ValidateBase64URL32(handle) {
 		return ErrInvalidCredentials
 	}
 	payload, err := tx.TakeLoginChallenge(ctx, model.HashCredential(handle), scope, purpose, now)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, dao.ErrNotFound) {
 		return ErrInvalidCredentials
 	}
 	if err != nil {
@@ -301,27 +299,21 @@ func takeLoginChallenge(ctx context.Context, tx *store.Store, scope [32]byte, pu
 	return json.Unmarshal(payload, into)
 }
 
-func (rt *sharedRuntime) consumeLoginChallenge(ctx context.Context, scope [32]byte, purpose, handle string, now int64, into any) error {
-	return rt.root.WithTx(ctx, func(tx *store.Store) error {
-		return takeLoginChallenge(ctx, tx, scope, purpose, handle, now, into)
+// 等待写锁后再检查有效期。消费独立提交，后续验签失败也不能复用挑战。
+func (rt *sharedRuntime) consumeLoginChallenge(ctx context.Context, scope [32]byte, purpose, handle string, into any) error {
+	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		return takeLoginChallenge(ctx, tx, scope, purpose, handle, rt.nowUnix(), into)
 	})
 }
 
-func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64) (bool, error) {
-	if err := rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
-		if errors.Is(err, ErrEmailRequired) || errors.Is(err, ErrEmailNotAllowed) {
-			return false, ErrInvalidCredentials
-		}
-		return false, err
-	}
-
+func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64) (bool, error) {
 	if in.Method == "totp" {
 		// 管理员账号禁止使用无密码单因素 TOTP 直接登录。
 		if user.IsAdmin {
 			return false, ErrInvalidCredentials
 		}
 		row, err := tx.LoginTOTP(ctx, user.ID)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, dao.ErrNotFound) {
 			return false, ErrInvalidCredentials
 		}
 		if err != nil {
@@ -341,7 +333,7 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.St
 			}
 			return true, ErrInvalidCredentials
 		}
-		if err := tx.UseLoginTOTPStep(ctx, user.ID, step, totpMaxFailures); errors.Is(err, store.ErrNotFound) {
+		if err := tx.UseLoginTOTPStep(ctx, user.ID, step, totpMaxFailures); errors.Is(err, dao.ErrNotFound) {
 			return false, ErrInvalidCredentials
 		} else if err != nil {
 			return false, err
@@ -351,13 +343,13 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *store.St
 	return rt.verifyPasskeyLogin(ctx, tx, user, in, passkeySession, now)
 }
 
-func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in LoginMethodInput, user model.User, scope [32]byte, now int64, result *LoginMethodResult) error {
+func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *dao.Store, in LoginMethodInput, user model.User, scope [32]byte, now int64, result *LoginMethodResult) error {
 	if user.IsAdmin {
 		return ErrForbidden
 	}
 	if _, err := tx.LoginTOTP(ctx, user.ID); err == nil {
 		return ErrInvalidInput
-	} else if !errors.Is(err, store.ErrNotFound) {
+	} else if !errors.Is(err, dao.ErrNotFound) {
 		return err
 	}
 	if in.Action == "totp-begin" {
@@ -379,7 +371,7 @@ func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *store.Store, in Log
 		return nil
 	}
 
-	var row store.LoginTOTP
+	var row model.LoginTOTP
 	if err := takeLoginChallenge(ctx, tx, scope, "totp-enroll", in.Challenge, now, &row); err != nil {
 		return err
 	}
@@ -413,16 +405,16 @@ func (rt *sharedRuntime) totpCipher(version string) (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-func (rt *sharedRuntime) sealTOTP(subject string, secret []byte) (store.LoginTOTP, error) {
+func (rt *sharedRuntime) sealTOTP(subject string, secret []byte) (model.LoginTOTP, error) {
 	version, _ := rt.activePrivacyKey()
 	aead, err := rt.totpCipher(version)
 	if err != nil {
-		return store.LoginTOTP{}, err
+		return model.LoginTOTP{}, err
 	}
-	return store.LoginTOTP{KeyVersion: version, Secret: aead.Seal(nil, nil, secret, []byte(subject))}, nil
+	return model.LoginTOTP{KeyVersion: version, Secret: aead.Seal(nil, nil, secret, []byte(subject))}, nil
 }
 
-func (rt *sharedRuntime) openTOTP(subject string, row store.LoginTOTP) ([]byte, error) {
+func (rt *sharedRuntime) openTOTP(subject string, row model.LoginTOTP) ([]byte, error) {
 	aead, err := rt.totpCipher(row.KeyVersion)
 	if err != nil {
 		return nil, err

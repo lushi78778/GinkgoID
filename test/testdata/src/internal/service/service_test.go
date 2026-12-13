@@ -10,16 +10,17 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/journal"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
-	"github.com/lushi78778/GinkgoID/src/internal/store"
 )
 
 type fakeClock struct {
@@ -41,7 +42,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 type testEnv struct {
 	svcs       *Services
-	st         *store.Store
+	st         *dao.Store
 	dbPath     string
 	clock      *fakeClock
 	signingKey *rsa.PrivateKey
@@ -54,7 +55,7 @@ func newTestEnv(t *testing.T, enableOffline, allowReg bool) *testEnv {
 	ctx := context.Background()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
-	st, err := store.Open(ctx, dbPath)
+	st, err := dao.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
@@ -185,7 +186,7 @@ func (e *testEnv) setupVerifiedAdminAndRP(t *testing.T) (adminSess, browserCred 
 	return formalRes.NewCredential, b.NewCredential, rp
 }
 
-// TestTokenService_FullFlowCodeReplayAndRefreshReuse 验证完整授权码、PKCE、授权码重放、刷新轮换与重用检测，见技术文档 §11.2、§15。
+// TestTokenService_FullFlowCodeReplayAndRefreshReuse 验证完整授权码、PKCE、授权码重放、刷新轮换与重用检测。
 func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, true, false)
@@ -250,6 +251,14 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 		t.Fatalf("换码失败: tok=%+v err=%v", tok1, err)
 	}
 
+	// 让同次授权的第二次写入失败，访问令牌的撤销也必须回滚。
+	env.execTestSQL(t, `CREATE TRIGGER fail_refresh BEFORE UPDATE OF revoked_at ON refresh_tokens
+ BEGIN SELECT RAISE(ABORT,'test_refresh_failed'); END`)
+	if err := env.svcs.Token.RevokeToken(ctx, rp.Client.ClientID, rp.ClientSecret, tok1.RefreshToken); err == nil || !strings.Contains(err.Error(), "test_refresh_failed") {
+		t.Fatalf("撤销未保留存储错误 %v", err)
+	}
+	env.execTestSQL(t, "DROP TRIGGER fail_refresh")
+	// 后续 UserInfo 与刷新轮换应继续正常工作。
 	// 4. UserInfo 返回 sub 与 preferred_username；改名后 sub 不变、preferred_username 更新。
 	ui1, err := env.svcs.Token.UserInfo(ctx, tok1.AccessToken)
 	if err != nil || ui1.PreferredUsername != "owner" || ui1.Sub == "" {
@@ -556,7 +565,7 @@ func TestAccountService_RateLimitAndAdminSession(t *testing.T) {
 	}
 }
 
-// TestSessionService_BrowserLogoutCascade 验证浏览器级登出撤销历次会话及派生令牌并隔离另一浏览器，见技术文档 §11.3。
+// TestSessionService_BrowserLogoutCascade 验证浏览器级登出撤销历次会话及派生令牌并隔离另一浏览器。
 // TestSessionService_BrowserLogoutCascade 对照不同浏览器的会话，检验退出撤销的范围。
 func TestSessionService_BrowserLogoutCascade(t *testing.T) {
 	ctx := context.Background()

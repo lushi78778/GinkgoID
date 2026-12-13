@@ -3,7 +3,7 @@ package model
 // 定义账号、客户端、会话、授权和令牌的领域数据。
 // 这里的结构可表示数据库内部状态，例如撤销时间及凭据摘要。HTTP 层用自己的响应结构选择对外字段。
 
-// 以下常量定义首期协议契约规定的凭据有效期、窗口与保留期限（单位：秒），见技术文档 §11 与 §18.6。
+// 以下常量定义首期协议契约规定的凭据有效期、窗口与保留期限（单位：秒）。
 const (
 	// NormalSessionTTL 表示普通账户滑动会话的默认有效期（30 天）。
 	NormalSessionTTL int64 = 30 * 24 * 3600
@@ -209,6 +209,11 @@ type AuthorizationRequest struct {
 	FinishedAt      *int64
 }
 
+// PendingAt 与 DAO 结束流程的条件一致。到期当秒即失效，浏览器绑定和授权策略由服务另行校验。
+func (r AuthorizationRequest) PendingAt(now int64) bool {
+	return r.FinishedAt == nil && r.ExpiresAt > now
+}
+
 // Consent 表示用户对单个 RP 的可复用在线同意及防旧表单重放修订号。
 type Consent struct {
 	UserID        int64
@@ -284,15 +289,16 @@ type AccessToken struct {
 
 // AccessIdentity 表示 UserInfo 联表读取的令牌、RP 与用户状态快照。
 type AccessIdentity struct {
-	UserID           int64
-	ClientID         string
-	Scope            string
-	ExpiresAt        int64
-	RevokedAt        *int64
-	ClientDisabledAt *int64
-	Subject          string
-	Username         string
-	UserDisabledAt   *int64
+	AuthorizedScope     string // 客户端当前获批范围，与访问令牌签发时的 Scope 分开校验。
+	EmailDomain         string
+	AllowedEmailDomains []string
+	Scope               string
+	ExpiresAt           int64
+	RevokedAt           *int64
+	ClientDisabledAt    *int64
+	Subject             string
+	Username            string
+	UserDisabledAt      *int64
 }
 
 // RefreshToken 表示离线刷新凭据的持久化摘要与双期限状态。
