@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,6 +31,10 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 			if err != nil {
 				return err
 			}
+			out[0].Owned, out[0].ClientRevision, e = ownedClientSnapshot(ctx, tx, u.ID)
+			if e != nil {
+				return e
+			}
 			out[0].Grants, e = tx.ListActiveUserConsents(ctx, u.ID, now)
 		}
 		return e
@@ -57,18 +62,8 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		return ErrInvalidInput
 	}
 	rt := s.rt
-	_, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
+	admin, err := rt.confirmAdmin(ctx, a, password)
 	if err != nil {
-		return err
-	}
-	if err := rt.checkRateLimit(ctx, "admin-confirm", admin.Subject, 6, 60); err != nil {
-		return err
-	}
-	auth, err := rt.root.UserAuthByID(ctx, admin.ID)
-	if err != nil {
-		return err
-	}
-	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
 		return err
 	}
 	// 每个主体修订只允许一次成功处置。编号不含密码、会话或操作原因。
@@ -103,59 +98,81 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 			}
 			return ErrAccountChanged
 		}
-		switch action {
-		case "protect":
-			if u.AccountProtected() {
+		if digest, linked := strings.CutPrefix(action, "disable-with-apps/"); linked {
+			ids, current, err := ownedClientSnapshot(ctx, tx, u.ID)
+			if err != nil {
+				return err
+			}
+			if len(ids) == 0 || digest != current || u.DisabledAt != nil {
 				return ErrAccountChanged
 			}
-			if _, err := tx.UserEmailByUserID(ctx, u.ID); err != nil {
-				if errors.Is(err, dao.ErrNotFound) {
+			if err := rt.pauseOwnedClientsInTx(ctx, tx, u.ID, now); err != nil {
+				return err
+			}
+			for _, clientID := range ids {
+				if err := rt.auditManagement(ctx, tx, actor.Subject, "rp-pause", clientID, now); err != nil {
+					return err
+				}
+			}
+		} else {
+			switch action {
+			case "protect":
+				if u.AccountProtected() {
+					return ErrAccountChanged
+				}
+				if _, err := tx.UserEmailByUserID(ctx, u.ID); err != nil {
+					if errors.Is(err, dao.ErrNotFound) {
+						return ErrForbidden
+					}
+					return err
+				}
+			case "unprotect":
+				if u.IsDemo || u.ProtectedAt == nil {
 					return ErrForbidden
 				}
-				return err
-			}
-		case "unprotect":
-			if u.IsDemo || u.ProtectedAt == nil {
-				return ErrForbidden
-			}
-		case "disable":
-			if u.DisabledAt != nil {
-				return ErrAccountChanged
-			}
-		case "enable":
-			if u.DisabledAt == nil {
-				return ErrAccountChanged
-			}
-		case "revoke-sessions":
-		default:
-			clientID, ok := strings.CutPrefix(action, "revoke-rp/")
-			if !ok || clientID == "" {
-				return ErrInvalidInput
-			}
-			grants, err := tx.ListActiveUserConsents(ctx, u.ID, now)
-			if err != nil {
-				return err
-			}
-			found := false
-			for _, g := range grants {
-				if g.ClientID == clientID {
-					found = true
-					break
+			case "disable":
+				if u.DisabledAt != nil {
+					return ErrAccountChanged
+				}
+			case "enable":
+				if u.DisabledAt == nil {
+					return ErrAccountChanged
+				}
+			case "revoke-sessions":
+			default:
+				clientID, ok := strings.CutPrefix(action, "revoke-rp/")
+				if !ok || clientID == "" {
+					return ErrInvalidInput
+				}
+				grants, err := tx.ListActiveUserConsents(ctx, u.ID, now)
+				if err != nil {
+					return err
+				}
+				found := false
+				for _, g := range grants {
+					if g.ClientID == clientID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return ErrAccountChanged
+				}
+				eventID, err := rt.randBytes16()
+				if err != nil {
+					return err
+				}
+				authz := AuthorizationService{rt: rt}
+				if err := authz.revokePair(ctx, tx, u, clientID, "", eventID, now); err != nil {
+					return err
 				}
 			}
-			if !found {
-				return ErrAccountChanged
-			}
-			eventID, err := rt.randBytes16()
-			if err != nil {
-				return err
-			}
-			authz := AuthorizationService{rt: rt}
-			if err := authz.revokePair(ctx, tx, u, clientID, "", eventID, now); err != nil {
-				return err
-			}
 		}
-		if err := tx.UpdateAccountPolicy(ctx, u, action, reason, now); err != nil {
+		stateAction := action
+		if strings.HasPrefix(action, "disable-with-apps/") {
+			stateAction = "disable"
+		}
+		if err := tx.UpdateAccountPolicy(ctx, u, stateAction, reason, now); err != nil {
 			return err
 		}
 		// 首期保护变更也撤销会话，确保旧表单即便在解除保护后也无法重放。
@@ -267,18 +284,8 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 		return "", ErrInvalidInput
 	}
 	rt := s.rt
-	_, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
+	admin, err := rt.confirmAdmin(ctx, a, password)
 	if err != nil {
-		return "", err
-	}
-	if err := rt.checkRateLimit(ctx, "admin-confirm", admin.Subject, 6, 60); err != nil {
-		return "", err
-	}
-	auth, err := rt.root.UserAuthByID(ctx, admin.ID)
-	if err != nil {
-		return "", err
-	}
-	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
 		return "", err
 	}
 	id, err := rt.randBase64URL(24)
@@ -310,4 +317,41 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 		return "", err
 	}
 	return address, nil
+}
+
+func (rt *sharedRuntime) confirmAdmin(ctx context.Context, a AdminActor, password string) (model.User, error) {
+	_, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
+	if err != nil {
+		return model.User{}, err
+	}
+	if err := rt.checkRateLimit(ctx, "admin-confirm", admin.Subject, 6, 60); err != nil {
+		return model.User{}, err
+	}
+	auth, err := rt.root.UserAuthByID(ctx, admin.ID)
+	if err != nil {
+		return model.User{}, err
+	}
+	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
+		return model.User{}, err
+	}
+
+	return admin, nil
+}
+
+// ownedClientSnapshot 绑定全部未删除应用，包括已由申请人暂停的站点。
+func ownedClientSnapshot(ctx context.Context, tx *dao.Store, userID int64) ([]string, string, error) {
+	apps, err := tx.ListClientApplications(ctx, &userID)
+	if err != nil {
+		return nil, "", err
+	}
+	var ids []string
+	for _, app := range apps {
+		if app.ClientID != "" && !app.ClientDeleted {
+			ids = append(ids, app.ClientID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, "", nil
+	}
+	return ids, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(ids, "\x00")))), nil
 }

@@ -37,9 +37,11 @@
   <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="revision" value="{{.Revision}}">
+  <input type="hidden" name="clients" value="{{.ClientRevision}}">
+  {{if .Owned}}<p>名下应用（含已暂停）</p><ul>{{range .Owned}}<li><code>{{.}}</code></li>{{end}}</ul><p>同时暂停将影响这些站点的其他用户，解禁后仍需管理员逐个恢复。</p>{{end}}
   <label class="field">操作<select class="input" name="action" required>
     <option value="">请选择</option>
-    {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">禁用</option>{{end}}
+    {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">仅禁用账号</option>{{if .Owned}}<option value="disable-with-apps">禁用并由管理员暂停上述全部应用</option>{{end}}{{end}}
     {{if not .Demo}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
     {{range .Grants}}<option value="revoke-rp/{{.ClientID}}">撤回授权 · {{.ClientName}}（{{.ClientID}}）</option>{{end}}
     <option value="revoke-sessions">强制全部退出</option>

@@ -446,3 +446,41 @@ func TestSetDemoBySubject(t *testing.T) {
 		t.Fatal("白名单未清空", err)
 	}
 }
+
+func TestDisableWithOwnedClients(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, rp := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+	sub, err := a.CreateUser(ctx, CreateUserInput{Username: "app-owner", Password: "visitor-password-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.execTestSQL(t, `INSERT INTO client_applications(id,applicant_id,domain,name,responsible_name,icp_record_number,psb_record_number,processing_address,redirect_uris_json,purpose,contact,privacy_policy_url,separate_handler,scope,status,dns_verified_at,reviewed_at,client_id,created_at)
+ SELECT 'sample',u.id,'notes.example.org',c.name,'','','','',c.redirect_uris_json,'','','',0,'openid','approved',1,1,c.id,1 FROM users u,clients c WHERE u.username='app-owner'`)
+	rows, err := a.ManagedAccounts(ctx, actor, "", "", sub, 1)
+	if err != nil || len(rows) != 1 || len(rows[0].Owned) != 1 {
+		t.Fatal("应用归属查询失败", err)
+	}
+	manage := func(action string, rev int64) error {
+		return a.ManageAccount(ctx, actor, sub, action, "安全处置", "owner-password-123", rev)
+	}
+	if err := manage("disable-with-apps/stale", 0); !errors.Is(err, ErrAccountChanged) {
+		t.Fatal("未拒绝旧应用清单", err)
+	}
+	if err := manage("disable-with-apps/"+rows[0].ClientRevision, 0); err != nil {
+		t.Fatal(err)
+	}
+	u, err := env.st.UserBySubject(ctx, sub)
+	if err != nil || u.DisabledAt == nil {
+		t.Fatal("未禁用开发者", err)
+	}
+	if err := manage("enable", 1); err != nil {
+		t.Fatal(err)
+	}
+	c, err := env.st.ClientByID(ctx, rp.Client.ClientID)
+	if err != nil || c.DisabledAt == nil || !c.PausedByAdmin {
+		t.Fatal("解禁后应用未保持暂停", err)
+	}
+}

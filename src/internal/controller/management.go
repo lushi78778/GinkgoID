@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
@@ -68,7 +69,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 			data["Detail"] = rows[0]
 			data["Reveal"] = computeCSRF(a.SessionCredential, "POST", "/admin/users/"+sub+"/email")
 			path := "/admin/users/" + sub + "/manage"
-			data["CSRF"] = computeCSRF(a.SessionCredential, "POST", path, strconv.FormatInt(rows[0].Revision, 10))
+			data["CSRF"] = computeCSRF(a.SessionCredential, "POST", path, strconv.FormatInt(rows[0].Revision, 10), rows[0].ClientRevision)
 		} else {
 			if len(rows) > 20 {
 				data["Next"] = page + 1
@@ -105,8 +106,14 @@ func (h *Handler) AdminManageAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := r.PathValue("sub")
 	rev, err := strconv.ParseInt(f["revision"], 10, 64)
-	if err != nil || !verifyCSRF(f["csrf"], a.SessionCredential, "POST", "/admin/users/"+sub+"/manage", f["revision"]) {
+	if err != nil || !verifyCSRF(f["csrf"], a.SessionCredential, "POST", "/admin/users/"+sub+"/manage", f["revision"], f["clients"]) {
 		h.renderLocalError(w, 403, "csrf_failed", "请刷新详情后重试")
+		return
+	}
+	if f["action"] == "disable-with-apps" {
+		f["action"] += "/" + f["clients"]
+	} else if strings.HasPrefix(f["action"], "disable-with-apps/") {
+		h.writeAdminError(w, service.ErrInvalidInput, false)
 		return
 	}
 	err = h.cfg.Services.Account.ManageAccount(r.Context(), a, sub, f["action"], f["reason"], f["password"], rev)

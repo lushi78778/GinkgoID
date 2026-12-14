@@ -2,6 +2,8 @@ package model
 
 // ManagedAccount 仅包含后台展示所需字段，邮箱必须脱敏。
 type ManagedAccount struct {
+	Owned                                                      []string
+	ClientRevision                                             string
 	Grants                                                     []UserConsentSummary
 	Subject, Username, Email                                   string
 	Admin, Demo, Protected, Disabled, TOTP                     bool
