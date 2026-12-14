@@ -172,7 +172,7 @@ func (s *Store) WithReadTx(ctx context.Context, fn func(*Store) error) error {
 	return fn(txStore)
 }
 
-// Initialize 在空库内一次性创建当前结构。已有数据库只做检查，保留业务记录。
+// Initialize 在同一写事务内检查基线结构并升级，失败时保留原库。
 func (s *Store) Initialize(ctx context.Context) error {
 	return s.WithTx(ctx, func(tx *Store) error {
 		var hasObjects bool
@@ -184,7 +184,6 @@ func (s *Store) Initialize(ctx context.Context) error {
 			if _, err := tx.exec.ExecContext(ctx, initialSchema); err != nil {
 				return fmt.Errorf("初始化数据库: %w", err)
 			}
-			return nil
 		}
 
 		// 识别当前版本的完整业务表，禁止在旧的局部结构或其他应用的数据库上补表。
@@ -210,7 +209,7 @@ func (s *Store) Initialize(ctx context.Context) error {
 		if _, err := tx.LastSubjectNumber(ctx); err != nil {
 			return fmt.Errorf("检查现有数据库主体发号状态: %w", err)
 		}
-		return nil
+		return tx.migrateAccountPolicy(ctx)
 	})
 }
 

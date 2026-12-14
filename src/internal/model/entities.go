@@ -65,6 +65,9 @@ const (
 
 // User 表示持久化层中的本地账户记录。
 type User struct {
+	IsDemo          bool
+	ProtectedAt     *int64
+	PolicyRevision  int64
 	ID              int64
 	Subject         string
 	PrivacySubject  string
@@ -76,6 +79,9 @@ type User struct {
 	DisabledAt      *int64
 	CreatedAt       int64
 }
+
+// AccountProtected 统一判断演示身份和显式保护，禁用状态另行检查。
+func (u User) AccountProtected() bool { return u.IsDemo || u.ProtectedAt != nil }
 
 // UserIdentity 表示用于备份恢复重放匹配 subject_mac 的最小账户标识。
 type UserIdentity struct {

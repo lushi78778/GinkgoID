@@ -1,0 +1,58 @@
+package dao
+
+import (
+	"context"
+	"fmt"
+)
+
+// schema.sql 固定为 1.2 基线，空库也按顺序执行迁移，避免两套表结构发生偏差。
+const accountPolicySchema = `
+ALTER TABLE users ADD COLUMN protected_at INTEGER;
+ALTER TABLE users ADD COLUMN protection_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN policy_revision INTEGER NOT NULL DEFAULT 0 CHECK(policy_revision >= 0);
+CREATE TABLE demo_allowed_clients (
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(user_id,client_id)
+) STRICT;
+CREATE TABLE admin_audit_events (
+ event_id TEXT PRIMARY KEY,
+ request_id TEXT NOT NULL UNIQUE,
+ actor_subject TEXT NOT NULL,
+ target_subject TEXT NOT NULL,
+ target_client_id TEXT NOT NULL DEFAULT '',
+ action TEXT NOT NULL,
+ reason TEXT NOT NULL,
+ result TEXT NOT NULL,
+ created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX audit_actor_time ON admin_audit_events(actor_subject,created_at);
+CREATE INDEX audit_target_time ON admin_audit_events(target_subject,created_at);
+PRAGMA user_version=130;`
+
+func (s *Store) migrateAccountPolicy(ctx context.Context) error {
+	var version int
+	if err := s.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		var shape string
+		if err := s.exec.QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM pragma_table_info('users')").Scan(&shape); err != nil {
+			return err
+		}
+		if shape != "id,subject,username,password_hash,is_admin,terms_version,terms_accepted_at,totp_secret,totp_enabled,disabled_at,created_at,legacy_subject,is_demo" {
+			return fmt.Errorf("无法识别账号表结构，拒绝升级")
+		}
+		if _, err := s.exec.ExecContext(ctx, accountPolicySchema); err != nil {
+			return fmt.Errorf("升级账号策略: %w", err)
+		}
+	case 130:
+	default:
+		return fmt.Errorf("不支持的数据库版本 %d", version)
+	}
+	_, err := s.exec.ExecContext(ctx, `SELECT u.is_demo,u.protected_at,u.protection_reason,u.policy_revision,d.client_id,a.request_id
+ FROM users u, demo_allowed_clients d, admin_audit_events a LIMIT 0`)
+	return err
+}

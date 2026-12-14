@@ -357,3 +357,38 @@ func TestStore_ResetRateLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountPolicyMigration(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close(ctx)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.exec.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(initialSchema)
+	exec(`INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at,is_demo) VALUES ('066001','sample',X'01','v1',1,1,1)`)
+	exec("CREATE TABLE admin_audit_events(id INTEGER)")
+	if st.Initialize(ctx) == nil {
+		t.Fatal("冲突时应回滚")
+	}
+	exec("DROP TABLE admin_audit_events")
+	for i := 0; i < 2; i++ {
+		if err := st.Initialize(ctx); err != nil {
+			t.Fatal(err)
+		}
+		u, err := st.UserBySubject(ctx, "066001")
+		if err != nil || !u.AccountProtected() || u.ProtectedAt != nil || u.PolicyRevision != 0 {
+			t.Fatalf("演示身份迁移失败: %v", err)
+		}
+	}
+	exec("PRAGMA user_version=999")
+	if st.Initialize(ctx) == nil {
+		t.Fatal("未知版本应拒绝")
+	}
+}
