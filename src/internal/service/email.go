@@ -161,7 +161,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	}
 
 	now := s.rt.nowUnix()
-	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
+	sess, user, _, err := s.rt.verifyEditableSession(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
 	if err != nil {
 		return SendEmailResult{}, err
 	}
@@ -233,7 +233,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 			return ErrFlowUnavailable
 		}
 		// 邮件投递在事务外进行，期间用户可能已经退出或修改密码。
-		current, _, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
+		current, _, _, err := s.rt.verifyEditableSession(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
 		if err != nil {
 			return err
 		}
@@ -293,7 +293,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 
 	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
-		txSess, txUser, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
+		txSess, txUser, _, err := s.rt.verifyEditableSession(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
 		if err != nil {
 			return err
 		}

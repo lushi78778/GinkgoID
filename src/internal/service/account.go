@@ -434,7 +434,7 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		return ErrInvalidInput
 	}
 	now := s.rt.nowUnix()
-	sess, _, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
+	sess, _, _, err := s.rt.verifyEditableSession(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, false)
 	if err != nil {
 		return err
 	}
@@ -451,7 +451,7 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 
 	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
-		txSess, _, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
+		txSess, _, _, err := s.rt.verifyEditableSession(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, false)
 		if err != nil {
 			return err
 		}

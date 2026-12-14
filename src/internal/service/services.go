@@ -488,3 +488,12 @@ func (rt *sharedRuntime) accountRateKey(username string) string {
 	mac := model.DerivePrivacyMAC(key, "account-rate-limit", username)
 	return hex.EncodeToString(mac[:])
 }
+
+// verifyEditableSession 在发起和写入时均从当前数据库快照判断，不能依赖页面按钮状态。
+func (rt *sharedRuntime) verifyEditableSession(ctx context.Context, tx *dao.Store, sessCred, browserCred string, now int64, allowSetup bool) (model.Session, model.User, model.Browser, error) {
+	sess, u, b, err := rt.verifyActiveSessionInTx(ctx, tx, sessCred, browserCred, now, allowSetup)
+	if err == nil && u.AccountProtected() {
+		return model.Session{}, model.User{}, model.Browser{}, ErrForbidden
+	}
+	return sess, u, b, err
+}

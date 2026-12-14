@@ -232,6 +232,9 @@ func (s *AuthorizationService) ListActiveConsents(ctx context.Context, credentia
 	if err != nil {
 		return nil, err
 	}
+	if user.IsDemo {
+		return nil, nil
+	}
 	items, err := s.rt.root.ListActiveUserConsents(ctx, user.ID, now)
 	if err != nil {
 		return nil, err
@@ -284,6 +287,9 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 			_, u, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 			if err != nil {
 				return err
+			}
+			if u.IsDemo {
+				return ErrForbidden
 			}
 			user = u
 		}

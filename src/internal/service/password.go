@@ -26,7 +26,7 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 	if err := rt.checkRateLimit(ctx, "password-change", in.RateKey, rt.opts.LoginLimit, rt.opts.LoginWindowSec); err != nil {
 		return err
 	}
-	_, user, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, in.Session, in.Browser, rt.nowUnix(), false)
+	_, user, _, err := rt.verifyEditableSession(ctx, rt.root, in.Session, in.Browser, rt.nowUnix(), false)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 
 	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, in.Session, in.Browser, now, false)
+		_, current, _, err := rt.verifyEditableSession(ctx, tx, in.Session, in.Browser, now, false)
 		if err != nil {
 			return err
 		}

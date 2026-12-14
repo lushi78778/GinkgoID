@@ -105,7 +105,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 	if err := rt.checkRateLimit(ctx, "login-settings", in.RateKey, 20, 300); err != nil {
 		return result, err
 	}
-	_, user, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, in.Session, in.Browser, rt.nowUnix(), false)
+	_, user, _, err := rt.verifyEditableSession(ctx, rt.root, in.Session, in.Browser, rt.nowUnix(), false)
 	if err != nil {
 		return result, err
 	}
@@ -140,7 +140,7 @@ func (s *AccountService) ChangeLoginMethod(ctx context.Context, in LoginMethodIn
 
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, in.Session, in.Browser, now, false)
+		_, current, _, err := rt.verifyEditableSession(ctx, tx, in.Session, in.Browser, now, false)
 		if err != nil {
 			return err
 		}
@@ -223,7 +223,7 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 	// 先只读预检用户状态与恢复码摘要，避免伪造请求无谓占用全局 bcrypt 并发信号量。
 	codeHash := model.HashCredential(code)
 	preUser, err := rt.root.UserByUsername(ctx, userName)
-	if errors.Is(err, dao.ErrNotFound) || (err == nil && preUser.DisabledAt != nil) {
+	if errors.Is(err, dao.ErrNotFound) || (err == nil && (preUser.DisabledAt != nil || preUser.AccountProtected())) {
 		return ErrInvalidCredentials
 	}
 	if err != nil {
@@ -248,7 +248,7 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
-		if err != nil || u.ID != preUser.ID || u.DisabledAt != nil {
+		if err != nil || u.ID != preUser.ID || u.DisabledAt != nil || u.AccountProtected() || u.PolicyRevision != preUser.PolicyRevision {
 			return ErrInvalidCredentials
 		}
 		if err := rt.checkUserEmailForClient(ctx, tx, u.ID, nil); err != nil {

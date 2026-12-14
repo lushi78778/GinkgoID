@@ -79,6 +79,9 @@ func (s *AccountService) AccountDetails(ctx context.Context, session, browser st
 	if err != nil {
 		return 0, model.LoginActivity{}, err
 	}
+	if user.IsDemo {
+		return user.CreatedAt, model.LoginActivity{}, nil
+	}
 	activity, err := s.rt.root.LoginActivity(ctx, user.ID)
 	return user.CreatedAt, activity, err
 }

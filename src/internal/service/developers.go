@@ -58,6 +58,9 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 		if err != nil {
 			return err
 		}
+		if user.IsDemo {
+			return ErrForbidden
+		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 			return err
 		}

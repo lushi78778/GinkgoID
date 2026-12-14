@@ -349,3 +349,24 @@ func TestTOTPWindowAndReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedAccountWrites(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	for _, q := range []string{"UPDATE users SET is_admin=0,protected_at=100", "UPDATE users SET protected_at=NULL,is_demo=1"} {
+		env.execTestSQL(t, q)
+		if _, err := a.LoginMethods(ctx, session, browser); err != nil {
+			t.Fatal(err)
+		}
+		err := a.ChangePassword(ctx, ChangePasswordInput{Session: session, Browser: browser, Current: "owner-password-123", New: "owner-updated-123", RateKey: "protect"})
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatalf("保护期间改密: %v", err)
+		}
+		_, err = a.ChangeLoginMethod(ctx, LoginMethodInput{Session: session, Browser: browser, Password: "owner-password-123", Action: "recovery-generate", RateKey: "settings"})
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatalf("保护期间生成恢复码: %v", err)
+		}
+	}
+}
