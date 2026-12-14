@@ -232,3 +232,28 @@ func TestOIDCCodeAndIdleExpiry(t *testing.T) {
 		t.Fatalf("超出闲置期限仍能刷新 %v", err)
 	}
 }
+
+func TestDemoGrantBoundary(t *testing.T) {
+	ctx := context.Background()
+	env, in, session, browser := offlineCode(t)
+	env.execTestSQL(t, "UPDATE users SET is_admin=0,is_demo=1")
+	req := AuthorizationInput{ResponseType: "code", ClientID: in.ClientID, RedirectURI: in.RedirectURI, Scope: "openid profile", Nonce: "n", State: "valid", CodeChallengeMethod: "S256", CodeChallenge: oidc.ComputeS256Challenge(in.CodeVerifier), SessionCredential: session, BrowserCredential: browser, Prompt: "consent"}
+	start := func() AuthorizationStep {
+		t.Helper()
+		step, err := env.svcs.Authorization.StartAuthorization(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return step
+	}
+	if start().ErrorCode != "access_denied" {
+		t.Fatal("空名单未拒绝")
+	}
+	env.execTestSQL(t, "INSERT INTO demo_allowed_clients SELECT users.id,clients.id,1 FROM users,clients")
+	if step := start(); step.ErrorCode != "" || step.Tx == "" {
+		t.Fatal("演示站未进入同意流程")
+	}
+	if _, err := env.svcs.Token.ExchangeCode(ctx, in); !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("共享身份兑换旧离线码: %v", err)
+	}
+}

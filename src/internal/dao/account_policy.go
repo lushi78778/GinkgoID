@@ -56,3 +56,10 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
  FROM users u, demo_allowed_clients d, admin_audit_events a LIMIT 0`)
 	return err
 }
+
+// DemoClientAllowed 仅检查显式授权，空名单默认拒绝。
+func (s *Store) DemoClientAllowed(ctx context.Context, userID int64, clientID string) (bool, error) {
+	var ok bool
+	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM demo_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
+	return ok, err
+}

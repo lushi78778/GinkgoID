@@ -133,6 +133,10 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 }
 
 func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *dao.Store, user model.User) error {
+	if user.IsDemo {
+		return ErrForbidden
+	}
+
 	if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
 		return err
 	}

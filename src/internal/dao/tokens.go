@@ -52,7 +52,9 @@ func (s *Store) CodeByHash(ctx context.Context, hash [32]byte) (model.CodeGrant,
 		c.code_challenge, c.offline_consent_event_id, c.auth_time, c.created_at, c.expires_at,
 		c.used_at, c.invalidated_at, u.subject, COALESCE(u.legacy_subject, u.subject), u.disabled_at
 		FROM authorization_codes c JOIN users u ON u.id = c.user_id
-		WHERE c.code_hash = :hash`
+		WHERE c.code_hash = :hash AND (u.is_demo=0 OR
+ (c.scope IN ('openid','openid profile','profile openid') AND EXISTS
+ (SELECT 1 FROM demo_allowed_clients d WHERE d.user_id=u.id AND d.client_id=c.client_id)))`
 	var g model.CodeGrant
 	var used, invalidated, userDisabled sql.NullInt64
 	var offlineEventID []byte
@@ -199,7 +201,9 @@ const accessIdentitySQL = `SELECT a.scope, a.expires_at, a.revoked_at,
  JOIN users u ON u.id=c.user_id
  JOIN user_emails e ON e.user_id=u.id
  LEFT JOIN client_email_policies policy ON policy.client_id=p.id
- WHERE a.token_hash=:hash`
+ WHERE a.token_hash=:hash AND (u.is_demo=0 OR
+ (c.scope IN ('openid','openid profile','profile openid') AND EXISTS
+ (SELECT 1 FROM demo_allowed_clients d WHERE d.user_id=u.id AND d.client_id=c.client_id)))`
 
 // AccessIdentityByHash 在同一条查询内读取授权上下文。没有已验证邮箱时不返回身份。
 func (s *Store) AccessIdentityByHash(ctx context.Context, hash [32]byte) (model.AccessIdentity, error) {
@@ -253,7 +257,7 @@ func (s *Store) RefreshByHash(ctx context.Context, hash [32]byte) (model.Refresh
 		FROM refresh_tokens r
 		JOIN authorization_codes c ON c.id = r.code_id
 		JOIN users u ON u.id = c.user_id
-		WHERE r.token_hash = :hash`
+		WHERE r.token_hash = :hash AND u.is_demo=0`
 	var g model.RefreshGrant
 	var rotated, revoked, userDisabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(

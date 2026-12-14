@@ -42,6 +42,9 @@ func (s *ApplicationService) ListMine(ctx context.Context, session, browser stri
 	if err != nil {
 		return nil, err
 	}
+	if user.IsDemo {
+		return nil, ErrForbidden
+	}
 	return s.rt.root.ListClientApplications(ctx, &user.ID)
 }
 
@@ -99,9 +102,6 @@ func (s *ApplicationService) SaveDraft(ctx context.Context, session, browser str
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
 			return err
-		}
-		if user.IsDemo {
-			return ErrForbidden
 		}
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
@@ -191,9 +191,6 @@ func (s *ApplicationService) VerifyDomain(ctx context.Context, session, browser,
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
 			return err
-		}
-		if user.IsDemo {
-			return ErrForbidden
 		}
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
@@ -299,9 +296,6 @@ func (s *ApplicationService) manageCredentials(ctx context.Context, in Applicati
 		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 		if err != nil {
 			return err
-		}
-		if user.IsDemo {
-			return ErrForbidden
 		}
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err

@@ -35,6 +35,9 @@ func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in Flow
 		if flow.BrowserID == nil || *flow.BrowserID != browser.ID {
 			return FlowView{}, ErrFlowUnavailable
 		}
+		if err := checkDemoGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
+			return FlowView{}, err
+		}
 		if flowNeedsReauth(flow, sess, now) {
 			return FlowView{}, ErrUnauthenticated
 		}
@@ -111,6 +114,9 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 		}
 		if flowNeedsReauth(flow, sess, now) {
 			return ErrUnauthenticated
+		}
+		if err := checkDemoGrant(ctx, tx, user, client.ID, flow.Scope); err != nil {
+			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
 			if errors.Is(err, ErrEmailNotAllowed) {

@@ -122,6 +122,12 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	}
 
 	if !needLogin && !needEmail {
+		if err := checkDemoGrant(ctx, s.rt.root, user, client.ID, effectiveScope); err != nil {
+			if errors.Is(err, ErrForbidden) {
+				return redirectErrorStep(in.RedirectURI, in.State, "access_denied", "账号无权访问此应用"), nil
+			}
+			return AuthorizationStep{}, err
+		}
 		emailErr := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, client.AllowedEmailDomains)
 		switch {
 		case errors.Is(emailErr, ErrEmailRequired):
@@ -314,6 +320,12 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		return interaction(StepNeedEmail, "interaction_required", "需要完成邮箱验证")
 	}
 
+	if err := checkDemoGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			return s.finishFlowWithError(ctx, flow, "access_denied", "账号无权访问此应用")
+		}
+		return AuthorizationStep{}, err
+	}
 	emailErr := s.rt.checkUserEmailForClient(ctx, s.rt.root, user.ID, client.AllowedEmailDomains)
 	switch {
 	case errors.Is(emailErr, ErrEmailRequired):
@@ -375,6 +387,9 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		}
 		if flowNeedsReauth(freshFlow, current, txNow) {
 			return errAuthorizationReauthRequired
+		}
+		if err := checkDemoGrant(ctx, tx, txUser, txClient.ID, flow.Scope); err != nil {
+			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, txUser.ID, txClient.AllowedEmailDomains); err != nil {
 			if errors.Is(err, ErrEmailNotAllowed) {
