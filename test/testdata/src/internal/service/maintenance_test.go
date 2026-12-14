@@ -192,3 +192,36 @@ func backupForRestoreTest(t *testing.T, source string) string {
 	}
 	return path
 }
+
+func TestRestoreQuarantinesStaleAccountPolicy(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	account := env.svcs.Account
+	sub, err := account.CreateUser(ctx, CreateUserInput{Username: "restore-user", Password: "restore-password-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := backupForRestoreTest(t, env.dbPath)
+	if err := account.ManageAccount(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser}, sub, "disable", "测试", "owner-password-123", 0); err != nil {
+		t.Fatal(err)
+	}
+	st, err := dao.Open(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close(ctx)
+	services, err := NewServices(ctx, st, account.rt.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := services.Maintenance.RestoreBackup(ctx); err != nil {
+			t.Fatal(err)
+		}
+		u, err := st.UserBySubject(ctx, sub)
+		if err != nil || u.DisabledAt == nil || !u.AccountProtected() || u.PolicyRevision != 1 {
+			t.Fatal("恢复旧快照未隔离过期账号策略", err)
+		}
+	}
+}

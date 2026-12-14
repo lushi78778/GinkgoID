@@ -381,6 +381,7 @@ type CleanupLimits struct {
 
 // PrivacyJournalEntry 表示写入独立处置日志 /privacy-state/actions.log 的单行 JSONL 记录。
 type PrivacyJournalEntry struct {
+	PolicyRevision     int64  `json:"policy_revision,omitempty"`
 	ActionID           string `json:"action_id"`
 	Action             string `json:"action"`
 	Status             string `json:"status"`

@@ -74,7 +74,8 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	if err != nil {
 		return err
 	}
-	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	var checkpoint model.PrivacyJournalEntry
+	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		_, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
 		if err != nil {
@@ -157,8 +158,17 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 				return err
 			}
 		}
-		return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor.Subject, Target: sub, Action: action, Reason: reason, At: now})
+		if err := tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor.Subject, Target: sub, Action: action, Reason: reason, At: now}); err != nil {
+			return err
+		}
+		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, id, now)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rt.completePolicyCheckpoint(ctx, checkpoint)
+	return nil
 }
 
 // SetDemo 按主体配置专用体验身份并整体替换白名单。禁止将共享身份直接转换回个人账号。
@@ -170,7 +180,8 @@ func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) 
 	if err != nil {
 		return err
 	}
-	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	var checkpoint model.PrivacyJournalEntry
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		u, err := tx.UserBySubject(ctx, sub)
 		if err != nil {
@@ -194,6 +205,35 @@ func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) 
 		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
-		return tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-demo", Reason: "更新演示应用白名单", At: now})
+		if err := tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-demo", Reason: "更新演示应用白名单", At: now}); err != nil {
+			return err
+		}
+		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, event, now)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rt.completePolicyCheckpoint(ctx, checkpoint)
+	return nil
+}
+
+// preparePolicyCheckpoint 只把主体指纹及策略版本写入独立日志，禁止记录原因、邮箱或密码。
+func (rt *sharedRuntime) preparePolicyCheckpoint(ctx context.Context, u model.User, id string, now int64) (model.PrivacyJournalEntry, error) {
+	if rt.opts.Journal == nil {
+		return model.PrivacyJournalEntry{}, nil
+	}
+	v, mac := rt.journalSubjectMAC(u.PrivacySubject)
+	e := model.PrivacyJournalEntry{ActionID: "account_policy:" + id, Action: "account_policy", Status: "pending", KeyVersion: v, SubjectMAC: mac, OccurredAt: now, PolicyRevision: u.PolicyRevision + 1}
+	return e, rt.opts.Journal.Append(ctx, e)
+}
+
+func (rt *sharedRuntime) completePolicyCheckpoint(ctx context.Context, e model.PrivacyJournalEntry) {
+	if e.ActionID == "" {
+		return
+	}
+	e.Status = "completed"
+	if err := rt.opts.Journal.Append(ctx, e); err != nil {
+		rt.opts.Logger.Error("账号策略完成记录待启动核对", "err", err)
+	}
 }

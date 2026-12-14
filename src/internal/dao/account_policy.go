@@ -95,3 +95,11 @@ func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, 
 	_, err = s.exec.ExecContext(ctx, "UPDATE consents SET scope='',granted_at=NULL,revision=revision+1 WHERE user_id=?", userID)
 	return err
 }
+
+// QuarantinePolicy 隔离策略过期的恢复记录。重复恢复相同版本不再变更账号。
+func (s *Store) QuarantinePolicy(ctx context.Context, id, revision, now int64) error {
+	_, err := s.exec.ExecContext(ctx, `UPDATE users SET disabled_at=coalesce(disabled_at,?1),
+ protected_at=coalesce(protected_at,?1),protection_reason='备份策略过期，待人工核对',
+ policy_revision=?2 WHERE id=?3 AND policy_revision<?2 AND is_admin=0`, now, revision, id)
+	return err
+}

@@ -261,6 +261,26 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 	}
 
 	switch entry.Action {
+	case "account_policy":
+		// 正常启动不将未提交的管理请求当成已生效。隔离恢复不能从旧库推断最新策略，先停用再复核。
+		if entry.PolicyRevision < 1 {
+			return errors.New("账号策略日志缺少修订号")
+		}
+		if !restoring || userID == 0 {
+			return nil
+		}
+		u, err := tx.UserByID(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if u.PolicyRevision >= entry.PolicyRevision {
+			return nil
+		}
+		if u.IsAdmin {
+			return errors.New("恢复账号策略与管理员身份冲突，请先人工核对")
+		}
+		return tx.QuarantinePolicy(ctx, userID, entry.PolicyRevision, now)
+
 	case "email_rebind":
 		bindingID, err := journalBindingID(entry)
 		if err != nil {
