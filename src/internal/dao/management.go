@@ -1,0 +1,79 @@
+package dao
+
+import (
+	"context"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+)
+
+// ManagedAccounts 按稳定内部编号倒序，邮箱只在查询时使用明文。
+func (s *Store) ManagedAccounts(ctx context.Context, q, state, sub string, offset, limit int, now int64) ([]model.ManagedAccount, error) {
+	rows, err := s.exec.QueryContext(ctx, `SELECT u.subject,u.username,coalesce(e.address,''),u.is_admin,u.is_demo,u.protected_at IS NOT NULL OR u.is_demo,u.disabled_at IS NOT NULL,
+ EXISTS(SELECT 1 FROM login_totp WHERE user_id=u.id),u.policy_revision,u.created_at,coalesce(l.latest_at,0),
+ (SELECT count(*) FROM login_passkeys WHERE user_id=u.id),(SELECT count(*) FROM login_recovery_codes WHERE user_id=u.id),
+ (SELECT count(*) FROM sessions WHERE user_id=u.id AND revoked_at IS NULL AND expires_at>?)
+ FROM users u LEFT JOIN user_emails e ON e.user_id=u.id LEFT JOIN user_login_activity l ON l.user_id=u.id
+ WHERE (?='' OR u.subject=? OR u.username=? OR e.address=? COLLATE NOCASE)
+ AND (?='' OR u.subject=?)
+ AND CASE ? WHEN '' THEN 1 WHEN 'disabled' THEN u.disabled_at IS NOT NULL WHEN 'protected' THEN u.protected_at IS NOT NULL OR u.is_demo WHEN 'demo' THEN u.is_demo WHEN 'active' THEN u.disabled_at IS NULL WHEN 'pending' THEN e.user_id IS NULL ELSE 0 END
+ ORDER BY u.id DESC LIMIT ? OFFSET ?`, now, q, q, q, q, sub, sub, state, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.ManagedAccount
+	for rows.Next() {
+		var a model.ManagedAccount
+		if err := rows.Scan(&a.Subject, &a.Username, &a.Email, &a.Admin, &a.Demo, &a.Protected, &a.Disabled, &a.TOTP, &a.Revision, &a.Created, &a.LastLogin, &a.Passkeys, &a.Recovery, &a.Sessions); err != nil {
+			return nil, err
+		}
+		if a.Email != "" {
+			a.Email = model.MaskEmail(a.Email)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// UpdateAccountPolicy 在同一写事务内对已复核的普通账号做条件更新。
+func (s *Store) UpdateAccountPolicy(ctx context.Context, u model.User, action, reason string, now int64) error {
+	res, err := s.exec.ExecContext(ctx, `UPDATE users SET
+ disabled_at=CASE ? WHEN 'disable' THEN ? WHEN 'enable' THEN NULL ELSE disabled_at END,
+ protected_at=CASE ? WHEN 'protect' THEN ? WHEN 'unprotect' THEN NULL ELSE protected_at END,
+ protection_reason=CASE ? WHEN 'protect' THEN ? WHEN 'unprotect' THEN '' ELSE protection_reason END,
+ policy_revision=policy_revision+1 WHERE id=? AND policy_revision=? AND is_admin=0`, action, now, action, now, action, reason, u.ID, u.PolicyRevision)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// AppendAdminEvent 与管理写入共用事务。
+func (s *Store) AppendAdminEvent(ctx context.Context, id string, e model.AdminEvent) error {
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO admin_audit_events(event_id,request_id,actor_subject,target_subject,action,reason,result,created_at) VALUES(?,?,?,?,?,?,'success',?)`, id, id, e.Actor, e.Target, e.Action, e.Reason, e.At)
+	return err
+}
+
+// AdminEvents 按最近写入顺序返回有限的记录。
+func (s *Store) AdminEvents(ctx context.Context) ([]model.AdminEvent, error) {
+	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,created_at FROM admin_audit_events ORDER BY rowid DESC LIMIT 50")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.AdminEvent
+	for rows.Next() {
+		var e model.AdminEvent
+		if err := rows.Scan(&e.Actor, &e.Target, &e.Action, &e.Reason, &e.At); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

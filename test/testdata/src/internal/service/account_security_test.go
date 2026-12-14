@@ -370,3 +370,40 @@ func TestProtectedAccountWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminPolicyAuditRollback(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+	sub, err := a.CreateUser(ctx, CreateUserInput{Username: "visitor", Password: "visitor-password-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manage := func(action string, rev int64) error {
+		return a.ManageAccount(ctx, actor, sub, action, "测试", "owner-password-123", rev)
+	}
+	if err := manage("disable", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := manage("enable", 0); !errors.Is(err, ErrAccountChanged) {
+		t.Fatal("过期版本被接受", err)
+	}
+	env.execTestSQL(t, "CREATE TRIGGER reject_audit BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT,'audit'); END")
+	if err := manage("enable", 1); err == nil {
+		t.Fatal("审计故障未阻止操作")
+	}
+	rows, err := a.ManagedAccounts(ctx, actor, "visitor", "disabled", "", 1)
+	if err != nil || len(rows) != 1 || rows[0].Revision != 1 {
+		t.Fatal("禁用状态未回滚", err)
+	}
+	env.execTestSQL(t, "DROP TRIGGER reject_audit")
+	if err := manage("enable", 1); err != nil {
+		t.Fatal(err)
+	}
+	events, err := a.AuditLog(ctx, actor)
+	if err != nil || len(events) != 2 || events[0].Action != "enable" {
+		t.Fatal("审计记录不一致", err)
+	}
+}
