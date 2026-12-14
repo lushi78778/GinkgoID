@@ -115,7 +115,7 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 				return err
 			}
 			s.rt.opts.Logger.Info("审计: 撤销开发者认证资格", "admin_id", reviewer.ID, "user_id", userID)
-			return nil
+			return s.rt.auditManagement(ctx, tx, reviewer.Subject, "developer-"+decision, target.Subject, now)
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, userID, nil); err != nil {
 			return err
@@ -128,7 +128,7 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 			return ErrApplicationState
 		}
 		s.rt.opts.Logger.Info("审计: 开发者认证审核", "admin_id", reviewer.ID, "user_id", userID, "decision", decision)
-		return nil
+		return s.rt.auditManagement(ctx, tx, reviewer.Subject, "developer-"+decision, target.Subject, now)
 	})
 }
 

@@ -161,6 +161,9 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if err := tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor.Subject, Target: sub, Action: action, Reason: reason, At: now}); err != nil {
 			return err
 		}
+		if action == "revoke-sessions" || strings.HasPrefix(action, "revoke-rp/") {
+			return nil
+		}
 		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, id, now)
 		return err
 	})
@@ -236,4 +239,13 @@ func (rt *sharedRuntime) completePolicyCheckpoint(ctx context.Context, e model.P
 	if err := rt.opts.Journal.Append(ctx, e); err != nil {
 		rt.opts.Logger.Error("账号策略完成记录待启动核对", "err", err)
 	}
+}
+
+// auditManagement 不保存客户端密钥、审核备注和请求正文。
+func (rt *sharedRuntime) auditManagement(ctx context.Context, tx *dao.Store, actor, action, target string, now int64) error {
+	id, err := rt.randBase64URL(24)
+	if err != nil {
+		return err
+	}
+	return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor, Target: target, Action: action, At: now})
 }

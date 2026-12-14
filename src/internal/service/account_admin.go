@@ -157,7 +157,8 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 	if err != nil {
 		return ErrInvalidInput
 	}
-	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	var checkpoint model.PrivacyJournalEntry
+	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		u, err := tx.UserByUsername(ctx, username)
 		if errors.Is(err, dao.ErrNotFound) {
@@ -175,14 +176,33 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 				return ErrLastAdmin
 			}
 		}
-		if _, err := tx.DisableUser(ctx, u.ID, now); err != nil {
+		n, err := tx.DisableUser(ctx, u.ID, now)
+		if err != nil {
 			return err
 		}
 		if err := s.rt.pauseOwnedClientsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
-		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
+		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		if err := s.rt.auditManagement(ctx, tx, "CLI", "disable", u.Subject, now); err != nil {
+			return err
+		}
+		id, err := s.rt.randBase64URL(24)
+		if err != nil {
+			return err
+		}
+		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, id, now)
+		return err
 	})
+	if err == nil {
+		s.rt.completePolicyCheckpoint(ctx, checkpoint)
+	}
+	return err
 }
 
 // TransferAdmin 在单个写事务内将管理员权限从启用管理员交接给已验证邮箱的启用普通账户，并撤销双方旧凭据。

@@ -296,7 +296,7 @@ func (s *ClientService) RotateClientSecret(ctx context.Context, actor AdminActor
 		}
 		updated = c
 		s.rt.opts.Logger.Info("审计: 管理员轮换 RP 密钥", "admin_id", adminUser.ID, "client_id", c.ID)
-		return nil
+		return s.rt.auditManagement(ctx, tx, adminUser.Subject, "rp-rotate", c.ID, now)
 	})
 	if err != nil {
 		return ClientCreated{}, err
@@ -325,7 +325,7 @@ func (s *ClientService) SetClientLifecycle(ctx context.Context, actor AdminActor
 		}
 		updated = c
 		s.rt.opts.Logger.Info("审计: 管理员变更 RP 状态", "admin_id", user.ID, "client_id", c.ID, "action", action)
-		return nil
+		return s.rt.auditManagement(ctx, tx, user.Subject, "rp-"+action, c.ID, now)
 	})
 	if err != nil {
 		return ClientView{}, err
