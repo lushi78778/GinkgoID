@@ -12,6 +12,7 @@ type ManagedAccount struct {
 
 // AdminEvent 保存可核对的管理动作，不记录认证材料。
 type AdminEvent struct {
+	Result                        string
 	Actor, Target, Action, Reason string
 	At                            int64
 }

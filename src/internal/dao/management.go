@@ -57,13 +57,13 @@ func (s *Store) UpdateAccountPolicy(ctx context.Context, u model.User, action, r
 
 // AppendAdminEvent 与管理写入共用事务。
 func (s *Store) AppendAdminEvent(ctx context.Context, id string, e model.AdminEvent) error {
-	_, err := s.exec.ExecContext(ctx, `INSERT INTO admin_audit_events(event_id,request_id,actor_subject,target_subject,action,reason,result,created_at) VALUES(?,?,?,?,?,?,'success',?)`, id, id, e.Actor, e.Target, e.Action, e.Reason, e.At)
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO admin_audit_events(event_id,request_id,actor_subject,target_subject,action,reason,result,created_at) VALUES(?,?,?,?,?,?,CASE WHEN ? IN ('personal-archive','account-csv') THEN 'generated' ELSE 'success' END,?)`, id, id, e.Actor, e.Target, e.Action, e.Reason, e.Action, e.At)
 	return err
 }
 
 // AdminEvents 按最近写入顺序返回有限的记录。
 func (s *Store) AdminEvents(ctx context.Context, actor, target, action string) ([]model.AdminEvent, error) {
-	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,created_at FROM admin_audit_events WHERE (?='' OR actor_subject=?) AND (?='' OR target_subject=?) AND (?='' OR action=?) ORDER BY rowid DESC LIMIT 50", actor, actor, target, target, action, action)
+	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,result,created_at FROM admin_audit_events WHERE (?='' OR actor_subject=?) AND (?='' OR target_subject=?) AND (?='' OR action=?) ORDER BY rowid DESC LIMIT 50", actor, actor, target, target, action, action)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (s *Store) AdminEvents(ctx context.Context, actor, target, action string) (
 	var out []model.AdminEvent
 	for rows.Next() {
 		var e model.AdminEvent
-		if err := rows.Scan(&e.Actor, &e.Target, &e.Action, &e.Reason, &e.At); err != nil {
+		if err := rows.Scan(&e.Actor, &e.Target, &e.Action, &e.Reason, &e.Result, &e.At); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -84,4 +84,24 @@ func (s *Store) SameAdminRequest(ctx context.Context, id, actor, target, action,
 	var ok bool
 	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_audit_events WHERE request_id=? AND actor_subject=? AND target_subject=? AND action=? AND reason=? AND result='success')`, id, actor, target, action, reason).Scan(&ok)
 	return ok, err
+}
+
+// SetExportResult 只允许从已生成转为终态，不能覆盖其他审计动作。
+func (s *Store) SetExportResult(ctx context.Context, id string, complete bool) error {
+	result := "interrupted"
+	if complete {
+		result = "sent"
+	}
+	res, err := s.exec.ExecContext(ctx, "UPDATE admin_audit_events SET result=? WHERE event_id=? AND result='generated' AND action IN ('personal-archive','account-csv')", result, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }

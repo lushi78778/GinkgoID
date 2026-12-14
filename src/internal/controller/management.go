@@ -37,6 +37,9 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 			if label == "" {
 				label = event.Action
 			}
+			if status := map[string]string{"generated": "已生成", "sent": "服务端已写出", "interrupted": "传输中断"}[event.Result]; status != "" {
+				label += " · " + status
+			}
 			rows = append(rows, auditRow{event.Actor, event.Target, label, event.Reason, time.Unix(event.At, 0).In(time.FixedZone("UTC+8", 28800)).Format("2006-01-02 15:04:05")})
 		}
 		data["Events"] = rows
@@ -165,7 +168,12 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="GinkgoID-users.csv"`)
 	}
-	if _, err := w.Write(data); err != nil {
+	n, err := w.Write(data.Data)
+	complete := err == nil && n == len(data.Data)
+	if e := h.cfg.Services.Account.FinishExport(r.Context(), data, complete); e != nil {
+		h.logger.Error("记录下载结果失败", "err", e)
+	}
+	if !complete {
 		h.logger.Warn("数据下载中断", "admin", admin)
 	}
 }

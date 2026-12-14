@@ -15,7 +15,11 @@ func TestDataExports(t *testing.T) {
 	env := newTestEnv(t, false, false)
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
 	export := func(admin bool) ([]byte, error) {
-		return env.svcs.Account.ExportData(ctx, session, browser, "owner-password-123", admin, "", "")
+		file, err := env.svcs.Account.ExportData(ctx, session, browser, "owner-password-123", admin, "", "")
+		if err != nil {
+			return nil, err
+		}
+		return file.Data, env.svcs.Account.FinishExport(ctx, file, true)
 	}
 	data, err := export(true)
 	if err != nil || !bytes.HasPrefix(data, []byte("\xef\xbb\xbf")) || !bytes.Contains(data, []byte("owner")) {
@@ -52,5 +56,37 @@ func TestDataExports(t *testing.T) {
 	env.execTestSQL(t, "UPDATE users SET is_demo=1")
 	if _, err := export(false); !errors.Is(err, ErrForbidden) {
 		t.Fatal("演示账号导出", err)
+	}
+}
+
+func TestExportLimitAndDisconnect(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	env.execTestSQL(t, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<500)
+ INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at)
+ SELECT printf('%06d',70000+i),'sample'||i,X'01','v1',1,1 FROM ids`)
+	export := func(state string) (*ExportFile, error) {
+		return a.ExportData(ctx, session, browser, "owner-password-123", true, "", state)
+	}
+	if _, err := export(""); !errors.Is(err, ErrExportLimit) {
+		t.Fatal("超过上限未拒绝", err)
+	}
+	f, err := export("pending")
+	if err != nil || bytes.Count(f.Data, []byte("\n")) != 501 {
+		t.Fatal("500 条导出不完整", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := a.FinishExport(canceled, f, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.FinishExport(ctx, f, true); err == nil {
+		t.Fatal("终态被改写")
+	}
+	events, err := a.AuditLog(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser}, "", "", "account-csv")
+	if err != nil || len(events) != 1 || events[0].Result != "interrupted" {
+		t.Fatal("断流未被记录", err)
 	}
 }

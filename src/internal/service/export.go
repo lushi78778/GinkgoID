@@ -33,8 +33,14 @@ func (s *AccountService) Overview(ctx context.Context, a AdminActor) (out map[st
 	return
 }
 
+// ExportFile 绑定内存副本及本次生成的审计事件。
+type ExportFile struct {
+	Data    []byte
+	eventID string
+}
+
 // ExportData 以当前会话确定主体。生成有限的内存快照并释放事务，再向浏览器发送。
-func (s *AccountService) ExportData(ctx context.Context, session, browser, password string, admin bool, q, state string) ([]byte, error) {
+func (s *AccountService) ExportData(ctx context.Context, session, browser, password string, admin bool, q, state string) (*ExportFile, error) {
 	rt := s.rt
 	sess, u, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, session, browser, rt.nowUnix(), false)
 	if err != nil {
@@ -200,7 +206,7 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	return &ExportFile{Data: buf.Bytes(), eventID: id}, nil
 }
 
 func csvText(v string) string {
@@ -214,4 +220,14 @@ func exportTime(t int64) string {
 		return ""
 	}
 	return time.Unix(t, 0).UTC().Format(time.RFC3339)
+}
+
+// FinishExport 即使连接中断也给审计写入短暂的独立期限。写出成功不代表用户已保存。
+func (s *AccountService) FinishExport(ctx context.Context, file *ExportFile, complete bool) error {
+	if file == nil || file.eventID == "" {
+		return ErrInvalidInput
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return s.rt.root.SetExportResult(auditCtx, file.eventID, complete)
 }
