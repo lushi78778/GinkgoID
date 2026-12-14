@@ -61,6 +61,9 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 			return nil, err
 		}
 		if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
+			if errors.Is(err, ErrInvalidCredentials) {
+				rt.auditDenied(ctx, u.Subject, "export-confirm")
+			}
 			return nil, err
 		}
 	}

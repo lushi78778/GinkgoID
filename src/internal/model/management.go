@@ -2,6 +2,7 @@ package model
 
 // ManagedAccount 仅包含后台展示所需字段，邮箱必须脱敏。
 type ManagedAccount struct {
+	Matches                                                    int
 	Owned                                                      []string
 	ClientRevision                                             string
 	Grants                                                     []UserConsentSummary

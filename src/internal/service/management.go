@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -43,13 +44,32 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 }
 
 // AuditLog 只向当前有效管理员提供审计记录。
-func (s *AccountService) AuditLog(ctx context.Context, a AdminActor, actor, target, action string) (out []model.AdminEvent, err error) {
+func (s *AccountService) AuditLog(ctx context.Context, a AdminActor, actor, target, action, start, end string) (out []model.AdminEvent, err error) {
+	from, until := int64(0), int64(1<<62)
+	zone := time.FixedZone("UTC+8", 28800)
+	if start != "" {
+		d, e := time.ParseInLocation(time.DateOnly, start, zone)
+		if e != nil {
+			return nil, ErrInvalidInput
+		}
+		from = d.Unix()
+	}
+	if end != "" {
+		d, e := time.ParseInLocation(time.DateOnly, end, zone)
+		if e != nil {
+			return nil, ErrInvalidInput
+		}
+		until = d.AddDate(0, 0, 1).Unix()
+	}
+	if from >= until {
+		return nil, ErrInvalidInput
+	}
 	err = s.rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
 		if _, _, e := s.rt.verifyAdminInTx(ctx, tx, a, s.rt.nowUnix()); e != nil {
 			return e
 		}
 		var e error
-		out, e = tx.AdminEvents(ctx, actor, target, action)
+		out, e = tx.AdminEvents(ctx, actor, target, action, from, until)
 		return e
 	})
 	return
@@ -341,9 +361,11 @@ func (rt *sharedRuntime) confirmAdmin(ctx context.Context, a AdminActor, passwor
 		return model.User{}, err
 	}
 	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			rt.auditDenied(ctx, admin.Subject, "admin-confirm")
+		}
 		return model.User{}, err
 	}
-
 	return admin, nil
 }
 
@@ -367,4 +389,15 @@ func ownedClientSnapshot(ctx context.Context, tx *dao.Store, userID int64) ([]st
 
 func recentPasskey(sess model.Session, now int64) bool {
 	return sess.PasskeyVerifiedAt != nil && *sess.PasskeyVerifiedAt == sess.AuthTime && now >= sess.AuthTime && now-sess.AuthTime < 300
+}
+
+// auditDenied 在限流之后记录拒绝结果，不保存密码、检索词或未经验证的目标编号。
+func (rt *sharedRuntime) auditDenied(ctx context.Context, actor, action string) {
+	id, err := rt.randBase64URL(24)
+	if err == nil {
+		err = rt.root.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor, Action: action, At: rt.nowUnix(), Result: "denied"})
+	}
+	if err != nil {
+		rt.opts.Logger.Error("记录拒绝操作失败", "err", err)
+	}
 }

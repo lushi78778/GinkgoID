@@ -24,7 +24,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data["Filter"] = filters
-		events, err := h.cfg.Services.Account.AuditLog(r.Context(), a, filters["actor"], filters["target"], filters["action"])
+		events, err := h.cfg.Services.Account.AuditLog(r.Context(), a, filters["actor"], filters["target"], filters["action"], filters["start"], filters["end"])
 		if err != nil {
 			h.writeAdminError(w, err, false)
 			return
@@ -37,7 +37,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 			if label == "" {
 				label = event.Action
 			}
-			if status := map[string]string{"generated": "已生成", "sent": "服务端已写出", "interrupted": "传输中断"}[event.Result]; status != "" {
+			if status := map[string]string{"denied": "验证失败", "generated": "已生成", "sent": "服务端已写出", "interrupted": "传输中断"}[event.Result]; status != "" {
 				label += " · " + status
 			}
 			rows = append(rows, auditRow{event.Actor, event.Target, label, event.Reason, time.Unix(event.At, 0).In(time.FixedZone("UTC+8", 28800)).Format("2006-01-02 15:04:05")})
@@ -84,6 +84,10 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data["Overview"] = overview
+			data["Matches"] = 0
+			if len(rows) > 0 {
+				data["Matches"] = rows[0].Matches
+			}
 			data["ExportCSRF"] = computeCSRF(a.SessionCredential, "POST", "/admin/users/export")
 			data["Prev"] = page - 1
 			data["Rows"] = rows

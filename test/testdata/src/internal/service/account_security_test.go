@@ -410,7 +410,7 @@ func TestAdminPolicyAuditRollback(t *testing.T) {
 	if err := manage("enable", 1); err != nil {
 		t.Fatal(err)
 	}
-	events, err := a.AuditLog(ctx, actor, "", sub, "")
+	events, err := a.AuditLog(ctx, actor, "", sub, "", "", "")
 	if err != nil || len(events) != 3 || events[0].Action != "enable" || events[2].Action != "reveal-email" {
 		t.Fatal("审计记录不一致", err)
 	}

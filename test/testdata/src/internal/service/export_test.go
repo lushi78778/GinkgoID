@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDataExports(t *testing.T) {
@@ -85,8 +86,32 @@ func TestExportLimitAndDisconnect(t *testing.T) {
 	if err := a.FinishExport(ctx, f, true); err == nil {
 		t.Fatal("终态被改写")
 	}
-	events, err := a.AuditLog(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser}, "", "", "account-csv")
+	events, err := a.AuditLog(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser}, "", "", "account-csv", "", "")
 	if err != nil || len(events) != 1 || events[0].Result != "interrupted" {
 		t.Fatal("断流未被记录", err)
+	}
+}
+
+func TestAuditDateAndDeniedExport(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+	if _, err := a.ExportData(ctx, session, browser, "invalid-password", true, "", ""); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal(err)
+	}
+	date := time.Unix(a.rt.nowUnix(), 0).In(time.FixedZone("UTC+8", 28800))
+	day := date.Format(time.DateOnly)
+	events, err := a.AuditLog(ctx, actor, "", "", "export-confirm", day, day)
+	if err != nil || len(events) != 1 || events[0].Result != "denied" || events[0].Reason != "" {
+		t.Fatal("验证失败审计异常", err)
+	}
+	if _, err := a.AuditLog(ctx, actor, "", "", "", date.AddDate(0, 0, 1).Format(time.DateOnly), day); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("接受逆序日期")
+	}
+	rows, err := a.ManagedAccounts(ctx, actor, "", "admin", "", 1)
+	if err != nil || len(rows) != 1 || rows[0].Matches != 1 {
+		t.Fatal("筛选计数不一致", err)
 	}
 }
