@@ -62,8 +62,8 @@ func (s *Store) AppendAdminEvent(ctx context.Context, id string, e model.AdminEv
 }
 
 // AdminEvents 按最近写入顺序返回有限的记录。
-func (s *Store) AdminEvents(ctx context.Context) ([]model.AdminEvent, error) {
-	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,created_at FROM admin_audit_events ORDER BY rowid DESC LIMIT 50")
+func (s *Store) AdminEvents(ctx context.Context, actor, target, action string) ([]model.AdminEvent, error) {
+	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,created_at FROM admin_audit_events WHERE (?='' OR actor_subject=?) AND (?='' OR target_subject=?) AND (?='' OR action=?) ORDER BY rowid DESC LIMIT 50", actor, actor, target, target, action, action)
 	if err != nil {
 		return nil, err
 	}
@@ -77,4 +77,11 @@ func (s *Store) AdminEvents(ctx context.Context) ([]model.AdminEvent, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// SameAdminRequest 仅在原处理记录与操作参数完全一致时允许重试。
+func (s *Store) SameAdminRequest(ctx context.Context, id, actor, target, action, reason string) (bool, error) {
+	var ok bool
+	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_audit_events WHERE request_id=? AND actor_subject=? AND target_subject=? AND action=? AND reason=? AND result='success')`, id, actor, target, action, reason).Scan(&ok)
+	return ok, err
 }

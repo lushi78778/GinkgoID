@@ -381,11 +381,19 @@ func TestAdminPolicyAuditRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env.execTestSQL(t, "INSERT INTO user_emails(user_id,binding_id,address,domain,verified_at) SELECT id,randomblob(16),'visitor@example.org','example.org',1 FROM users WHERE username='visitor'")
+	address, err := a.RevealEmail(ctx, actor, sub, "身份核对", "owner-password-123")
+	if err != nil || address != "visitor@example.org" {
+		t.Fatal("核对邮箱失败", err)
+	}
 	manage := func(action string, rev int64) error {
 		return a.ManageAccount(ctx, actor, sub, action, "测试", "owner-password-123", rev)
 	}
 	if err := manage("disable", 0); err != nil {
 		t.Fatal(err)
+	}
+	if err := manage("disable", 0); err != nil {
+		t.Fatal("相同处置重试", err)
 	}
 	if err := manage("enable", 0); !errors.Is(err, ErrAccountChanged) {
 		t.Fatal("过期版本被接受", err)
@@ -402,8 +410,8 @@ func TestAdminPolicyAuditRollback(t *testing.T) {
 	if err := manage("enable", 1); err != nil {
 		t.Fatal(err)
 	}
-	events, err := a.AuditLog(ctx, actor)
-	if err != nil || len(events) != 2 || events[0].Action != "enable" {
+	events, err := a.AuditLog(ctx, actor, "", sub, "")
+	if err != nil || len(events) != 3 || events[0].Action != "enable" || events[2].Action != "reveal-email" {
 		t.Fatal("审计记录不一致", err)
 	}
 }

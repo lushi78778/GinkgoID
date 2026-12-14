@@ -17,7 +17,13 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"Title": "用户管理", "Search": computeCSRF(a.SessionCredential, "POST", "/admin/users/search")}
 	if r.URL.Path == "/admin/audit" {
-		events, err := h.cfg.Services.Account.AuditLog(r.Context(), a)
+		filters, err := parseSingleQuery(r)
+		if err != nil {
+			h.writeAdminError(w, service.ErrInvalidInput, false)
+			return
+		}
+		data["Filter"] = filters
+		events, err := h.cfg.Services.Account.AuditLog(r.Context(), a, filters["actor"], filters["target"], filters["action"])
 		if err != nil {
 			h.writeAdminError(w, err, false)
 			return
@@ -60,6 +66,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data["Detail"] = rows[0]
+			data["Reveal"] = computeCSRF(a.SessionCredential, "POST", "/admin/users/"+sub+"/email")
 			path := "/admin/users/" + sub + "/manage"
 			data["CSRF"] = computeCSRF(a.SessionCredential, "POST", path, strconv.FormatInt(rows[0].Revision, 10))
 		} else {
@@ -154,4 +161,33 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(data); err != nil {
 		h.logger.Warn("数据下载中断", "admin", admin)
 	}
+}
+
+// RevealAccountEmail 只在本次 POST 响应中展示邮箱，禁止写入 URL 或缓存。
+func (h *Handler) RevealAccountEmail(w http.ResponseWriter, r *http.Request) {
+	if !h.requireFormOrigin(w, r) {
+		return
+	}
+	a, _, ok := h.requireAdmin(w, r, false)
+	if !ok {
+		return
+	}
+	sub := r.PathValue("sub")
+	form, ok := h.applicationForm(w, r, a.SessionCredential, "/admin/users/"+sub+"/email")
+	if !ok {
+		return
+	}
+	email, err := h.cfg.Services.Account.RevealEmail(r.Context(), a, sub, form["reason"], form["password"])
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidCredentials) {
+			err = service.ErrForbidden
+		}
+		if !h.writeRateLimitOrBusy(w, err, false, "/admin/users") {
+			h.writeAdminError(w, err, false)
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(email))
 }

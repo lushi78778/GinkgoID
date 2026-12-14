@@ -5,7 +5,13 @@
   <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
 </header>
 {{if .Audit}}
-<p class="muted">最近 50 条成功的账号管理操作，北京时间。</p>
+<p class="muted">最近 50 条匹配记录，北京时间。</p>
+<form class="panel space-y-3" method="get" action="/admin/audit">
+  <label class="field">操作人编号<input name="actor" value="{{index .Filter "actor"}}"></label>
+  <label class="field">目标编号<input name="target" value="{{index .Filter "target"}}"></label>
+  <label class="field">动作代码<input name="action" value="{{index .Filter "action"}}"></label>
+  <button class="btn btn-secondary">筛选审计记录</button>
+</form>
 {{range .Events}}<article class="panel space-y-2"><h2 class="section-title">{{.Action}} · {{.Target}}</h2><p>操作人 {{.Actor}} · {{.Time}}</p><p>{{.Reason}}</p></article>{{else}}<p>暂无记录</p>{{end}}
 {{else if .Detail}}
 {{with .Detail}}
@@ -15,6 +21,16 @@
   <p>邮箱 {{or .Email "待验证"}}</p>
   <p>动态验证码{{if .TOTP}}已启用{{else}}未启用{{end}} · 通行密钥 {{.Passkeys}} · 剩余恢复码 {{.Recovery}} · 活跃会话 {{.Sessions}}</p>
 </section>
+{{if and .Email (not .Demo) (not .Admin)}}
+<details class="panel space-y-3"><summary>查看完整邮箱</summary>
+  <form method="post" class="space-y-3" action="/admin/users/{{.Subject}}/email">
+    <input type="hidden" name="csrf" value="{{$.Reveal}}">
+    <label class="field">办理原因<input name="reason" required maxlength="75"></label>
+    <label class="field">管理员密码<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn btn-secondary">验证并查看（记录审计）</button>
+  </form>
+</details>
+{{end}}
 {{if not .Admin}}
 <form class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
   <h2 class="section-title">账号处置</h2>

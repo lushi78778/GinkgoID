@@ -72,6 +72,7 @@ func New(h *controller.Handler) http.Handler {
 	mux.HandleFunc("GET /admin/users", h.AdminUsers)
 	mux.HandleFunc("POST /admin/users/search", h.AdminUsers)
 	mux.HandleFunc("GET /admin/users/{sub}", h.AdminUsers)
+	mux.HandleFunc("POST /admin/users/{sub}/email", h.RevealAccountEmail)
 	mux.HandleFunc("POST /admin/users/{sub}/manage", h.AdminManageAccount)
 	mux.HandleFunc("GET /admin/audit", h.AdminUsers)
 	mux.HandleFunc("GET /admin/clients", h.AdminClientsGet)

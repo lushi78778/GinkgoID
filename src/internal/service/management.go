@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
@@ -37,13 +38,13 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 }
 
 // AuditLog 只向当前有效管理员提供审计记录。
-func (s *AccountService) AuditLog(ctx context.Context, a AdminActor) (out []model.AdminEvent, err error) {
+func (s *AccountService) AuditLog(ctx context.Context, a AdminActor, actor, target, action string) (out []model.AdminEvent, err error) {
 	err = s.rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
 		if _, _, e := s.rt.verifyAdminInTx(ctx, tx, a, s.rt.nowUnix()); e != nil {
 			return e
 		}
 		var e error
-		out, e = tx.AdminEvents(ctx)
+		out, e = tx.AdminEvents(ctx, actor, target, action)
 		return e
 	})
 	return
@@ -70,10 +71,8 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
 		return err
 	}
-	id, err := rt.randBase64URL(24)
-	if err != nil {
-		return err
-	}
+	// 每个主体修订只允许一次成功处置。编号不含密码、会话或操作原因。
+	id := fmt.Sprintf("manage/%s/%s/%d", admin.Subject, sub, revision)
 	var checkpoint model.PrivacyJournalEntry
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
@@ -95,6 +94,13 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 			return ErrForbidden
 		}
 		if u.PolicyRevision != revision {
+			same, err := tx.SameAdminRequest(ctx, id, actor.Subject, sub, action, reason)
+			if err != nil {
+				return err
+			}
+			if same {
+				return nil
+			}
 			return ErrAccountChanged
 		}
 		switch action {
@@ -164,7 +170,11 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if action == "revoke-sessions" || strings.HasPrefix(action, "revoke-rp/") {
 			return nil
 		}
-		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, id, now)
+		journalID, err := rt.randBase64URL(24)
+		if err != nil {
+			return err
+		}
+		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, journalID, now)
 		return err
 	})
 	if err != nil {
@@ -248,4 +258,56 @@ func (rt *sharedRuntime) auditManagement(ctx context.Context, tx *dao.Store, act
 		return err
 	}
 	return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor, Target: target, Action: action, At: now})
+}
+
+// RevealEmail 先提交审计，再向当前管理员返回完整地址。
+func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, reason, password string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len(reason) > 300 {
+		return "", ErrInvalidInput
+	}
+	rt := s.rt
+	_, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
+	if err != nil {
+		return "", err
+	}
+	if err := rt.checkRateLimit(ctx, "admin-confirm", admin.Subject, 6, 60); err != nil {
+		return "", err
+	}
+	auth, err := rt.root.UserAuthByID(ctx, admin.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
+		return "", err
+	}
+	id, err := rt.randBase64URL(24)
+	if err != nil {
+		return "", err
+	}
+	var address string
+	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := rt.nowUnix()
+		_, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
+		if err != nil {
+			return err
+		}
+		target, err := tx.UserBySubject(ctx, sub)
+		if err != nil {
+			return err
+		}
+		if actor.Subject != admin.Subject || target.IsAdmin || target.IsDemo {
+			return ErrForbidden
+		}
+		email, err := tx.UserEmailByUserID(ctx, target.ID)
+		if err != nil {
+			return err
+		}
+		address = email.Address
+		return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: admin.Subject, Target: sub, Action: "reveal-email", Reason: reason, At: now})
+	})
+	if err != nil {
+		return "", err
+	}
+	return address, nil
 }
