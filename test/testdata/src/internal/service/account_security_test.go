@@ -407,3 +407,34 @@ func TestAdminPolicyAuditRollback(t *testing.T) {
 		t.Fatal("审计记录不一致", err)
 	}
 }
+
+// 演示账号按主体配置，白名单替换后旧会话不能继续授权。
+func TestSetDemoBySubject(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, rp := env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	u, err := env.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetDemo(ctx, u.Subject, nil); !errors.Is(err, ErrForbidden) {
+		t.Fatal("不应允许管理员转演示身份")
+	}
+	env.execTestSQL(t, "UPDATE users SET is_admin=0")
+	if err := a.SetDemo(ctx, u.Subject, []string{rp.Client.ClientID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LoginMethods(ctx, session, browser); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("旧会话仍有效")
+	}
+	if ok, err := env.st.DemoClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || !ok {
+		t.Fatal("白名单未生效", err)
+	}
+	if err := a.SetDemo(ctx, u.Subject, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := env.st.DemoClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || ok {
+		t.Fatal("白名单未清空", err)
+	}
+}

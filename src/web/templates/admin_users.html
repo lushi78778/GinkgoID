@@ -25,6 +25,7 @@
     <option value="">请选择</option>
     {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">禁用</option>{{end}}
     {{if not .Demo}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
+    {{range .Grants}}<option value="revoke-rp/{{.ClientID}}">撤回授权 · {{.ClientName}}（{{.ClientID}}）</option>{{end}}
     <option value="revoke-sessions">强制全部退出</option>
   </select></label>
   <label>原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>

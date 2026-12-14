@@ -63,3 +63,34 @@ func (s *Store) DemoClientAllowed(ctx context.Context, userID int64, clientID st
 	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM demo_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
 	return ok, err
 }
+
+// SetDemoClients 只接收无开发者资料、无应用和无备用凭据的专用普通账号。
+func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, now int64) error {
+	res, err := s.exec.ExecContext(ctx, `UPDATE users SET is_demo=1,policy_revision=policy_revision+1
+ WHERE id=?1 AND is_admin=0 AND EXISTS(SELECT 1 FROM user_emails WHERE user_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM developer_profiles WHERE user_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM client_applications WHERE applicant_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM login_totp WHERE user_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM login_recovery_codes WHERE user_id=?1)`, userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	if _, err := s.exec.ExecContext(ctx, "DELETE FROM demo_allowed_clients WHERE user_id=?", userID); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := s.exec.ExecContext(ctx, "INSERT INTO demo_allowed_clients VALUES(?,?,?)", userID, id, now); err != nil {
+			return err
+		}
+	}
+	_, err = s.exec.ExecContext(ctx, "UPDATE consents SET scope='',granted_at=NULL,revision=revision+1 WHERE user_id=?", userID)
+	return err
+}

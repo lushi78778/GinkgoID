@@ -300,64 +300,69 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 			user = u
 		}
 
-		client, err := tx.ClientByID(ctx, in.ClientID)
-		if errors.Is(err, dao.ErrNotFound) {
-			return ErrClientNotFound
-		}
-		if err != nil {
-			return err
-		}
+		return s.revokePair(ctx, tx, user, in.ClientID, in.RequestID, eventID, now)
+	})
+}
 
-		var curRev int64
-		if c, cErr := tx.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
-			curRev = c.Revision
-		} else if !errors.Is(cErr, dao.ErrNotFound) {
-			return cErr
-		}
-		if _, err := tx.UpsertConsent(ctx, model.Consent{
-			UserID:        user.ID,
-			ClientID:      client.ID,
-			Scope:         "",
-			NoticeVersion: client.NoticeVersion,
-			PolicyVersion: s.rt.opts.PrivacyPolicyVersion,
-			GrantedAt:     nil,
-		}, curRev); err != nil {
-			return err
-		}
-		if _, err := tx.InvalidateUserClientCodes(ctx, user.ID, client.ID, now); err != nil {
-			return err
-		}
-		sel := model.TokenSelector{PairUserID: &user.ID, PairClientID: &client.ID}
-		if err := tx.RevokeGrantTokens(ctx, sel, now); err != nil {
-			return err
-		}
+// revokePair 在调用方事务内撤回同意和派生凭据，统一网页与运维处置语义。
+func (s *AuthorizationService) revokePair(ctx context.Context, tx *dao.Store, user model.User, clientID, requestID string, eventID [16]byte, now int64) error {
+	client, err := tx.ClientByID(ctx, clientID)
+	if errors.Is(err, dao.ErrNotFound) {
+		return ErrClientNotFound
+	}
+	if err != nil {
+		return err
+	}
 
-		keyVer, subMAC := s.rt.subjectMACActive(user.PrivacySubject)
-		cid := client.ID
-		nver := client.NoticeVersion
-		var reqID *string
-		if in.RequestID != "" {
-			r := in.RequestID
-			reqID = &r
-		}
-		retain := model.ConsentEventRetainShort
-		if client.SeparateHandler {
-			retain = model.ConsentEventRetainLong
-		}
-		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
-			ID:                    eventID,
-			KeyVersion:            keyVer,
-			SubjectMAC:            subMAC,
-			EventType:             model.ConsentEventRPWithdraw,
-			ClientID:              &cid,
-			NoticeVersion:         &nver,
-			PolicyVersion:         s.rt.opts.PrivacyPolicyVersion,
-			NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"action": "withdraw", "client_name": client.Name}),
-			RequestID:             reqID,
-			RetainOnAccountDelete: client.SeparateHandler,
-			OccurredAt:            now,
-			RetainUntil:           now + retain,
-		})
+	var curRev int64
+	if c, cErr := tx.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
+		curRev = c.Revision
+	} else if !errors.Is(cErr, dao.ErrNotFound) {
+		return cErr
+	}
+	if _, err := tx.UpsertConsent(ctx, model.Consent{
+		UserID:        user.ID,
+		ClientID:      client.ID,
+		Scope:         "",
+		NoticeVersion: client.NoticeVersion,
+		PolicyVersion: s.rt.opts.PrivacyPolicyVersion,
+		GrantedAt:     nil,
+	}, curRev); err != nil {
+		return err
+	}
+	if _, err := tx.InvalidateUserClientCodes(ctx, user.ID, client.ID, now); err != nil {
+		return err
+	}
+	sel := model.TokenSelector{PairUserID: &user.ID, PairClientID: &client.ID}
+	if err := tx.RevokeGrantTokens(ctx, sel, now); err != nil {
+		return err
+	}
+
+	keyVer, subMAC := s.rt.subjectMACActive(user.PrivacySubject)
+	cid := client.ID
+	nver := client.NoticeVersion
+	var reqID *string
+	if requestID != "" {
+		r := requestID
+		reqID = &r
+	}
+	retain := model.ConsentEventRetainShort
+	if client.SeparateHandler {
+		retain = model.ConsentEventRetainLong
+	}
+	return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+		ID:                    eventID,
+		KeyVersion:            keyVer,
+		SubjectMAC:            subMAC,
+		EventType:             model.ConsentEventRPWithdraw,
+		ClientID:              &cid,
+		NoticeVersion:         &nver,
+		PolicyVersion:         s.rt.opts.PrivacyPolicyVersion,
+		NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"action": "withdraw", "client_name": client.Name}),
+		RequestID:             reqID,
+		RetainOnAccountDelete: client.SeparateHandler,
+		OccurredAt:            now,
+		RetainUntil:           now + retain,
 	})
 }
 

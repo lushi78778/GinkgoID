@@ -23,6 +23,13 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 		}
 		var e error
 		out, e = tx.ManagedAccounts(ctx, strings.TrimSpace(q), state, sub, (page-1)*20, 21, now)
+		if e == nil && sub != "" && len(out) == 1 {
+			u, err := tx.UserBySubject(ctx, sub)
+			if err != nil {
+				return err
+			}
+			out[0].Grants, e = tx.ListActiveUserConsents(ctx, u.ID, now)
+		}
 		return e
 	})
 	return
@@ -111,19 +118,83 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 			if u.DisabledAt == nil {
 				return ErrAccountChanged
 			}
+		case "revoke-rp":
+			return ErrInvalidInput
 		case "revoke-sessions":
 		default:
-			return ErrInvalidInput
+			clientID, ok := strings.CutPrefix(action, "revoke-rp/")
+			if !ok || clientID == "" {
+				return ErrInvalidInput
+			}
+			grants, err := tx.ListActiveUserConsents(ctx, u.ID, now)
+			if err != nil {
+				return err
+			}
+			found := false
+			for _, g := range grants {
+				if g.ClientID == clientID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return ErrAccountChanged
+			}
+			eventID, err := rt.randBytes16()
+			if err != nil {
+				return err
+			}
+			authz := AuthorizationService{rt: rt}
+			if err := authz.revokePair(ctx, tx, u, clientID, "", eventID, now); err != nil {
+				return err
+			}
 		}
 		if err := tx.UpdateAccountPolicy(ctx, u, action, reason, now); err != nil {
 			return err
 		}
 		// 首期保护变更也撤销会话，确保旧表单即便在解除保护后也无法重放。
-		if action != "enable" {
+		if action != "enable" && !strings.HasPrefix(action, "revoke-rp/") {
 			if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 				return err
 			}
 		}
 		return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor.Subject, Target: sub, Action: action, Reason: reason, At: now})
+	})
+}
+
+// SetDemo 按主体配置专用体验身份并整体替换白名单。禁止将共享身份直接转换回个人账号。
+func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) error {
+	if sub == "" || len(ids) > 64 {
+		return ErrInvalidInput
+	}
+	event, err := s.rt.randBase64URL(24)
+	if err != nil {
+		return err
+	}
+	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := s.rt.nowUnix()
+		u, err := tx.UserBySubject(ctx, sub)
+		if err != nil {
+			return err
+		}
+		if u.IsAdmin {
+			return ErrForbidden
+		}
+		for _, id := range ids {
+			c, err := tx.ClientByID(ctx, id)
+			if err != nil {
+				return err
+			}
+			if c.DisabledAt != nil {
+				return ErrClientDisabled
+			}
+		}
+		if err := tx.SetDemoClients(ctx, u.ID, ids, now); err != nil {
+			return err
+		}
+		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+			return err
+		}
+		return tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-demo", Reason: "更新演示应用白名单", At: now})
 	})
 }
