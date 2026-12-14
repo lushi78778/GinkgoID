@@ -19,11 +19,11 @@
 {{with .Detail}}
 <section class="panel space-y-3">
   <h2 class="section-title">{{.Username}} · {{.Subject}}</h2>
-  <p>{{if .Admin}}管理员{{else if .Demo}}演示账号{{else}}普通账号{{end}} · {{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}</p>
+  <p>{{if .Admin}}管理员{{else if .Demo}}演示账号{{else}}普通账号{{end}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}</p>
   <p>邮箱 {{or .Email "待验证"}}</p>
   <p>动态验证码{{if .TOTP}}已启用{{else}}未启用{{end}} · 通行密钥 {{.Passkeys}} · 剩余恢复码 {{.Recovery}} · 活跃会话 {{.Sessions}}</p>
 </section>
-{{if and .Email (not .Demo) (not .Admin)}}
+{{if and .Email (not .Demo) (not .Admin) (not .Closing)}}
 <details class="panel space-y-3"><summary>查看完整邮箱</summary>
   <form method="post" class="space-y-3" action="/admin/users/{{.Subject}}/email">
     <input type="hidden" name="csrf" value="{{$.Reveal}}">
@@ -33,7 +33,7 @@
   </form>
 </details>
 {{end}}
-{{if not .Admin}}
+{{if and (not .Admin) (not .Closing)}}
 <form class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
   <h2 class="section-title">账号处置</h2>
   <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
@@ -72,6 +72,7 @@
     <option value="developer" {{if eq .State "developer"}}selected{{end}}>已认证开发者</option>
     <option value="totp" {{if eq .State "totp"}}selected{{end}}>已启用动态验证码</option>
     <option value="passkey" {{if eq .State "passkey"}}selected{{end}}>有可用通行密钥</option>
+    <option value="closing" {{if eq .State "closing"}}selected{{end}}>注销中</option>
     <option value="pending" {{if eq .State "pending"}}selected{{end}}>邮箱待验证</option>
   </select></label>
   <div class="button-row"><button class="btn btn-primary">查询</button>
@@ -92,7 +93,7 @@
 </details>
 {{range .Rows}}<article class="panel space-y-2">
   <a class="link" href="/admin/users/{{.Subject}}">{{.Username}} · {{.Subject}}</a>
-  <p>{{or .Email "邮箱待验证"}} · {{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
+  <p>{{or .Email "邮箱待验证"}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
 </article>{{else}}<p>没有匹配的账号。</p>{{end}}
 {{end}}
 </div>

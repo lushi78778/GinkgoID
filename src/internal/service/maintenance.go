@@ -48,12 +48,22 @@ func (s *MaintenanceService) RunStartupChecks(ctx context.Context) error {
 // RunCleanup 执行周期性过期数据与墓碑清理。
 func (s *MaintenanceService) RunCleanup(ctx context.Context) error {
 	now := s.rt.nowUnix()
-	return s.rt.root.Cleanup(ctx, model.CleanupLimits{
+	due, err := s.rt.root.DueClosures(ctx, now)
+	if err != nil {
+		return err
+	}
+	account := AccountService{rt: s.rt}
+	var failures error
+	for _, u := range due {
+		// 单个申请失败保持封闭，继续处理本批其余账号和过期数据。
+		failures = errors.Join(failures, account.deleteUser(ctx, DeleteUserInput{Subject: u.Subject, RequestID: "closure-" + u.ClosureID}, u.ClosureID))
+	}
+	return errors.Join(failures, s.rt.root.Cleanup(ctx, model.CleanupLimits{
 		Now:           now,
 		RefreshBefore: now - model.CleanupGraceSeconds,
 		CodeBefore:    now - model.CleanupGraceSeconds,
 		RateBefore:    now - model.CleanupGraceSeconds,
-	})
+	}))
 }
 
 // InvalidateCredentials 执行恢复前全量凭据失效命令（maintenance invalidate-credentials）。
@@ -170,6 +180,18 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			if entry.Action == "closure" {
+				uid, _, err := idx.lookup(entry)
+				if err != nil || uid == 0 {
+					return err
+				}
+				u, err := tx.UserByID(ctx, uid)
+				if err != nil {
+					return err
+				}
+				finished = u.PolicyRevision == entry.PolicyRevision && u.ClosureDue == entry.ClosureDue && (u.ClosureDue == 0 || u.ClosureID == entry.RequestID)
+				return nil
+			}
 			if entry.Action == "email_rebind" {
 				// 普通启动只核对换绑是否提交。原绑定仍在时保留待办，供隔离恢复保守处置。
 				bindingID, err := journalBindingID(entry)
@@ -261,6 +283,32 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 	}
 
 	switch entry.Action {
+	case "closure":
+		if !restoring || userID == 0 {
+			return nil
+		}
+		if entry.PolicyRevision < 1 || entry.RequestID == "" || entry.ClosureDue != 0 && entry.ClosureDue <= entry.OccurredAt {
+			return errors.New("注销处置日志无效")
+		}
+		u, err := tx.UserByID(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if u.PolicyRevision >= entry.PolicyRevision {
+			return nil
+		}
+		// 未确认的请求不能推断为已同意删除，也不能据此解除冷静期。
+		if entry.Status != "completed" || u.IsAdmin || u.IsDemo || u.ProtectedAt != nil {
+			return errors.New("注销记录与快照冲突，请隔离复核")
+		}
+		id := entry.RequestID
+		if entry.ClosureDue == 0 {
+			id = ""
+		}
+		if _, err := tx.ClearUserConsents(ctx, userID); err != nil {
+			return err
+		}
+		return tx.SetClosure(ctx, u, id, entry.ClosureDue, entry.PolicyRevision)
 	case "account_policy":
 		// 正常启动不将未提交的管理请求当成已生效。隔离恢复不能从旧库推断最新策略，先停用再复核。
 		if entry.PolicyRevision < 1 {

@@ -310,6 +310,10 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 	if res.BrowserExpiresAt > 0 && !res.SetupOnly {
 		h.setHostCookie(w, cookieBrowser, bCred, res.BrowserExpiresAt)
 	}
+	if res.Closing {
+		http.Redirect(w, r, "/account/closure", http.StatusSeeOther)
+		return
+	}
 	if res.SetupOnly {
 		dest := "/account/email"
 		if tx != "" {

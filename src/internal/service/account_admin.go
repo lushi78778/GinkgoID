@@ -128,6 +128,9 @@ func (s *AccountService) ResetPassword(ctx context.Context, rawUsername, newPass
 		if err != nil {
 			return err
 		}
+		if u.ClosureDue != 0 {
+			return ErrForbidden
+		}
 		return resetPasswordInTx(ctx, tx, u.ID, pwHash, now)
 	})
 }
@@ -166,6 +169,9 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 		}
 		if err != nil {
 			return err
+		}
+		if u.ClosureDue != 0 {
+			return ErrForbidden
 		}
 		if u.IsAdmin && u.DisabledAt == nil {
 			cnt, err := tx.ActiveAdminCount(ctx)
@@ -223,7 +229,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
-		if err != nil || toUser.IsAdmin || toUser.DisabledAt != nil {
+		if err != nil || toUser.AccountProtected() || toUser.IsAdmin || toUser.DisabledAt != nil {
 			return ErrInvalidInput
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
@@ -249,6 +255,9 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 
 // DeleteUser 在事务内清理业务数据、保留用户名冷却指纹，提交前写 pending，提交后再写 completed。
 func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) error {
+	return s.deleteUser(ctx, in, "")
+}
+func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, ticket string) error {
 	if in.Subject == "" || in.RequestID == "" {
 		return ErrInvalidInput
 	}
@@ -263,6 +272,14 @@ func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) err
 			return err
 		}
 
+		if target.ClosureID != ticket || ticket != "" && (target.ClosureDue > now || target.IsAdmin || target.IsDemo || target.ProtectedAt != nil) {
+			return ErrForbidden
+		}
+		if ticket != "" {
+			if err := checkClosureApps(ctx, tx, target.ID); err != nil {
+				return err
+			}
+		}
 		unVer, unMAC := s.rt.usernameMACActive(target.Username)
 		if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
 			return err

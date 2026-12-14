@@ -103,15 +103,7 @@
   </section>
 
   {{if not .Demo}}
-  <details class="panel space-y-3">
-    <summary>下载我的数据</summary>
-    <form method="post" action="/account/export" class="space-y-3">
-      <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
-      <p class="muted">包含个人资料、安全状态、最近两次登录记录、留存期内的登录及失败尝试明细、授权和接入申请摘要。请妥善保存下载文件。</p>
-      <label class="field">当前密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
-      <button class="btn btn-secondary">下载个人数据 ZIP</button>
-    </form>
-  </details>
+  {{template "personal_download" .}}
   {{end}}
   <section class="panel space-y-3" aria-labelledby="account-signout">
     <h2 class="section-title" id="account-signout">退出与注销</h2>
@@ -119,7 +111,8 @@
       {{template "csrf_field" .LogoutCSRF}}
       <button type="submit" class="btn btn-secondary">退出当前浏览器全部会话</button>
     </form>
-    <p class="muted">注销账号或查阅个人数据，请使用<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道。</p>
+    {{if and (not .Protected) (not .IsAdmin)}}<a class="link" href="/account/closure">申请注销账号</a>{{end}}
+    <p class="muted">如需协助办理注销账号或查阅个人数据，请使用<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道。</p>
   </section>
 </div>
 {{end}}

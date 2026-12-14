@@ -177,7 +177,7 @@ sequenceDiagram
 
 ## 数据模型与一致性
 
-[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 131。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
+[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 132。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
 
 | 数据 | 关系和约束 |
 | --- | --- |
@@ -297,6 +297,8 @@ docker compose exec -T ginkgoid /usr/local/bin/ginkgoid healthcheck
 3. **恢复处置。** 对副本运行 `maintenance restore-backup`。程序检查数据库完整性、外键和发号高水位，重放处置、清理备份内旧登录方式、会话、同意和派生凭据，落库待复核状态。普通 `serve` 会拒绝待复核的库。
 4. **实测后登记。** 用 `serve --restore-validation` 启动隔离验收实例，验证新登录、换码、UserInfo，并验证旧 Cookie、码、令牌和已轮换 RP secret 的失效。停止该实例后运行 `maintenance confirm-restore --review-id <验收记录编号>`，再按常规 `serve` 启动。隔离由部署端维持，确认命令记录人工验收编号。
 5. **保存可重放的范围。** 处置按主体或旧 `binding_id` 幂等处理，并保留后来的新绑定。独立日志和密钥材料需覆盖仍可还原的快照。已签发 JWT 与 RP 本地会话由 RP 按影响范围处理。
+
+普通账号从 `/account/closure` 申请注销，使用当前密码或近期通行密钥登录加邮箱验证码。申请和撤销都撤销会话、授权及令牌。15 天内重新登录只获得短期受限会话，允许查看进度、下载本人资料、撤销和退出。截止后立即拒绝访问。服务启动及每 10 分钟按截止顺序处理最多 32 条，每个账号独立事务，失败留待重试。升级前同时备份数据库、处置日志和发号文件，旧版本不能打开新版库。隔离恢复时重放已确认申请和撤销，未确定的冲突需人工核对，禁止开放入口。
 
 邮箱换绑和账号注销先追加 `pending` 并同步刷盘，再提交 SQLite。若写入待办失败，数据库事务回滚；若数据库已提交而完成记账失败，仍有待办可供重放。正常启动和隔离恢复使用不同处理逻辑。隔离恢复对快照中仍匹配原绑定的待办做保守处置，目的是避免快照重新启用已经处置的邮箱。无法核对日志、发号或密钥版本时，先保持入口隔离。
 

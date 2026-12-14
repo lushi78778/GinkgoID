@@ -142,8 +142,10 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFormOrigin(w, r) {
 		return
 	}
-	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if !ok {
+	session, ok := singleCookieValue(r, cookieSession)
+	browser, hasBrowser := singleCookieValue(r, cookieBrowser)
+	if !ok || !hasBrowser {
+		h.renderLocalError(w, 401, "unauthenticated", "请重新登录")
 		return
 	}
 	path := r.URL.Path
@@ -157,6 +159,8 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, service.ErrInvalidCredentials), errors.Is(err, service.ErrForbidden):
 			h.renderLocalError(w, 403, "forbidden", "身份验证失败或当前账号无权导出")
+		case errors.Is(err, service.ErrExportLimit) && !admin:
+			h.renderLocalError(w, 400, "invalid_request", "登录明细超过 5000 条，请联系管理员协助下载")
 		case errors.Is(err, service.ErrExportLimit):
 			h.renderLocalError(w, 400, "invalid_request", err.Error()+"，请缩小查询范围")
 		case h.writeRateLimitOrBusy(w, err, false, "/account"):

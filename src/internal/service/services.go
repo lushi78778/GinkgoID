@@ -346,6 +346,11 @@ func (rt *sharedRuntime) checkUserEmailForClient(ctx context.Context, st *dao.St
 
 // verifyActiveSessionInTx 在当前事务中核验会话与浏览器关联 Cookie 的一致性与有效性。
 func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *dao.Store, sessCred, browserCred string, now int64, allowSetup bool) (model.Session, model.User, model.Browser, error) {
+	return rt.sessionState(ctx, tx, sessCred, browserCred, now, allowSetup, false)
+}
+
+// 注销专用会话复用受限标记，只有注销与个人下载可显式接受。
+func (rt *sharedRuntime) sessionState(ctx context.Context, tx *dao.Store, sessCred, browserCred string, now int64, allowSetup, allowClosure bool) (model.Session, model.User, model.Browser, error) {
 	if sessCred == "" || browserCred == "" {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
@@ -370,7 +375,7 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *dao.St
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
 	}
 	// 已认证但尚未验证邮箱的用户可以进入补邮箱流程，正式业务仍要求邮箱通过。
-	if sess.SetupOnly && !allowSetup {
+	if sess.SetupOnly && !allowSetup && !allowClosure {
 		return model.Session{}, model.User{}, model.Browser{}, ErrEmailRequired
 	}
 	user, err := tx.UserByID(ctx, sess.UserID)
@@ -379,6 +384,13 @@ func (rt *sharedRuntime) verifyActiveSessionInTx(ctx context.Context, tx *dao.St
 	}
 	if err != nil || user.DisabledAt != nil {
 		return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
+	}
+	if user.ClosureDue != 0 {
+		if !allowClosure || !sess.SetupOnly || user.ClosureDue <= now {
+			return model.Session{}, model.User{}, model.Browser{}, ErrUnauthenticated
+		}
+	} else if sess.SetupOnly && !allowSetup {
+		return model.Session{}, model.User{}, model.Browser{}, ErrEmailRequired
 	}
 	return sess, user, browser, nil
 }

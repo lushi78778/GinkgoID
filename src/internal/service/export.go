@@ -42,7 +42,7 @@ type ExportFile struct {
 // ExportData 以当前会话确定主体。生成有限的内存快照并释放事务，再向浏览器发送。
 func (s *AccountService) ExportData(ctx context.Context, session, browser, password string, admin bool, q, state string) (*ExportFile, error) {
 	rt := s.rt
-	sess, u, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, session, browser, rt.nowUnix(), false)
+	sess, u, _, err := rt.sessionState(ctx, rt.root, session, browser, rt.nowUnix(), false, !admin)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	}
 	err = rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		active, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
+		active, current, _, err := rt.sessionState(ctx, tx, session, browser, now, false, !admin)
 		if err != nil {
 			return err
 		}
@@ -143,7 +143,7 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 		}
 		a := users[0]
 		files = map[string]any{
-			"account.json":      map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now},
+			"account.json":      map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now, "closure_due": current.ClosureDue},
 			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected},
 			"login_events.json": events, "login_activity.json": activity, "authorized_apps.json": grants, "developer_applications.json": apps, "consent_history.json": history,
 		}
@@ -156,12 +156,12 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	if admin {
 		buf.WriteString("\xef\xbb\xbf")
 		w := csv.NewWriter(&buf)
-		if err := w.Write([]string{"账号编号", "用户名", "脱敏邮箱", "管理员", "演示", "已禁用", "受保护", "注册时间", "最近登录", "TOTP", "通行密钥"}); err != nil {
+		if err := w.Write([]string{"账号编号", "用户名", "脱敏邮箱", "管理员", "演示", "已禁用", "注销中", "受保护", "注册时间", "最近登录", "TOTP", "通行密钥"}); err != nil {
 			return nil, err
 		}
 		for _, r := range users {
 			b := strconv.FormatBool
-			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), b(r.Demo), b(r.Disabled), b(r.Protected), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
+			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), b(r.Demo), b(r.Disabled), b(r.Closing), b(r.Protected), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
 				return nil, err
 			}
 		}
@@ -197,7 +197,7 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	}
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		active, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
+		active, current, _, err := rt.sessionState(ctx, tx, session, browser, now, false, !admin)
 		if err != nil {
 			return err
 		}

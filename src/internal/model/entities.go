@@ -65,6 +65,8 @@ const (
 
 // User 表示持久化层中的本地账户记录。
 type User struct {
+	ClosureID       string
+	ClosureDue      int64
 	IsDemo          bool
 	ProtectedAt     *int64
 	PolicyRevision  int64
@@ -80,8 +82,8 @@ type User struct {
 	CreatedAt       int64
 }
 
-// AccountProtected 统一判断演示身份和显式保护，禁用状态另行检查。
-func (u User) AccountProtected() bool { return u.IsDemo || u.ProtectedAt != nil }
+// AccountProtected 统一判断演示身份、注销冷静期和显式保护，禁用状态另行检查。
+func (u User) AccountProtected() bool { return u.ClosureDue != 0 || u.IsDemo || u.ProtectedAt != nil }
 
 // UserIdentity 表示用于备份恢复重放匹配 subject_mac 的最小账户标识。
 type UserIdentity struct {
@@ -382,6 +384,7 @@ type CleanupLimits struct {
 
 // PrivacyJournalEntry 表示写入独立处置日志 /privacy-state/actions.log 的单行 JSONL 记录。
 type PrivacyJournalEntry struct {
+	ClosureDue         int64  `json:"closure_due,omitempty"`
 	PolicyRevision     int64  `json:"policy_revision,omitempty"`
 	ActionID           string `json:"action_id"`
 	Action             string `json:"action"`

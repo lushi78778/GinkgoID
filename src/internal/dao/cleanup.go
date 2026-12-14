@@ -23,6 +23,7 @@ func cleanupTargets(limits model.CleanupLimits) []cleanupTarget {
  AND NOT EXISTS (SELECT 1 FROM authorization_requests r WHERE r.reauth_session_id = sessions.id)`
 	return []cleanupTarget{
 		{"authorization_requests", `expires_at <= ?`, []any{limits.Now}},
+		{"closure_codes", "expires_at <= ?", []any{limits.Now}},
 		{"auth_events", "expires_at <= ?", []any{limits.Now}},
 		{"email_challenges", `expires_at <= ?`, []any{limits.Now}},
 		{"login_challenges", `expires_at <= ?`, []any{limits.Now}},

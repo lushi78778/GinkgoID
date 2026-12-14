@@ -289,8 +289,12 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 			}
 		}
 
+		closing := fresh.ClosureDue != 0
+		if closing && fresh.ClosureDue <= now {
+			return ErrInvalidCredentials
+		}
 		var flow *model.AuthorizationRequest
-		if in.Tx != "" {
+		if !closing && in.Tx != "" {
 			f, err := pendingFlow(ctx, tx, in.Tx, in.FlowCookie, now)
 			if err != nil {
 				return err
@@ -369,7 +373,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 		}
 
 		var expiresAt int64
-		setupOnly := !hasEmail
+		setupOnly := !hasEmail || closing
 		switch {
 		case setupOnly:
 			expiresAt = now + model.SetupSessionTTL
@@ -381,7 +385,10 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 
 		// 只有经过 WebAuthn 用户验证的新会话可以用于短时确认，续期不会重置时间。
 		var verified *int64
-		if in.Method == "passkey" && !setupOnly {
+		if closing {
+			expiresAt = min(expiresAt, fresh.ClosureDue)
+		}
+		if in.Method == "passkey" && (!setupOnly || closing) {
 			verified = &now
 		}
 		sessID, err := tx.InsertSession(ctx, model.Session{
@@ -428,6 +435,10 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 			BrowserExpiresAt:  newBrowserExp,
 			NewCredential:     newSessCred,
 			HasVerifiedEmail:  hasEmail,
+		}
+		if closing {
+			res.Closing = true
+			return tx.SaveLoginEvent(ctx, fresh.Subject, method, "new", source, now)
 		}
 		if setupOnly {
 			return tx.SaveLoginEvent(ctx, fresh.Subject, method, "setup", source, now)

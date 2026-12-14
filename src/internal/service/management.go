@@ -108,7 +108,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if err != nil {
 			return err
 		}
-		if u.IsAdmin {
+		if u.IsAdmin || u.ClosureDue != 0 {
 			return ErrForbidden
 		}
 		if u.PolicyRevision != revision {
@@ -240,7 +240,7 @@ func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) 
 		if err != nil {
 			return err
 		}
-		if u.IsAdmin {
+		if u.IsAdmin || u.ClosureDue != 0 {
 			return ErrForbidden
 		}
 		for _, id := range ids {
@@ -329,7 +329,7 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 		if err != nil {
 			return err
 		}
-		if actor.Subject != admin.Subject || target.IsAdmin || target.IsDemo {
+		if actor.Subject != admin.Subject || target.IsAdmin || target.IsDemo || target.ClosureDue != 0 {
 			return ErrForbidden
 		}
 		email, err := tx.UserEmailByUserID(ctx, target.ID)
