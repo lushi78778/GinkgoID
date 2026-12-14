@@ -2,7 +2,7 @@
 
 GinkgoID 让多个服务端网站共用账号和登录状态。用户在 OP 选择登录方式、确认授权并管理已授权站点。接入站点用 OIDC 确认身份，按 `iss + sub` 关联本地用户，自行管理本站会话与业务权限。
 
-**1.2.0 开发版** · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
+**1.3.0-alpha.1 预览版** · [本轮功能与验收](docs/1.3.0-迭代验收.md) · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
 
 OP 按单实例部署。Go 进程提供网页、协议端点和本地运维命令，SQLite WAL 保存业务状态，独立处置日志参与备份恢复。新接入网站先读开发者指南，维护 OP 的开发者可以从下面的一次授权开始。
 
@@ -177,7 +177,7 @@ sequenceDiagram
 
 ## 数据模型与一致性
 
-完整 DDL 集中在 [schema.sql](src/internal/dao/schema.sql)。空库启动或首次执行本地账户运维时，在单个写事务内创建全部表、约束、索引和主体发号初值。再次打开已具备当前业务表的库时保留数据，仅检查结构入口和发号记录。结构不完整的库会被拒绝。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
+[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 130。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
 
 | 数据 | 关系和约束 |
 | --- | --- |
@@ -279,6 +279,7 @@ docker compose exec -T ginkgoid /usr/local/bin/ginkgoid healthcheck
 | `user create --username alice --password-stdin` | 为封闭试用创建待验证邮箱的普通账号。 |
 | `user reset-password --username alice --password-stdin` | 更新密码、撤销账号旧凭据并清理原登录方式。 |
 | `user revoke-sessions --username alice` | 按账号撤销各浏览器会话与派生凭据。 |
+| `user set-demo --subject 066002 --clients example-client` | 仅用于已核验的专用演示账号，整体替换白名单并结束原会话。省略 clients 会清空名单。 |
 | `user disable --username alice` | 停用账号并撤销凭据，保护最后一个启用管理员。 |
 | `user revoke-rp --subject <sub> --client-id <id> --request-id <编号>` | 按用户与客户端撤回授权，可用同一编号核对和重试。 |
 | `user delete --subject <sub> --request-id <编号>` | 删除账号及关联数据，独立日志记录待办与完成供恢复重放。 |
