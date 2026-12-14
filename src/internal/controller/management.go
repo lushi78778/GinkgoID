@@ -56,6 +56,13 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 				data["Next"] = page + 1
 				rows = rows[:20]
 			}
+			overview, e := h.cfg.Services.Account.Overview(r.Context(), a)
+			if e != nil {
+				h.writeAdminError(w, e, false)
+				return
+			}
+			data["Overview"] = overview
+			data["ExportCSRF"] = computeCSRF(a.SessionCredential, "POST", "/admin/users/export")
 			data["Prev"] = page - 1
 			data["Rows"] = rows
 			data["Query"] = q
@@ -95,5 +102,45 @@ func (h *Handler) AdminManageAccount(w http.ResponseWriter, r *http.Request) {
 	case h.writeRateLimitOrBusy(w, err, false, "/admin/users"):
 	default:
 		h.writeAdminError(w, err, false)
+	}
+}
+
+// ExportData 将下载类型绑定到路由和会话，忽略任何外部传入的账号编号。
+func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
+	if !h.requireFormOrigin(w, r) {
+		return
+	}
+	session, browser, _, ok := h.resolveFormalSessionOrRedirect(w, r, "")
+	if !ok {
+		return
+	}
+	path := r.URL.Path
+	admin := path == "/admin/users/export"
+	form, ok := h.applicationForm(w, r, session, path)
+	if !ok {
+		return
+	}
+	data, err := h.cfg.Services.Account.ExportData(r.Context(), session, browser, form["password"], admin, form["q"], form["state"])
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidCredentials), errors.Is(err, service.ErrForbidden):
+			h.renderLocalError(w, 403, "forbidden", "身份验证失败或当前账号无权导出")
+		case errors.Is(err, service.ErrExportLimit):
+			h.renderLocalError(w, 400, "invalid_request", err.Error()+"，请缩小查询范围")
+		case h.writeRateLimitOrBusy(w, err, false, "/account"):
+		default:
+			h.writeAdminError(w, err, false)
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="GinkgoID-account.zip"`)
+	if admin {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="GinkgoID-users.csv"`)
+	}
+	if _, err := w.Write(data); err != nil {
+		h.logger.Warn("数据下载中断", "admin", admin)
 	}
 }

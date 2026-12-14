@@ -402,6 +402,21 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			}
 		}
 	}
+	for _, item := range []struct{ page, path, mime string }{{"/account", "/account/export", "application/zip"}, {"/admin/users", "/admin/users/export", "text/csv"}} {
+		rec := doReq(httptest.NewRequest("GET", "https://id.example.org"+item.page, nil), jar)
+		_, part, found := strings.Cut(rec.Body.String(), `action="`+item.path+`"`)
+		if !found {
+			t.Fatalf("未找到下载表单 %s", item.path)
+		}
+		form := url.Values{"csrf": {extractInputValue(t, part, "csrf")}, "password": {"owner-password-123"}}
+		req := httptest.NewRequest("POST", "https://id.example.org"+item.path, strings.NewReader(form.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		download := doReq(req, jar)
+		if download.Code != 200 || !strings.HasPrefix(download.Header().Get("Content-Type"), item.mime) || !strings.Contains(download.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("下载 %s: %d", item.path, download.Code)
+		}
+	}
 	// 通过管理页面读取 API CSRF，验证重复键 JSON 被拒绝，并创建 RP。
 	recAdminPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/admin/clients", nil), jar)
 	if strings.Contains(recAdminPage.Body.String(), "新增 RP") || !strings.Contains(recAdminPage.Body.String(), `href="/account/apps"`) {

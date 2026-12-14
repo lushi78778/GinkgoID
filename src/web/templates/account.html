@@ -97,6 +97,17 @@
     </div>
   </section>
 
+  {{if not .Demo}}
+  <details class="panel space-y-3">
+    <summary>下载我的数据</summary>
+    <form method="post" action="/account/export" class="space-y-3">
+      <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
+      <p class="muted">包含个人资料、安全状态、最近两次登录记录、授权和接入申请摘要。请妥善保存下载文件。</p>
+      <label>当前密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn btn-secondary">下载个人数据 ZIP</button>
+    </form>
+  </details>
+  {{end}}
   <section class="panel space-y-3" aria-labelledby="account-signout">
     <h2 class="section-title" id="account-signout">退出与注销</h2>
     <form method="post" action="/logout" data-confirm="退出将结束此浏览器的全部 GinkgoID 会话。确认退出？">
