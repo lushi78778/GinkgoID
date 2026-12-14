@@ -70,6 +70,7 @@
 
   <section class="panel space-y-3" aria-labelledby="account-activity">
     <h2 class="section-title" id="account-activity">登录记录（北京时间）</h2>
+    {{if .Demo}}<p>演示账号不展示登录记录。</p>{{else}}
     <dl class="details-grid">
         <div>
           <dt>最近登录</dt>
@@ -86,6 +87,10 @@
           {{else}}<dd>暂无记录</dd>{{end}}
         </div>
     </dl>
+    <p class="muted">成功记录保留 90 天，失败尝试保留 30 天。失败尝试可能来自他人。同一分钟内的同类失败合并显示末次时间，来源代号每天更换。</p>
+    <ul>{{range .Events}}<li>{{.Time}} · {{.Method}} · {{.Result}} · 来源 <code>{{.Source}}</code>{{if gt .Attempts 1}}（{{.Attempts}} 次）{{end}}</li>{{else}}<li>暂无明细</li>{{end}}</ul>
+    <nav class="button-row" aria-label="登录明细翻页"><a class="link" href="/account#account-activity">最新记录</a>{{if .NextHistory}}<a class="link" href="{{.NextHistory}}">更早记录</a>{{end}}</nav>
+    {{end}}
   </section>
 
   <section class="panel space-y-3" aria-labelledby="account-developer">
@@ -102,7 +107,7 @@
     <summary>下载我的数据</summary>
     <form method="post" action="/account/export" class="space-y-3">
       <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
-      <p class="muted">包含个人资料、安全状态、最近两次登录记录、授权和接入申请摘要。请妥善保存下载文件。</p>
+      <p class="muted">包含个人资料、安全状态、最近两次登录记录、留存期内的登录及失败尝试明细、授权和接入申请摘要。请妥善保存下载文件。</p>
       <label class="field">当前密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
       <button class="btn btn-secondary">下载个人数据 ZIP</button>
     </form>

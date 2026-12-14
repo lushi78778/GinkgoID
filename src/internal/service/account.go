@@ -155,7 +155,14 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 }
 
 // Login 校验凭据并按浏览器、授权流程和邮箱验证状态建立或沿用会话。
-func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResult, error) {
+func (s *AccountService) Login(ctx context.Context, in LoginInput) (result SessionResult, loginErr error) {
+	var subject string
+	method, source := s.rt.loginLabels(in)
+	defer func() {
+		if loginErr != nil {
+			s.rt.recordRejectedLogin(ctx, subject, method, source, loginErr)
+		}
+	}()
 	if in.BrowserCredential == "" {
 		return SessionResult{}, ErrInvalidInput
 	}
@@ -197,6 +204,9 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 
 	user, err := s.rt.root.UserByUsername(ctx, username)
 	userExists := err == nil
+	if userExists {
+		subject = user.Subject
+	}
 	if err != nil && !errors.Is(err, dao.ErrNotFound) {
 		return SessionResult{}, err
 	}
@@ -335,7 +345,10 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 					BrowserExpiresAt:  browser.ExpiresAt,
 					HasVerifiedEmail:  true,
 				}
-				return tx.RecordLogin(ctx, fresh.ID, now, loginIP)
+				if err := tx.RecordLogin(ctx, fresh.ID, now, loginIP); err != nil {
+					return err
+				}
+				return tx.SaveLoginEvent(ctx, fresh.Subject, method, "reuse", source, now)
 			}
 		}
 
@@ -417,9 +430,12 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			HasVerifiedEmail:  hasEmail,
 		}
 		if setupOnly {
-			return nil
+			return tx.SaveLoginEvent(ctx, fresh.Subject, method, "setup", source, now)
 		}
-		return tx.RecordLogin(ctx, fresh.ID, now, loginIP)
+		if err := tx.RecordLogin(ctx, fresh.ID, now, loginIP); err != nil {
+			return err
+		}
+		return tx.SaveLoginEvent(ctx, fresh.Subject, method, "new", source, now)
 	})
 	if err != nil {
 		return SessionResult{}, err

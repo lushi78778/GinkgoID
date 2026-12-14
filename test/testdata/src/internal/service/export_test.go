@@ -36,7 +36,7 @@ func TestDataExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(z.File) != 7 {
+	if err != nil || len(z.File) != 8 {
 		t.Fatal("个人包不完整", err)
 	}
 	for _, f := range z.File {

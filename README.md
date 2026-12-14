@@ -85,7 +85,7 @@ sequenceDiagram
 - 每账户只有一个已绑定邮箱，邮箱地址通过数据库索引按大小写不敏感规则约束唯一。邮箱域限制可分全局准入和 RP 准入，两者与申请人的 DNS 控制权各自独立。邮箱验证只确认收信能力。换绑核对当前密码、当前绑定与新邮箱挑战，成功换绑按账号范围处理旧凭据。
 - 密码仍为账号记录的必需字段，使用 bcrypt 摘要。密码须为无 NUL 的合法 UTF-8，至少 12 个 Unicode 码点且最多 72 字节。普通账号可使用密码、已启用的动态验证码（TOTP）或通行密钥独立登录。管理员可使用密码或通行密钥，现有代码禁止管理员使用 TOTP 直登。
 - 在账户的「登录方式」中确认当前密码后，可以设置设备、生成恢复码等。通行密钥通过浏览器 WebAuthn 创建，服务端校验挑战并保存公钥凭据。检测到疑似克隆的通行密钥可在账户页查看冻结状态并删除。恢复码用于重设密码，成功后撤销账号旧会话与派生凭据，并清除原动态验证码、通行密钥及恢复码。
-- 账户页提供账号标识、用户名、角色、邮箱状态、最近两次成功登录信息与当前授权站点。用户可以改名、改密、换绑及撤回指定 RP 授权。登录、换绑及恢复的判断可沿 [account.go](src/internal/service/account.go)、[email.go](src/internal/service/email.go)和[login_methods.go](src/internal/service/login_methods.go)阅读。
+- 账户页提供账号标识、用户名、角色、邮箱状态、最近两次成功登录信息、登录尝试明细与当前授权站点。用户可以改名、改密、换绑及撤回指定 RP 授权。登录、换绑及恢复的判断可沿 [account.go](src/internal/service/account.go)、[email.go](src/internal/service/email.go)和[login_methods.go](src/internal/service/login_methods.go)阅读。
 
 验证码挑战绑定用途、浏览器和目标邮箱，部分场景还绑定会话、授权流程或原绑定。应用先通过隐式 TLS SMTP 发送八位验证码，成功后才写入短期挑战。若发送成功但写入失败，该邮件的验证码无法使用。每个挑战最多 10 分钟，最多 5 次错误尝试。发信按来源每 10 分钟 10 次、按邮箱每小时 3 次计数。密钥认证值绑定环节、地址和挑战，库中保存 HMAC。对已有归属的地址，发送安全提醒并返回同形的占位句柄。生产环境的投递成功、耗时和反滥用效果应当实测。
 
@@ -177,10 +177,11 @@ sequenceDiagram
 
 ## 数据模型与一致性
 
-[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 130。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
+[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 131。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
 
 | 数据 | 关系和约束 |
 | --- | --- |
+| `auth_events` | 成功记录 90 天，失败按分钟、主体、来源、方式和结果合并，保留 30 天。个人包 login_events.json 最多 5000 条，超限拒绝生成。失败记录独立写入，丢弃数见 service.DroppedLoginEvents()。 |
 | `users`、`reserved_usernames`、`user_login_activity` | 账号、规范化用户名、公开主体、协议接受、角色和密码摘要。注销名保留记录用带密钥版本的指纹，登录活动保留最近两次成功登录。 |
 | `account_subject_sequence` | 主体发号高水位。独立文件与数据库配合，旧业务快照恢复后继续使用最新序列。 |
 | `browsers`、`sessions` | 以随机 Cookie 摘要定位记录，浏览器有代数，服务端会话绑定账号和浏览器。 |

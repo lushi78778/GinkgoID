@@ -55,8 +55,35 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		t := time.Unix(at, 0).In(time.FixedZone("UTC+8", 8*60*60))
 		return accountTime{Text: t.Format("2006-01-02 15:04:05"), DateTime: t.Format(time.RFC3339)}
 	}
+	type loginRow struct {
+		Time, Method, Result, Source string
+		Attempts                     int64
+	}
+	var events []loginRow
+	var next string
+	if !sess.IsDemo {
+		q := r.URL.Query()
+		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+		id, _ := strconv.ParseInt(q.Get("event"), 10, 64)
+		history, err := h.cfg.Services.Account.LoginHistory(r.Context(), sessCred, bCred, before, id)
+		if err != nil {
+			h.renderLocalError(w, 500, "server_error", "读取登录记录失败")
+			return
+		}
+		if len(history) > 20 {
+			history = history[:20]
+			last := history[19]
+			next = "/account?before=" + strconv.FormatInt(last.LastAt, 10) + "&event=" + strconv.FormatInt(last.ID, 10) + "#account-activity"
+		}
+		methods := map[string]string{"password": "密码", "totp": "动态验证码", "passkey": "通行密钥", "unknown": "未知方式"}
+		results := map[string]string{"new": "登录成功", "reuse": "登录成功（沿用会话）", "setup": "仅补全邮箱", "invalid": "验证失败", "limited": "请求过多", "expired": "请求无效或已过期", "denied": "策略拒绝", "system": "服务异常"}
+		for _, e := range history {
+			events = append(events, loginRow{localTime(e.LastAt).Text, methods[e.Method], results[e.Result], e.Source, e.Attempts})
+		}
+	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
 	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin, map[string]any{
+		"Events": events, "NextHistory": next,
 		"ExportCSRF": computeCSRF(sessCred, "POST", "/account/export"),
 		"Title":      "我的账户",
 		"Username":   sess.Username,

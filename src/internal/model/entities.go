@@ -394,3 +394,10 @@ type PrivacyJournalEntry struct {
 	RequestID          string `json:"request_id,omitempty"`
 	OccurredAt         int64  `json:"occurred_at"`
 }
+
+// LoginEvent 表示一次成功登录或同一分钟内同来源的同类失败尝试。
+type LoginEvent struct {
+	ID                        int64 `json:"-"`
+	FirstAt, LastAt, Attempts int64
+	Method, Result, Source    string
+}

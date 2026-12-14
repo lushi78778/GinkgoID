@@ -114,6 +114,13 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 		if err != nil {
 			return err
 		}
+		events, err := tx.LoginEvents(ctx, u.ID, now, now+1, 0, 5001)
+		if err != nil {
+			return err
+		}
+		if len(events) > 5000 {
+			return ErrExportLimit
+		}
 		grants, err := tx.ListActiveUserConsents(ctx, u.ID, now)
 		if err != nil {
 			return err
@@ -136,9 +143,9 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 		}
 		a := users[0]
 		files = map[string]any{
-			"account.json":        map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now},
-			"security.json":       map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected},
-			"login_activity.json": activity, "authorized_apps.json": grants, "developer_applications.json": apps, "consent_history.json": history,
+			"account.json":      map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now},
+			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected},
+			"login_events.json": events, "login_activity.json": activity, "authorized_apps.json": grants, "developer_applications.json": apps, "consent_history.json": history,
 		}
 		return nil
 	})
