@@ -386,6 +386,22 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			t.Fatalf("已登录访问 %s 未跳转", path)
 		}
 	}
+	for _, path := range []string{"/admin/users", "/admin/audit"} {
+		rec := doReq(httptest.NewRequest("GET", "https://id.example.org"+path, nil), jar)
+		if rec.Code != 200 {
+			t.Fatalf("管理入口 %s: %d", path, rec.Code)
+		}
+		if path == "/admin/users" {
+			match := regexp.MustCompile(`href="/admin/users/([0-9]+)"`).FindStringSubmatch(rec.Body.String())
+			if len(match) != 2 {
+				t.Fatal("缺少账号详情链接")
+			}
+			detail := doReq(httptest.NewRequest("GET", "https://id.example.org/admin/users/"+match[1], nil), jar)
+			if detail.Code != 200 || !strings.Contains(detail.Body.String(), "账号详情") {
+				t.Fatal("账号详情加载失败")
+			}
+		}
+	}
 	// 通过管理页面读取 API CSRF，验证重复键 JSON 被拒绝，并创建 RP。
 	recAdminPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/admin/clients", nil), jar)
 	if strings.Contains(recAdminPage.Body.String(), "新增 RP") || !strings.Contains(recAdminPage.Body.String(), `href="/account/apps"`) {

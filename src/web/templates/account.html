@@ -12,19 +12,20 @@
 
   <section class="panel space-y-3" aria-labelledby="account-security">
     <h2 class="section-title" id="account-security">账号安全</h2>
+    {{if .Protected}}<p role="status">{{if .Demo}}演示账号仅供体验，无法修改资料或安全设置。{{else}}管理员已开启账号保护，如需修改请联系管理员。{{end}}</p>{{else}}
     <div class="button-row">
       <a class="btn btn-primary" href="/account/password">修改密码</a>
       <a class="btn btn-secondary" href="/account/login-methods#totp">动态验证码</a>
       <a class="btn btn-secondary" href="/account/login-methods#passkeys">通行密钥</a>
       <a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>
       <a class="btn btn-secondary" href="/account/email">管理邮箱</a>
-    </div>
+    </div>{{end}}
   </section>
 
   <section class="panel space-y-4" aria-labelledby="account-info">
     <h2 class="section-title" id="account-info">账户信息</h2>
     <dl class="details-grid">
-      <div><dt>用户名</dt><dd>{{.Username}} <a class="link" href="/account/username">修改</a></dd></div>
+      <div><dt>用户名</dt><dd>{{.Username}} {{if not .Protected}}<a class="link" href="/account/username">修改</a>{{end}}</dd></div>
       <div>
         <dt>用户 ID</dt>
         <dd class="copy-row" data-copy-group>
@@ -33,8 +34,8 @@
           <span class="muted" data-copy-status role="status"></span>
         </dd>
       </div>
-      <div><dt>已验证邮箱</dt><dd>{{if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
-      <div><dt>账号类型</dt><dd>{{if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
+      <div><dt>已验证邮箱</dt><dd>{{if .Demo}}已隐藏{{else if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
+      <div><dt>账号类型</dt><dd>{{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
       {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
     </dl>
   </section>
@@ -90,9 +91,9 @@
   <section class="panel space-y-3" aria-labelledby="account-developer">
     <h2 class="section-title" id="account-developer">开发者</h2>
     <div class="button-row">
-      <a class="link" href="/account/apps">接入申请</a>
+      {{if not .Demo}}<a class="link" href="/account/apps">接入申请</a>{{end}}
       <a class="link" href="/developers">接入文档</a>
-      {{if .IsAdmin}}<a class="link" href="/admin/clients">RP 管理</a>{{end}}
+      {{if .IsAdmin}}<a class="link" href="/admin/users">用户管理</a> <a class="link" href="/admin/clients">RP 管理</a>{{end}}
     </div>
   </section>
 

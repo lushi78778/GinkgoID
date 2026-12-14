@@ -57,10 +57,10 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
 	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin, map[string]any{
-		"Title":      "我的账户",
-		"Username":   sess.Username,
-		"Subject":    sess.Subject,
-		"IsAdmin":    sess.IsAdmin,
+		"Title":    "我的账户",
+		"Username": sess.Username,
+		"Subject":  sess.Subject,
+		"IsAdmin":  sess.IsAdmin, "Demo": sess.IsDemo, "Protected": sess.Protected,
 		"Email":      emailView,
 		"CreatedAt":  localTime(createdAt),
 		"LatestAt":   localTime(activity.Latest.At),

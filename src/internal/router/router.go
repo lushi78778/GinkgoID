@@ -67,6 +67,11 @@ func New(h *controller.Handler) http.Handler {
 	mux.HandleFunc("POST /logout", h.LogoutPost)
 
 	// 管理页面与同源管理 API。
+	mux.HandleFunc("GET /admin/users", h.AdminUsers)
+	mux.HandleFunc("POST /admin/users/search", h.AdminUsers)
+	mux.HandleFunc("GET /admin/users/{sub}", h.AdminUsers)
+	mux.HandleFunc("POST /admin/users/{sub}/manage", h.AdminManageAccount)
+	mux.HandleFunc("GET /admin/audit", h.AdminUsers)
 	mux.HandleFunc("GET /admin/clients", h.AdminClientsGet)
 	mux.HandleFunc("GET /admin/developers", h.AdminDevelopersGet)
 	mux.HandleFunc("POST /admin/developers/{user_id}", h.AdminDeveloperReviewPost)

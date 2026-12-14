@@ -127,7 +127,7 @@ func New(cfg Config) (*Handler, error) {
 		"home.html", "terms.html", "privacy.html", "developer_guide.html",
 		"login.html", "register.html", "consent.html",
 		"account.html", "account_username.html", "account_password.html", "account_email.html", "account_login_methods.html",
-		"admin_clients.html",
+		"admin_clients.html", "admin_users.html",
 		"admin_client_detail.html", "admin_client_secret.html",
 		"applications.html", "admin_applications.html", "developer.html", "admin_developers.html",
 		"error.html",

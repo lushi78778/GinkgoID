@@ -129,11 +129,11 @@ func (s *SessionService) sessionSnapshot(ctx context.Context, credential, browse
 		}
 
 		res = SessionResult{
-			SessionID:         sess.ID,
-			UserID:            user.ID,
-			Subject:           user.Subject,
-			Username:          user.Username,
-			IsAdmin:           user.IsAdmin,
+			SessionID: sess.ID,
+			UserID:    user.ID,
+			Subject:   user.Subject,
+			Username:  user.Username,
+			IsAdmin:   user.IsAdmin, IsDemo: user.IsDemo, Protected: user.AccountProtected(),
 			SetupOnly:         sess.SetupOnly,
 			AuthTime:          sess.AuthTime,
 			ExpiresAt:         sess.ExpiresAt,

@@ -1,0 +1,58 @@
+{{define "content"}}
+<div class="space-y-6">
+<header class="space-y-3">
+  <h1 class="page-title">{{if .Audit}}操作审计{{else if .Detail}}账号详情{{else}}用户管理{{end}}</h1>
+  <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
+</header>
+{{if .Audit}}
+<p class="muted">最近 50 条成功的账号管理操作，时间为 Unix 秒。</p>
+{{range .Events}}<article class="panel space-y-2"><h2 class="section-title">{{.Action}} · {{.Target}}</h2><p>操作人 {{.Actor}} · {{.At}}</p><p>{{.Reason}}</p></article>{{else}}<p>暂无记录</p>{{end}}
+{{else if .Detail}}
+{{with .Detail}}
+<section class="panel space-y-3">
+  <h2 class="section-title">{{.Username}} · {{.Subject}}</h2>
+  <p>{{if .Admin}}管理员{{else if .Demo}}演示账号{{else}}普通账号{{end}} · {{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}</p>
+  <p>邮箱 {{or .Email "待验证"}}</p>
+  <p>动态验证码{{if .TOTP}}已启用{{else}}未启用{{end}} · 通行密钥 {{.Passkeys}} · 剩余恢复码 {{.Recovery}} · 活跃会话 {{.Sessions}}</p>
+</section>
+{{if not .Admin}}
+<form class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
+  <h2 class="section-title">账号处置</h2>
+  <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="revision" value="{{.Revision}}">
+  <label>操作<select class="input" name="action" required>
+    <option value="">请选择</option>
+    {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">禁用</option>{{end}}
+    {{if not .Demo}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
+    <option value="revoke-sessions">强制全部退出</option>
+  </select></label>
+  <label>原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
+  <label>管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+  <button class="btn btn-primary">确认操作</button>
+</form>
+{{end}}{{end}}
+{{else}}
+<form class="panel space-y-3" method="post" action="/admin/users/search">
+  <input type="hidden" name="csrf" value="{{.Search}}">
+  <label>账号编号、用户名或完整邮箱<input class="input" name="q" value="{{.Query}}" maxlength="320"></label>
+  <label>状态<select class="input" name="state">
+    <option value="">全部</option>
+    <option value="active" {{if eq .State "active"}}selected{{end}}>已启用</option>
+    <option value="disabled" {{if eq .State "disabled"}}selected{{end}}>已禁用</option>
+    <option value="protected" {{if eq .State "protected"}}selected{{end}}>已保护</option>
+    <option value="demo" {{if eq .State "demo"}}selected{{end}}>演示账号</option>
+    <option value="pending" {{if eq .State "pending"}}selected{{end}}>邮箱待验证</option>
+  </select></label>
+  <div class="button-row"><button class="btn btn-primary">查询</button>
+    {{if .Prev}}<button class="btn btn-secondary" name="page" value="{{.Prev}}">上一页</button>{{end}}
+    {{if .Next}}<button class="btn btn-secondary" name="page" value="{{.Next}}">下一页</button>{{end}}
+  </div>
+</form>
+{{range .Rows}}<article class="panel space-y-2">
+  <a class="link" href="/admin/users/{{.Subject}}">{{.Username}} · {{.Subject}}</a>
+  <p>{{or .Email "邮箱待验证"}} · {{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
+</article>{{else}}<p>没有匹配的账号。</p>{{end}}
+{{end}}
+</div>
+{{end}}
