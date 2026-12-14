@@ -2,7 +2,7 @@
 
 GinkgoID 让多个服务端网站共用账号和登录状态。用户在 OP 选择登录方式、确认授权并管理已授权站点。接入站点用 OIDC 确认身份，按 `iss + sub` 关联本地用户，自行管理本站会话与业务权限。
 
-**1.3.0-alpha.2 预览版** · [本轮功能与验收](docs/1.3.0-迭代验收.md) · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
+**1.3.0-alpha.3 预览版** · [本轮功能与验收](docs/1.3.0-迭代验收.md) · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
 
 OP 按单实例部署。Go 进程提供网页、协议端点和本地运维命令，SQLite WAL 保存业务状态，独立处置日志参与备份恢复。新接入网站先读开发者指南，维护 OP 的开发者可以从下面的一次授权开始。
 
@@ -177,11 +177,11 @@ sequenceDiagram
 
 ## 数据模型与一致性
 
-[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 132。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
+[schema.sql](src/internal/dao/schema.sql) 保存 1.2 基线。[策略迁移](src/internal/dao/account_policy.go) 在同一事务内把新库和已识别的存量库升级到 user_version 133。服务和本地运维打开库时均可能触发迁移，预览版请使用隔离副本。SQLite 采用 WAL，连接启用外键、5 秒 busy timeout 和 FULL synchronous。绝对时间以 Unix 秒保存。
 
 | 数据 | 关系和约束 |
 | --- | --- |
-| `auth_events` | 成功记录 90 天，失败按分钟、主体、来源、方式和结果合并，保留 30 天。个人包 login_events.json 最多 5000 条，超限拒绝生成。失败记录独立写入，丢弃数见 service.DroppedLoginEvents()。 |
+| `auth_events` | 登录、恢复、邮箱、改密、注销核验及授权结果分开记录。成功记录 90 天，失败按分钟、主体、来源、方式、应用、设备类别和结果合并，保留 30 天。个人包 login_events.json 最多 5000 条，超限拒绝生成。失败记录独立写入，管理员通过 `/admin/auth-events` 再认证后按单日查阅最近 50 条，显示进程内失败记录丢弃数。 |
 | `users`、`reserved_usernames`、`user_login_activity` | 账号、规范化用户名、公开主体、协议接受、角色和密码摘要。注销名保留记录用带密钥版本的指纹，登录活动保留最近两次成功登录。 |
 | `account_subject_sequence` | 主体发号高水位。独立文件与数据库配合，旧业务快照恢复后继续使用最新序列。 |
 | `browsers`、`sessions` | 以随机 Cookie 摘要定位记录，浏览器有代数，服务端会话绑定账号和浏览器。 |

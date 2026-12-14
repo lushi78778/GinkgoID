@@ -81,9 +81,15 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser s
 }
 
 // ChangeClosure 在锁外完成慢密码比较，锁内复核当前会话、密码版本、邮箱、申请方向和截止时间。
-func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, password, code string, cancel bool) error {
+func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, password, code string, cancel bool) (eventErr error) {
+	var subject string
+	source := ""
+	defer s.rt.recordOperationFailure(ctx, &subject, "closure", source, &eventErr)
 	rt := s.rt
 	sess, u, _, err := rt.sessionState(ctx, rt.root, session, browser, rt.nowUnix(), false, true)
+	if err == nil {
+		subject = u.Subject
+	}
 	if err != nil {
 		return err
 	}
@@ -146,6 +152,9 @@ func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, pa
 		if cancel {
 			id = ""
 			due = 0
+		}
+		if err := tx.SaveLoginEvent(ctx, current.Subject, "closure", "ok", source, now); err != nil {
+			return err
 		}
 		if err := tx.SetClosure(ctx, current, id, due, current.PolicyRevision+1); err != nil {
 			return err

@@ -139,6 +139,9 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 			return err
 		}
 
+		if err := tx.SaveLoginEvent(ctx, subject, "registration", "ok", "", now); err != nil {
+			return err
+		}
 		keyVer, subMAC := s.rt.subjectMACActive(subject)
 		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
 			ID:                    eventID,
@@ -158,9 +161,10 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 func (s *AccountService) Login(ctx context.Context, in LoginInput) (result SessionResult, loginErr error) {
 	var subject string
 	method, source := s.rt.loginLabels(in)
+	event := model.LoginEvent{Method: method, Source: source, Device: in.Device}
 	defer func() {
 		if loginErr != nil {
-			s.rt.recordRejectedLogin(ctx, subject, method, source, loginErr)
+			s.rt.recordRejectedLogin(ctx, subject, event, loginErr)
 		}
 	}()
 	if in.BrowserCredential == "" {
@@ -220,6 +224,9 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 			return SessionResult{}, err
 		}
 	}
+	if userExists && user.DisabledAt != nil {
+		event.Result = "denied"
+	}
 	if !userExists || user.DisabledAt != nil {
 		return SessionResult{}, ErrInvalidCredentials
 	}
@@ -276,6 +283,9 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now)
 			if altErr != nil {
 				if commitReject {
+					if in.Method == "passkey" {
+						event.Result = "frozen"
+					}
 					bizErr = altErr
 					return nil
 				}
@@ -291,6 +301,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 
 		closing := fresh.ClosureDue != 0
 		if closing && fresh.ClosureDue <= now {
+			event.Result = "denied"
 			return ErrInvalidCredentials
 		}
 		var flow *model.AuthorizationRequest
@@ -309,6 +320,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 				return ErrFlowUnavailable
 			}
 			flow = &f
+			event.ClientID = f.ClientID
 		}
 
 		// 处理请求携带的旧会话（切换账户、强制重认证或沿用）。
@@ -352,7 +364,8 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 				if err := tx.RecordLogin(ctx, fresh.ID, now, loginIP); err != nil {
 					return err
 				}
-				return tx.SaveLoginEvent(ctx, fresh.Subject, method, "reuse", source, now)
+				event.Result = "reuse"
+				return tx.SaveAuthEvent(ctx, fresh.Subject, event, now)
 			}
 		}
 
@@ -438,15 +451,18 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 		}
 		if closing {
 			res.Closing = true
-			return tx.SaveLoginEvent(ctx, fresh.Subject, method, "new", source, now)
+			event.Result = "restricted"
+			return tx.SaveAuthEvent(ctx, fresh.Subject, event, now)
 		}
 		if setupOnly {
-			return tx.SaveLoginEvent(ctx, fresh.Subject, method, "setup", source, now)
+			event.Result = "setup"
+			return tx.SaveAuthEvent(ctx, fresh.Subject, event, now)
 		}
 		if err := tx.RecordLogin(ctx, fresh.ID, now, loginIP); err != nil {
 			return err
 		}
-		return tx.SaveLoginEvent(ctx, fresh.Subject, method, "new", source, now)
+		event.Result = "new"
+		return tx.SaveAuthEvent(ctx, fresh.Subject, event, now)
 	})
 	if err != nil {
 		return SessionResult{}, err

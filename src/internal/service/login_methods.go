@@ -206,7 +206,10 @@ func removeLoginMethod(ctx context.Context, tx *dao.Store, in LoginMethodInput, 
 }
 
 // RecoverPassword 消费一枚恢复码后重设密码，并撤销旧会话及派生凭据，同时清除旧登录方式。
-func (s *AccountService) RecoverPassword(ctx context.Context, username, code, newPassword, rateKey string) error {
+func (s *AccountService) RecoverPassword(ctx context.Context, username, code, newPassword, rateKey string) (eventErr error) {
+	var subject string
+	source := s.rt.authSource(rateKey)
+	defer s.rt.recordOperationFailure(ctx, &subject, "recovery", source, &eventErr)
 	rt := s.rt
 	if err := rt.checkRateLimit(ctx, "recovery", rateKey, 10, 900); err != nil {
 		return err
@@ -223,6 +226,9 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 	// 先只读预检用户状态与恢复码摘要，避免伪造请求无谓占用全局 bcrypt 并发信号量。
 	codeHash := model.HashCredential(code)
 	preUser, err := rt.root.UserByUsername(ctx, userName)
+	if err == nil {
+		subject = preUser.Subject
+	}
 	if errors.Is(err, dao.ErrNotFound) || (err == nil && (preUser.DisabledAt != nil || preUser.AccountProtected())) {
 		return ErrInvalidCredentials
 	}
@@ -257,6 +263,9 @@ func (s *AccountService) RecoverPassword(ctx context.Context, username, code, ne
 		if err := tx.UseLoginRecoveryCode(ctx, u.ID, codeHash); errors.Is(err, dao.ErrNotFound) {
 			return ErrInvalidCredentials
 		} else if err != nil {
+			return err
+		}
+		if err := tx.SaveLoginEvent(ctx, u.Subject, "recovery", "ok", source, rt.nowUnix()); err != nil {
 			return err
 		}
 		return resetPasswordInTx(ctx, tx, u.ID, hash, rt.nowUnix())

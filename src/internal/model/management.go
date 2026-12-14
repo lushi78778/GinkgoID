@@ -18,3 +18,14 @@ type AdminEvent struct {
 	Actor, Target, Action, Reason string
 	At                            int64
 }
+
+// AuthFilter 仅供管理员按北京时间单日精确筛选安全事件。
+type AuthFilter struct {
+	Day, Subject, ClientID, Method, Result string
+}
+
+// AuthReview 保持账号编号与个人下载模型隔离。未知主体不提供输入内容。
+type AuthReview struct {
+	Subject string
+	LoginEvent
+}

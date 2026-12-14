@@ -69,7 +69,7 @@
   </section>
 
   <section class="panel space-y-3" aria-labelledby="account-activity">
-    <h2 class="section-title" id="account-activity">登录记录（北京时间）</h2>
+    <h2 class="section-title" id="account-activity">登录与安全活动（北京时间）</h2>
     {{if .Demo}}<p>演示账号不展示登录记录。</p>{{else}}
     <dl class="details-grid">
         <div>
@@ -88,7 +88,7 @@
         </div>
     </dl>
     <p class="muted">成功记录保留 90 天，失败尝试保留 30 天。失败尝试可能来自他人。同一分钟内的同类失败合并显示末次时间，来源代号每天更换。</p>
-    <ul>{{range .Events}}<li>{{.Time}} · {{.Method}} · {{.Result}} · 来源 <code>{{.Source}}</code>{{if gt .Attempts 1}}（{{.Attempts}} 次）{{end}}</li>{{else}}<li>暂无明细</li>{{end}}</ul>
+    <ul>{{range .Events}}<li>{{.Time}} · {{.Method}} · {{.Result}}{{if .ClientID}} · 应用 <code>{{.ClientID}}</code>{{end}}{{if .Device}} · {{.Device}}{{end}}{{if .Source}} · 来源 <code>{{.Source}}</code>{{end}}{{if gt .Attempts 1}}（{{.Attempts}} 次）{{end}}</li>{{else}}<li>暂无明细</li>{{end}}</ul>
     <nav class="button-row" aria-label="登录明细翻页"><a class="link" href="/account#account-activity">最新记录</a>{{if .NextHistory}}<a class="link" href="{{.NextHistory}}">更早记录</a>{{end}}</nav>
     {{end}}
   </section>

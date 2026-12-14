@@ -31,7 +31,7 @@ import (
 )
 
 // releaseVersion 与发布标签一致。服务版本和用户同意的协议、隐私规则版本独立维护。
-const releaseVersion = "v1.3.0-alpha.2"
+const releaseVersion = "v1.3.0-alpha.3"
 
 const (
 	cookieSession        = "__Host-ginkgo_session"
@@ -126,7 +126,7 @@ func New(cfg Config) (*Handler, error) {
 	pageFiles := []string{
 		"home.html", "terms.html", "privacy.html", "developer_guide.html",
 		"login.html", "register.html", "consent.html",
-		"account.html", "closure.html", "account_username.html", "account_password.html", "account_email.html", "account_login_methods.html",
+		"admin_auth.html", "account.html", "closure.html", "account_username.html", "account_password.html", "account_email.html", "account_login_methods.html",
 		"admin_clients.html", "admin_users.html",
 		"admin_client_detail.html", "admin_client_secret.html",
 		"applications.html", "admin_applications.html", "developer.html", "admin_developers.html",

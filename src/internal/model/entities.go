@@ -398,8 +398,9 @@ type PrivacyJournalEntry struct {
 	OccurredAt         int64  `json:"occurred_at"`
 }
 
-// LoginEvent 表示一次成功登录或同一分钟内同来源的同类失败尝试。
+// LoginEvent 表示一次认证或授权活动，也可表示同一分钟内同来源的同类失败尝试。
 type LoginEvent struct {
+	ClientID, Device          string
 	ID                        int64 `json:"-"`
 	FirstAt, LastAt, Attempts int64
 	Method, Result, Source    string

@@ -51,6 +51,9 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, in Authoriza
 		if needed {
 			return ErrConsentChanged
 		}
+		if err := tx.SaveAuthEvent(ctx, user.Subject, model.LoginEvent{Method: "silent", Result: "ok", ClientID: client.ID}, now); err != nil {
+			return err
+		}
 		if err := tx.InsertCode(ctx, model.AuthorizationCode{
 			CodeHash:      model.HashCredential(rawCode),
 			ClientID:      client.ID,

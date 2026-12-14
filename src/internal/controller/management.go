@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 )
 
@@ -33,7 +34,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 		type auditRow struct{ Actor, Target, Action, Reason, Time string }
 		var rows []auditRow
 		for _, event := range events {
-			label := map[string]string{"disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
+			label := map[string]string{"review-auth": "查阅认证事件", "disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
 			if label == "" {
 				label = event.Action
 			}
@@ -213,4 +214,47 @@ func (h *Handler) RevealAccountEmail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(email))
+}
+
+// AdminAuthEvents 仅通过带 CSRF 的表单查询，筛选条件和确认密码不进入 URL。
+func (h *Handler) AdminAuthEvents(w http.ResponseWriter, r *http.Request) {
+	a, _, ok := h.requireAdmin(w, r, false)
+	if !ok {
+		return
+	}
+	const path = "/admin/auth-events"
+	data := map[string]any{"Filter": model.AuthFilter{}, "Title": "登录与安全活动", "CSRF": computeCSRF(a.SessionCredential, "POST", path), "Dropped": service.DroppedLoginEvents(), "Methods": authMethods, "Results": authResults}
+	if r.Method == http.MethodPost {
+		if !h.requireFormOrigin(w, r) {
+			return
+		}
+		form, ok := h.applicationForm(w, r, a.SessionCredential, path)
+		if !ok {
+			return
+		}
+		filter := model.AuthFilter{Subject: form["subject"], Day: form["day"], ClientID: form["client"], Method: form["method"], Result: form["result"]}
+		rows, err := h.cfg.Services.Account.ReviewAuthEvents(r.Context(), a, form["password"], filter)
+		if err != nil {
+			if h.writeRateLimitOrBusy(w, err, false, path) {
+				return
+			}
+			if errors.Is(err, service.ErrInvalidCredentials) {
+				err = service.ErrForbidden
+			}
+			h.writeAdminError(w, err, false)
+			return
+		}
+		type row struct {
+			model.AuthReview
+			Time string
+		}
+		var view []row
+		for _, e := range rows {
+			view = append(view, row{e, time.Unix(e.LastAt, 0).In(time.FixedZone("UTC+8", 28800)).Format("2006-01-02 15:04:05")})
+		}
+		data["Queried"] = true
+		data["Rows"] = view
+		data["Filter"] = filter
+	}
+	h.renderPage(w, 200, "admin_auth.html", cspSameOrigin, data)
 }

@@ -18,7 +18,10 @@ type ChangePasswordInput struct {
 }
 
 // ChangePassword 校验当前密码，将新密码摘要与账号旧会话、授权凭据的撤销在同一次事务中提交。
-func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordInput) error {
+func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordInput) (eventErr error) {
+	var subject string
+	source := s.rt.authSource(in.RateKey)
+	defer s.rt.recordOperationFailure(ctx, &subject, "change-password", source, &eventErr)
 	rt := s.rt
 	if err := model.ValidatePassword(in.New); err != nil || in.Current == in.New {
 		return ErrInvalidInput
@@ -27,6 +30,9 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 		return err
 	}
 	_, user, _, err := rt.verifyEditableSession(ctx, rt.root, in.Session, in.Browser, rt.nowUnix(), false)
+	if err == nil {
+		subject = user.Subject
+	}
 	if err != nil {
 		return err
 	}
@@ -62,6 +68,9 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 			return ErrInvalidCredentials
 		}
 		if _, err := tx.UpdateUserPassword(ctx, fresh.ID, hash); err != nil {
+			return err
+		}
+		if err := tx.SaveLoginEvent(ctx, fresh.Subject, "change-password", "ok", source, now); err != nil {
 			return err
 		}
 		return revokeUserCredentialsInTx(ctx, tx, fresh.ID, now)

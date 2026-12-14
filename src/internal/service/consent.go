@@ -153,6 +153,9 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 		}
 
 		if in.Decision == "deny" {
+			if err := tx.SaveAuthEvent(ctx, user.Subject, model.LoginEvent{Method: "consent", Result: "denied", ClientID: client.ID}, now); err != nil {
+				return err
+			}
 			step = redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "用户拒绝了授权请求")
 			step.ClearFlowCookie = true
 			return nil
@@ -194,6 +197,9 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 			return err
 		}
 
+		if err := tx.SaveAuthEvent(ctx, user.Subject, model.LoginEvent{Method: "consent", Result: "ok", ClientID: client.ID}, now); err != nil {
+			return err
+		}
 		if err := tx.InsertCode(ctx, model.AuthorizationCode{
 			CodeHash:              model.HashCredential(rawCode),
 			ClientID:              client.ID,

@@ -89,6 +89,7 @@ type RegisterInput struct {
 
 // LoginInput 表示浏览器登录提交参数。
 type LoginInput struct {
+	Device                            string
 	Method, Code, Challenge, Response string
 	Username                          string
 	Password                          string

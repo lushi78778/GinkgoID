@@ -49,7 +49,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		if _, err := s.exec.ExecContext(ctx, accountPolicySchema); err != nil {
 			return fmt.Errorf("升级账号策略: %w", err)
 		}
-	case 130, 131, 132:
+	case 130, 131, 132, 133:
 	default:
 		return fmt.Errorf("不支持的数据库版本 %d", version)
 	}
@@ -73,6 +73,15 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		}
 	}
 	_, err = s.exec.ExecContext(ctx, `SELECT u.closure_id,u.closure_due,c.user_id,c.code_mac,c.expires_at FROM users u,closure_codes c LIMIT 0`)
+	if err != nil {
+		return err
+	}
+	if version < 133 {
+		if _, err = s.exec.ExecContext(ctx, authContextSchema); err != nil {
+			return fmt.Errorf("升级认证事件: %w", err)
+		}
+	}
+	_, err = s.exec.ExecContext(ctx, `SELECT client_id,device FROM auth_events LIMIT 0`)
 	return err
 }
 

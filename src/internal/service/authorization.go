@@ -412,6 +412,9 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		if err := finishPendingFlow(ctx, tx, flow.ID, txNow); err != nil {
 			return err
 		}
+		if err := tx.SaveAuthEvent(ctx, txUser.Subject, model.LoginEvent{Method: "authorize", Result: "ok", ClientID: txClient.ID}, txNow); err != nil {
+			return err
+		}
 		if err := tx.InsertCode(ctx, model.AuthorizationCode{
 			CodeHash:      model.HashCredential(rawCode),
 			ClientID:      client.ID,

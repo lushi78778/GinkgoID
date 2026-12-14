@@ -56,8 +56,8 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		return accountTime{Text: t.Format("2006-01-02 15:04:05"), DateTime: t.Format(time.RFC3339)}
 	}
 	type loginRow struct {
-		Time, Method, Result, Source string
-		Attempts                     int64
+		Time, Method, Result, Source, ClientID, Device string
+		Attempts                                       int64
 	}
 	var events []loginRow
 	var next string
@@ -75,10 +75,8 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 			last := history[19]
 			next = "/account?before=" + strconv.FormatInt(last.LastAt, 10) + "&event=" + strconv.FormatInt(last.ID, 10) + "#account-activity"
 		}
-		methods := map[string]string{"password": "密码", "totp": "动态验证码", "passkey": "通行密钥", "unknown": "未知方式"}
-		results := map[string]string{"new": "登录成功", "reuse": "登录成功（沿用会话）", "setup": "仅补全邮箱", "invalid": "验证失败", "limited": "请求过多", "expired": "请求无效或已过期", "denied": "策略拒绝", "system": "服务异常"}
 		for _, e := range history {
-			events = append(events, loginRow{localTime(e.LastAt).Text, methods[e.Method], results[e.Result], e.Source, e.Attempts})
+			events = append(events, loginRow{localTime(e.LastAt).Text, authMethods[e.Method], authResults[e.Result], e.Source, e.ClientID, e.Device, e.Attempts})
 		}
 	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
@@ -385,3 +383,6 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) protectedAccountError(w http.ResponseWriter) {
 	h.renderLocalError(w, http.StatusForbidden, "forbidden", "当前账号受保护，无法进行此操作。")
 }
+
+var authMethods = map[string]string{"password": "密码", "totp": "动态验证码", "passkey": "通行密钥", "unknown": "未知方式", "recovery": "恢复码重置密码", "email": "邮箱核验", "registration": "注册核验", "change-password": "修改密码", "closure": "注销操作核验", "silent": "复用会话授权", "authorize": "继续授权", "consent": "授权决定"}
+var authResults = map[string]string{"new": "登录成功", "reuse": "登录成功（沿用会话）", "setup": "仅补全邮箱", "invalid": "验证失败", "limited": "请求过多", "expired": "请求无效或已过期", "denied": "策略拒绝", "system": "服务异常", "frozen": "通行密钥已冻结", "restricted": "进入注销冷静期页面", "ok": "完成"}

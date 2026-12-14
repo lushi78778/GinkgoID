@@ -267,7 +267,10 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 }
 
 // ConfirmBindEmail 原子消费邮箱验证码挑战并完成首次绑定或换绑处置，返回是否为换绑（换绑清除授权 tx）。
-func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in ConfirmBindEmailInput) (bool, error) {
+func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in ConfirmBindEmailInput) (rebound bool, eventErr error) {
+	var subject string
+	source := ""
+	defer s.rt.recordOperationFailure(ctx, &subject, "email", source, &eventErr)
 	if !model.ValidateBase64URL32(in.Challenge) || len(in.Code) != 8 || in.FlowOrFormKey == "" {
 		return false, ErrInvalidInput
 	}
@@ -294,6 +297,9 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
 		txSess, txUser, _, err := s.rt.verifyEditableSession(ctx, tx, in.SessionCredential, in.BrowserCredential, txNow, true)
+		if err == nil {
+			subject = txUser.Subject
+		}
 		if err != nil {
 			return err
 		}
@@ -374,6 +380,9 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 			OccurredAt:            txNow,
 			RetainUntil:           txNow + model.ConsentEventRetainLong,
 		}); err != nil {
+			return err
+		}
+		if err := tx.SaveLoginEvent(ctx, txUser.Subject, "email", "ok", source, txNow); err != nil {
 			return err
 		}
 		if isRebind && s.rt.opts.Journal != nil {

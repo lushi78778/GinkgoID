@@ -237,6 +237,7 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 	curSess, _ := singleCookieValue(r, cookieSession)
 
 	in := service.LoginInput{
+		Device:            deviceClass(r.UserAgent()),
 		Username:          form["username"],
 		Password:          form["password"],
 		Method:            form["method"],
@@ -333,4 +334,21 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 func loginCSRFParts(tx, credential, generation string) []string {
 	digest := model.HashCredential(credential)
 	return []string{"POST", "/login", tx, string(digest[:]), generation}
+}
+
+// 仅保留粗略设备类别。客户端可以伪造这些信息，不能作为认证依据。
+func deviceClass(ua string) string {
+	os := "其他系统"
+	for _, v := range [][2]string{{"Android", "Android"}, {"iPhone", "iOS"}, {"iPad", "iPadOS"}, {"Windows", "Windows"}, {"Macintosh", "macOS"}, {"Linux", "Linux"}} {
+		if strings.Contains(ua, v[0]) {
+			os = v[1]
+			break
+		}
+	}
+	for _, v := range [][2]string{{"Edg/", "Edge"}, {"Firefox/", "Firefox"}, {"Chrome/", "Chrome"}, {"Safari/", "Safari"}} {
+		if strings.Contains(ua, v[0]) {
+			return os + " / " + v[1]
+		}
+	}
+	return os
 }

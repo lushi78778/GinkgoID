@@ -2,7 +2,7 @@
 <div class="space-y-6">
 <header class="space-y-3">
   <h1 class="page-title">{{if .Audit}}操作审计{{else if .Detail}}账号详情{{else}}用户管理{{end}}</h1>
-  <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
+  <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/auth-events">登录与安全活动</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
 </header>
 {{if .Audit}}
 <p class="muted">最近 50 条匹配记录，北京时间。</p>

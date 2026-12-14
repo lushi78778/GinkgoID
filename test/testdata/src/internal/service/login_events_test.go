@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
 func TestLoginEventPrivacyAndRetention(t *testing.T) {
@@ -65,5 +67,38 @@ func TestLoginEventPrivacyAndRetention(t *testing.T) {
 	rows, err = e.st.LoginEvents(ctx, user.ID, now, now+1, 0, 100)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("注销后残留登录明细", err)
+	}
+}
+
+func TestAuthReviewRequiresAdminAndAudit(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	session, browser, _ := e.setupVerifiedAdminAndRP(t)
+	a := e.svcs.Account
+	actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+	const pw = "owner-password-123"
+	u, err := e.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := model.AuthFilter{Subject: u.Subject, Method: "password", Result: "new"}
+	if _, err := a.ReviewAuthEvents(ctx, actor, "bad", filter); err == nil {
+		t.Fatal("错误密码可读取")
+	}
+	rows, err := a.ReviewAuthEvents(ctx, actor, pw, filter)
+	if err != nil || len(rows) != 1 || rows[0].Subject != u.Subject {
+		t.Fatal(rows, err)
+	}
+	audits, err := a.AuditLog(ctx, actor, u.Subject, u.Subject, "review-auth", "", "")
+	if err != nil || len(audits) != 1 {
+		t.Fatal("缺少查阅审计", err)
+	}
+	e.execTestSQL(t, "CREATE TRIGGER fail_audit BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT,'test'); END")
+	if rows, err := a.ReviewAuthEvents(ctx, actor, pw, filter); err == nil || len(rows) != 0 {
+		t.Fatal("审计失败仍返回数据")
+	}
+	e.execTestSQL(t, "UPDATE users SET is_admin=0")
+	if _, err := a.ReviewAuthEvents(ctx, actor, pw, filter); !errors.Is(err, ErrForbidden) {
+		t.Fatal("普通用户查阅", err)
 	}
 }

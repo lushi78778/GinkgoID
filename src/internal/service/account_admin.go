@@ -257,6 +257,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 func (s *AccountService) DeleteUser(ctx context.Context, in DeleteUserInput) error {
 	return s.deleteUser(ctx, in, "")
 }
+
 func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, ticket string) error {
 	if in.Subject == "" || in.RequestID == "" {
 		return ErrInvalidInput
