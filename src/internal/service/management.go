@@ -71,9 +71,12 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	var checkpoint model.PrivacyJournalEntry
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
+		sess, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
 		if err != nil {
 			return err
+		}
+		if password == "" && !recentPasskey(sess, now) {
+			return ErrInvalidCredentials
 		}
 		if actor.Subject != admin.Subject || actor.Subject == sub {
 			return ErrForbidden
@@ -295,9 +298,12 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 	var address string
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
+		sess, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
 		if err != nil {
 			return err
+		}
+		if password == "" && !recentPasskey(sess, now) {
+			return ErrInvalidCredentials
 		}
 		target, err := tx.UserBySubject(ctx, sub)
 		if err != nil {
@@ -320,12 +326,15 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 }
 
 func (rt *sharedRuntime) confirmAdmin(ctx context.Context, a AdminActor, password string) (model.User, error) {
-	_, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
+	sess, admin, err := rt.verifyAdminInTx(ctx, rt.root, a, rt.nowUnix())
 	if err != nil {
 		return model.User{}, err
 	}
 	if err := rt.checkRateLimit(ctx, "admin-confirm", admin.Subject, 6, 60); err != nil {
 		return model.User{}, err
+	}
+	if password == "" && recentPasskey(sess, rt.nowUnix()) {
+		return admin, nil
 	}
 	auth, err := rt.root.UserAuthByID(ctx, admin.ID)
 	if err != nil {
@@ -354,4 +363,8 @@ func ownedClientSnapshot(ctx context.Context, tx *dao.Store, userID int64) ([]st
 		return nil, "", nil
 	}
 	return ids, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(ids, "\x00")))), nil
+}
+
+func recentPasskey(sess model.Session, now int64) bool {
+	return sess.PasskeyVerifiedAt != nil && *sess.PasskeyVerifiedAt == sess.AuthTime && now >= sess.AuthTime && now-sess.AuthTime < 300
 }

@@ -112,14 +112,15 @@ type Browser struct {
 
 // Session 表示浏览器在 OP 侧的会话记录。
 type Session struct {
-	ID          int64
-	SessionHash [32]byte
-	UserID      int64
-	BrowserID   int64
-	SetupOnly   bool
-	AuthTime    int64
-	ExpiresAt   int64
-	RevokedAt   *int64
+	PasskeyVerifiedAt *int64
+	ID                int64
+	SessionHash       [32]byte
+	UserID            int64
+	BrowserID         int64
+	SetupOnly         bool
+	AuthTime          int64
+	ExpiresAt         int64
+	RevokedAt         *int64
 }
 
 // Client 表示管理员登记的 Relying Party 配置与告知元数据。

@@ -320,15 +320,15 @@ func (s *Store) IncrementBrowserGeneration(ctx context.Context, id, expectedGen 
 
 // InsertSession 写入新会话并返回内部会话 ID。
 func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64, error) {
-	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at)
-		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at) RETURNING id`
+	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at, admin_verified_at)
+		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at, :verified) RETURNING id`
 	var id int64
 	err := s.exec.QueryRowContext(ctx, q,
 		sql.Named("hash", session.SessionHash[:]),
 		sql.Named("user_id", session.UserID),
 		sql.Named("browser_id", session.BrowserID),
 		sql.Named("setup_only", boolToInt(session.SetupOnly)),
-		sql.Named("auth_time", session.AuthTime),
+		sql.Named("auth_time", session.AuthTime), sql.Named("verified", session.PasskeyVerifiedAt),
 		sql.Named("expires_at", session.ExpiresAt),
 	).Scan(&id)
 	if isUniqueConstraintErr(err) {
@@ -342,14 +342,14 @@ func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64
 
 // SessionByHash 读取会话状态（包含已撤销或已过期记录），未找到返回 ErrNotFound。
 func (s *Store) SessionByHash(ctx context.Context, hash [32]byte) (model.Session, error) {
-	const q = `SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at
+	const q = `SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at, admin_verified_at
 		FROM sessions WHERE session_hash = :hash`
 	var sess model.Session
 	var setupOnly int
 	var revoked sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&sess.ID, &sess.UserID, &sess.BrowserID, &setupOnly,
-		&sess.AuthTime, &sess.ExpiresAt, &revoked,
+		&sess.AuthTime, &sess.ExpiresAt, &revoked, &sess.PasskeyVerifiedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Session{}, ErrNotFound

@@ -103,7 +103,7 @@
     <form method="post" action="/account/export" class="space-y-3">
       <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
       <p class="muted">包含个人资料、安全状态、最近两次登录记录、授权和接入申请摘要。请妥善保存下载文件。</p>
-      <label class="field">当前密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+      <label class="field">当前密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
       <button class="btn btn-secondary">下载个人数据 ZIP</button>
     </form>
   </details>

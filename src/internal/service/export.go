@@ -36,7 +36,7 @@ func (s *AccountService) Overview(ctx context.Context, a AdminActor) (out map[st
 // ExportData 以当前会话确定主体。生成有限的内存快照并释放事务，再向浏览器发送。
 func (s *AccountService) ExportData(ctx context.Context, session, browser, password string, admin bool, q, state string) ([]byte, error) {
 	rt := s.rt
-	_, u, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, session, browser, rt.nowUnix(), false)
+	sess, u, _, err := rt.verifyActiveSessionInTx(ctx, rt.root, session, browser, rt.nowUnix(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -49,12 +49,14 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	if err := rt.checkRateLimit(ctx, "data-export", u.Subject, 3, 600); err != nil {
 		return nil, err
 	}
-	auth, err := rt.root.UserAuthByID(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
-		return nil, err
+	if password != "" || !recentPasskey(sess, rt.nowUnix()) {
+		auth, err := rt.root.UserAuthByID(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := rt.comparePassword(ctx, auth.PasswordHash, password); err != nil {
+			return nil, err
+		}
 	}
 	var users []model.ManagedAccount
 	var files map[string]any
@@ -64,9 +66,12 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	}
 	err = rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
+		active, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
 			return err
+		}
+		if password == "" && !recentPasskey(active, now) {
+			return ErrInvalidCredentials
 		}
 		if current.Subject != u.Subject || current.IsDemo {
 			return ErrForbidden
@@ -176,9 +181,12 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 	}
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
-		_, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
+		active, current, _, err := rt.verifyActiveSessionInTx(ctx, tx, session, browser, now, false)
 		if err != nil {
 			return err
+		}
+		if password == "" && !recentPasskey(active, now) {
+			return ErrInvalidCredentials
 		}
 		if current.IsDemo || current.Subject != u.Subject || admin && !current.IsAdmin {
 			return ErrForbidden

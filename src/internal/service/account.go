@@ -366,13 +366,19 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (SessionResul
 			expiresAt = now + model.NormalSessionTTL
 		}
 
+		// 只有经过 WebAuthn 用户验证的新会话可以用于短时确认，续期不会重置时间。
+		var verified *int64
+		if in.Method == "passkey" && !setupOnly {
+			verified = &now
+		}
 		sessID, err := tx.InsertSession(ctx, model.Session{
-			SessionHash: model.HashCredential(newSessCred),
-			UserID:      fresh.ID,
-			BrowserID:   browser.ID,
-			SetupOnly:   setupOnly,
-			AuthTime:    now,
-			ExpiresAt:   expiresAt,
+			PasskeyVerifiedAt: verified,
+			SessionHash:       model.HashCredential(newSessCred),
+			UserID:            fresh.ID,
+			BrowserID:         browser.ID,
+			SetupOnly:         setupOnly,
+			AuthTime:          now,
+			ExpiresAt:         expiresAt,
 		})
 		if err != nil {
 			return err

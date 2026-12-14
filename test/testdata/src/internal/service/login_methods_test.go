@@ -279,6 +279,21 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	if err != nil || result.NewCredential == "" {
 		t.Fatalf("passkey login failed: %v", err)
 	}
+	actor := AdminActor{SessionCredential: result.NewCredential, BrowserCredential: other.NewCredential}
+	if _, err := accounts.rt.confirmAdmin(ctx, actor, ""); err != nil {
+		t.Fatalf("新通行密钥会话未通过确认: %v", err)
+	}
+	if _, err := accounts.rt.confirmAdmin(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser}, ""); err == nil {
+		t.Fatal("其他会话复用了验证")
+	}
+	env.clock.Advance(299 * time.Second)
+	if _, err := accounts.rt.confirmAdmin(ctx, actor, ""); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(time.Second)
+	if _, err := accounts.rt.confirmAdmin(ctx, actor, ""); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal("五分钟后仍能确认", err)
+	}
 	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("login challenge could be replayed: %v", err)
 	}

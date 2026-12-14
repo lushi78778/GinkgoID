@@ -26,7 +26,7 @@
   <form method="post" class="space-y-3" action="/admin/users/{{.Subject}}/email">
     <input type="hidden" name="csrf" value="{{$.Reveal}}">
     <label class="field">办理原因<input name="reason" required maxlength="75"></label>
-    <label class="field">管理员密码<input type="password" name="password" required autocomplete="current-password"></label>
+    <label class="field">管理员密码（5 分钟内通过通行密钥登录可留空）<input type="password" name="password" autocomplete="current-password"></label>
     <button class="btn btn-secondary">验证并查看（记录审计）</button>
   </form>
 </details>
@@ -47,7 +47,7 @@
     <option value="revoke-sessions">强制全部退出</option>
   </select></label>
   <label class="field">原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
-  <label class="field">管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+  <label class="field">管理员密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
   <button class="btn btn-primary">确认操作</button>
 </form>
 {{end}}{{end}}
@@ -80,7 +80,7 @@
     <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
     <input type="hidden" name="q" value="{{.Query}}">
     <input type="hidden" name="state" value="{{.State}}">
-    <label class="field">管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+    <label class="field">管理员密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
     <button class="btn btn-secondary">下载 CSV</button>
   </form>
 </details>
