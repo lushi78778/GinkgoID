@@ -212,7 +212,7 @@ func (s *Store) SetUserAdmin(ctx context.Context, id int64, isAdmin bool) (int64
 
 // DisableUser 标记尚未停用的用户为停用状态，返回受影响行数。
 func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
-	const q = `UPDATE users SET disabled_at = :now WHERE id = :id AND disabled_at IS NULL`
+	const q = `UPDATE users SET disabled_at = :now, policy_revision = policy_revision + 1 WHERE id = :id AND disabled_at IS NULL`
 	res, err := s.exec.ExecContext(ctx, q, sql.Named("now", now), sql.Named("id", id))
 	if err != nil {
 		return 0, fmt.Errorf("停用用户: %w", err)

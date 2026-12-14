@@ -110,6 +110,8 @@ func (h *Handler) AccountUsernamePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case errors.Is(err, service.ErrForbidden):
+			h.protectedAccountError(w)
 		case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
 			h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
 		case errors.Is(err, service.ErrUsernameUnavailable):
@@ -154,6 +156,8 @@ func (h *Handler) AccountRevokeConsentPost(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrForbidden):
+			h.protectedAccountError(w)
 		case errors.Is(err, service.ErrUnauthenticated):
 			h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效")
 		case errors.Is(err, service.ErrClientNotFound):
@@ -181,6 +185,10 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if sess.Protected {
+		h.protectedAccountError(w)
 		return
 	}
 	if sess.Renewed {
@@ -284,6 +292,8 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			switch {
+			case errors.Is(err, service.ErrForbidden):
+				h.protectedAccountError(w)
 			case errors.Is(err, service.ErrUnauthenticated), errors.Is(err, service.ErrInvalidCredentials):
 				h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "会话无效或当前密码错误")
 			case errors.Is(err, service.ErrMailerUnavailable):
@@ -319,6 +329,8 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			switch {
+			case errors.Is(err, service.ErrForbidden):
+				h.protectedAccountError(w)
 			case errors.Is(err, service.ErrUnauthenticated):
 				h.renderLocalError(w, http.StatusUnauthorized, "unauthenticated", "会话已失效")
 			case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed), errors.Is(err, service.ErrFlowUnavailable):
@@ -341,4 +353,8 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "不支持的操作")
 	}
+}
+
+func (h *Handler) protectedAccountError(w http.ResponseWriter) {
+	h.renderLocalError(w, http.StatusForbidden, "forbidden", "当前账号受保护，无法进行此操作。")
 }

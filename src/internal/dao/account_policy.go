@@ -27,6 +27,7 @@ CREATE TABLE admin_audit_events (
  result TEXT NOT NULL,
  created_at INTEGER NOT NULL
 ) STRICT;
+CREATE INDEX audit_created ON admin_audit_events(created_at);
 CREATE INDEX audit_actor_time ON admin_audit_events(actor_subject,created_at);
 CREATE INDEX audit_target_time ON admin_audit_events(target_subject,created_at);
 PRAGMA user_version=130;`

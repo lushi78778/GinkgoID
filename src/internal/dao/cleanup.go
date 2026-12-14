@@ -37,6 +37,7 @@ func cleanupTargets(limits model.CleanupLimits) []cleanupTarget {
 			  AND NOT EXISTS (SELECT 1 FROM authorization_requests r WHERE r.browser_id = browsers.id)`, []any{limits.Now}},
 		{"rate_limits", `window_end <= ?`, []any{limits.RateBefore}},
 		{"reserved_usernames", `reserved_until <= ?`, []any{limits.Now}},
+		{"admin_audit_events", `created_at <= ?`, []any{limits.Now - 90*86400}},
 		{"consent_events", `retain_until <= ?`, []any{limits.Now}},
 	}
 }

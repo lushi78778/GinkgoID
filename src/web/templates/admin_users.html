@@ -5,8 +5,8 @@
   <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
 </header>
 {{if .Audit}}
-<p class="muted">最近 50 条成功的账号管理操作，时间为 Unix 秒。</p>
-{{range .Events}}<article class="panel space-y-2"><h2 class="section-title">{{.Action}} · {{.Target}}</h2><p>操作人 {{.Actor}} · {{.At}}</p><p>{{.Reason}}</p></article>{{else}}<p>暂无记录</p>{{end}}
+<p class="muted">最近 50 条成功的账号管理操作，北京时间。</p>
+{{range .Events}}<article class="panel space-y-2"><h2 class="section-title">{{.Action}} · {{.Target}}</h2><p>操作人 {{.Actor}} · {{.Time}}</p><p>{{.Reason}}</p></article>{{else}}<p>暂无记录</p>{{end}}
 {{else if .Detail}}
 {{with .Detail}}
 <section class="panel space-y-3">
@@ -21,15 +21,15 @@
   <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="revision" value="{{.Revision}}">
-  <label>操作<select class="input" name="action" required>
+  <label class="field">操作<select class="input" name="action" required>
     <option value="">请选择</option>
     {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">禁用</option>{{end}}
     {{if not .Demo}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
     {{range .Grants}}<option value="revoke-rp/{{.ClientID}}">撤回授权 · {{.ClientName}}（{{.ClientID}}）</option>{{end}}
     <option value="revoke-sessions">强制全部退出</option>
   </select></label>
-  <label>原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
-  <label>管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+  <label class="field">原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
+  <label class="field">管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
   <button class="btn btn-primary">确认操作</button>
 </form>
 {{end}}{{end}}
@@ -41,8 +41,8 @@
 </section>{{end}}
 <form class="panel space-y-3" method="post" action="/admin/users/search">
   <input type="hidden" name="csrf" value="{{.Search}}">
-  <label>账号编号、用户名或完整邮箱<input class="input" name="q" value="{{.Query}}" maxlength="320"></label>
-  <label>状态<select class="input" name="state">
+  <label class="field">账号编号、用户名或完整邮箱<input class="input" name="q" value="{{.Query}}" maxlength="320"></label>
+  <label class="field">状态<select class="input" name="state">
     <option value="">全部</option>
     <option value="active" {{if eq .State "active"}}selected{{end}}>已启用</option>
     <option value="disabled" {{if eq .State "disabled"}}selected{{end}}>已禁用</option>
@@ -62,7 +62,7 @@
     <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
     <input type="hidden" name="q" value="{{.Query}}">
     <input type="hidden" name="state" value="{{.State}}">
-    <label>管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
+    <label class="field">管理员密码<input class="input" type="password" name="password" autocomplete="current-password" required></label>
     <button class="btn btn-secondary">下载 CSV</button>
   </form>
 </details>

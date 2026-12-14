@@ -322,6 +322,19 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if rec := doReq(reqUserLogin, userJar); rec.Code != http.StatusSeeOther {
 		t.Fatalf("普通用户登录失败: %d", rec.Code)
 	}
+	// 模拟管理事务已变更保护标记，旧会话直接访问设置入口也不能得到表单。
+	if err := st.UpdateAccountPolicy(ctx, totpUser, "protect", "测试", now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/account/password", "/account/email", "/account/username", "/account/login-methods", "/admin/users", "/admin/audit"} {
+		if rec := doReq(httptest.NewRequest("GET", "https://id.example.org"+path, nil), userJar); rec.Code != 403 {
+			t.Fatalf("未拒绝 %s: %d", path, rec.Code)
+		}
+	}
+	totpUser.PolicyRevision++
+	if err := st.UpdateAccountPolicy(ctx, totpUser, "unprotect", "测试", now.Unix()); err != nil {
+		t.Fatal(err)
+	}
 	userSettings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), userJar)
 	if !strings.Contains(userSettings.Body.String(), `value="totp-begin"`) {
 		t.Fatal("普通账号应可设置动态验证码")

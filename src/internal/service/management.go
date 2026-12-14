@@ -3,9 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
+
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"strings"
 )
 
 // ErrAccountChanged 要求操作者重新核对目标状态。
@@ -118,8 +119,6 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 			if u.DisabledAt == nil {
 				return ErrAccountChanged
 			}
-		case "revoke-rp":
-			return ErrInvalidInput
 		case "revoke-sessions":
 		default:
 			clientID, ok := strings.CutPrefix(action, "revoke-rp/")

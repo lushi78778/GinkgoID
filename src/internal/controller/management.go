@@ -2,9 +2,11 @@ package controller
 
 import (
 	"errors"
-	"github.com/lushi78778/GinkgoID/src/internal/service"
 	"net/http"
 	"strconv"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/service"
 )
 
 // AdminUsers 处理列表、正文检索、详情与审计页面，查询邮箱不进入 URL。
@@ -21,7 +23,16 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data["Audit"] = true
-		data["Events"] = events
+		type auditRow struct{ Actor, Target, Action, Reason, Time string }
+		var rows []auditRow
+		for _, event := range events {
+			label := map[string]string{"disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
+			if label == "" {
+				label = event.Action
+			}
+			rows = append(rows, auditRow{event.Actor, event.Target, label, event.Reason, time.Unix(event.At, 0).In(time.FixedZone("UTC+8", 28800)).Format("2006-01-02 15:04:05")})
+		}
+		data["Events"] = rows
 	} else {
 		sub := r.PathValue("sub")
 		q, state, page := "", "", 1
