@@ -98,8 +98,8 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		DemoURL:              strings.TrimSpace(get("GINKGOID_DEMO_URL", "")),
 		ICPRecordNumber:      get("GINKGOID_ICP_RECORD_NUMBER", ""),
 		PSBRecordNumber:      get("GINKGOID_PSB_RECORD_NUMBER", ""),
-		TermsVersion:         get("GINKGOID_TERMS_VERSION", "local-draft"),
-		PrivacyPolicyVersion: get("GINKGOID_PRIVACY_POLICY_VERSION", "local-draft"),
+		TermsVersion:         termsRevision,
+		PrivacyPolicyVersion: privacyRevision,
 		PrivacyController:    strings.TrimSpace(get("GINKGOID_PRIVACY_CONTROLLER_NAME", "")),
 		PrivacyContactEmail:  strings.TrimSpace(get("GINKGOID_PRIVACY_CONTACT_EMAIL", "")),
 		LegalEffectiveDate:   strings.TrimSpace(get("GINKGOID_LEGAL_EFFECTIVE_DATE", "")),
@@ -126,12 +126,6 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		}
 	}
 
-	if strings.TrimSpace(cfg.TermsVersion) == "" {
-		return Config{}, errors.New("GINKGOID_TERMS_VERSION 不能为空")
-	}
-	if strings.TrimSpace(cfg.PrivacyPolicyVersion) == "" {
-		return Config{}, errors.New("GINKGOID_PRIVACY_POLICY_VERSION 不能为空")
-	}
 	if cfg.LegalEffectiveDate != "" {
 		if _, err := time.Parse(time.DateOnly, cfg.LegalEffectiveDate); err != nil {
 			return Config{}, errors.New("GINKGOID_LEGAL_EFFECTIVE_DATE 必须使用 YYYY-MM-DD 格式")

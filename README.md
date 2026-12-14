@@ -2,7 +2,7 @@
 
 GinkgoID 让多个服务端网站共用账号和登录状态。用户在 OP 选择登录方式、确认授权并管理已授权站点。接入站点用 OIDC 确认身份，按 `iss + sub` 关联本地用户，自行管理本站会话与业务权限。
 
-**1.3.0-alpha.3 预览版** · [本轮功能与验收](docs/1.3.0-迭代验收.md) · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
+**1.3.0-alpha.4 预览版** · [本轮功能与验收](docs/1.3.0-迭代验收.md) · [工程分层、升级核对与依赖评估](docs/1.2.0-工程设计.md) · [变更记录](docs/CHANGELOG.md)
 
 OP 按单实例部署。Go 进程提供网页、协议端点和本地运维命令，SQLite WAL 保存业务状态，独立处置日志参与备份恢复。新接入网站先读开发者指南，维护 OP 的开发者可以从下面的一次授权开始。
 
@@ -227,7 +227,7 @@ sequenceDiagram
 | `GINKGOID_LOG_LEVEL` | 默认 `info`，支持 `debug`、`info`、`warn`、`error`。 |
 | `GINKGOID_DEMO_URL` | 可选独立体验站 HTTPS 地址，配置后在 OP 首页显示入口。 |
 | `GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER` | 页面页脚的实际备案展示字段。公安备案标准编号含 14 位数字时生成查询链接。 |
-| `GINKGOID_TERMS_VERSION`、`GINKGOID_PRIVACY_POLICY_VERSION`、`GINKGOID_LEGAL_EFFECTIVE_DATE` | 版本默认 `local-draft`。生效日期留空或按 `YYYY-MM-DD` 填。 |
+| `GINKGOID_LEGAL_EFFECTIVE_DATE` | 生效日期留空或按 `YYYY-MM-DD` 填。协议和处理规则版本分别取各自 Markdown 第三行修订日期，旧环境变量不再覆盖。修改正文时同步更新日期并执行 `go generate ./docs`。处理规则版本变化会撤销原有授权及令牌。 |
 | `GINKGOID_PRIVACY_CONTROLLER_NAME`、`GINKGOID_PRIVACY_CONTACT_EMAIL` | 对外展示的信息处理主体与联系邮箱。 |
 | `GINKGOID_PRIVACY_STORAGE`、`GINKGOID_PRIVACY_MAIL_DELIVERY`、`GINKGOID_PRIVACY_DISTRIBUTION` | 按已核实的运行、邮件和分发范围及地域填写。 |
 
