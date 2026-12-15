@@ -123,13 +123,30 @@ func passkeyLoginScope(in LoginInput, username string) [32]byte {
 
 // BeginPasskeyLogin 启动可发现凭据的通行密钥挑战，不通过开始响应公开用户名是否存在。
 func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (LoginMethodResult, error) {
-	rt := s.rt
-	if err := rt.checkRateLimit(ctx, "passkey-start", in.RateLimitKey, 20, 300); err != nil {
-		return LoginMethodResult{}, err
-	}
 	username, err := model.NormalizeUsername(in.Username)
 	if err != nil {
 		return LoginMethodResult{}, ErrInvalidInput
+	}
+	return s.beginPasskey(ctx, in, passkeyLoginScope(in, username))
+}
+
+// 第三方二次验证必须绑定本次授权，不能复用普通登录或另一笔授权的挑战。
+func externalPasskeyScope(in LoginInput, provider, handle string) [32]byte {
+	return loginChallengeScope("external-passkey", provider, handle, in.BrowserCredential, strconv.FormatInt(in.ExpectedGen, 10), in.Tx, in.FlowCookie)
+}
+
+// BeginExternalPasskey 只签发设备挑战。完成时还会消费原平台确认并复核身份。
+func (s *AccountService) BeginExternalPasskey(ctx context.Context, in LoginInput, provider, handle string) (LoginMethodResult, error) {
+	if s.rt.opts.External[provider].ID == "" || !model.ValidateBase64URL32(handle) {
+		return LoginMethodResult{}, ErrInvalidInput
+	}
+	return s.beginPasskey(ctx, in, externalPasskeyScope(in, provider, handle))
+}
+
+func (s *AccountService) beginPasskey(ctx context.Context, in LoginInput, scope [32]byte) (LoginMethodResult, error) {
+	rt := s.rt
+	if err := rt.checkRateLimit(ctx, "passkey-start", in.RateLimitKey, 20, 300); err != nil {
+		return LoginMethodResult{}, err
 	}
 	rp, err := rt.passkeyRP()
 	if err != nil {
@@ -161,7 +178,7 @@ func (s *AccountService) BeginPasskeyLogin(ctx context.Context, in LoginInput) (
 				return ErrFlowUnavailable
 			}
 		}
-		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, passkeyLoginScope(in, username), "passkey-login", session, now, nil)
+		result.Challenge, err = rt.saveLoginChallenge(ctx, tx, scope, "passkey-login", session, now, nil)
 		return err
 	})
 	return result, err

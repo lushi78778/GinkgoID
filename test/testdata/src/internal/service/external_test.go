@@ -202,3 +202,98 @@ func TestExternalLifecycle(t *testing.T) {
 		t.Fatal("句柄无效")
 	}
 }
+
+// 管理员绑定后必须同时持有一次性平台确认和本站第二因素。
+func TestAdminExternalSecondFactor(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, true)
+	session, browser, _ := e.setupVerifiedAdminAndRP(t)
+	a := e.svcs.Account
+	admin := LoginInput{CurrentSession: session, BrowserCredential: browser, RateLimitKey: "binding"}
+	x := bindAdminExternal(t, a, admin)
+	b, err := e.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := LoginInput{BrowserCredential: b.NewCredential, ExpectedGen: b.Generation, RateLimitKey: "admin-login"}
+	next := func() ExternalConfirmation {
+		step, err := a.issueExternal(ctx, in, externalFlow{Provider: x.Provider, Identity: x})
+		if err != nil || !step.Admin || !step.Known {
+			t.Fatalf("admin step %v", err)
+		}
+		return ExternalConfirmation{Provider: x.Provider, Handle: step.Handle}
+	}
+	q := next()
+	if res, err := a.FinishExternal(ctx, in, q); err == nil || res.NewCredential != "" {
+		t.Fatal("平台凭据单独建立了管理员会话")
+	}
+	settings := LoginMethodInput{Session: session, Browser: browser, Password: "owner-password-123", RateKey: "setup", Action: "totp-begin"}
+	start, err := a.ChangeLoginMethod(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := totpEncoding.DecodeString(start.TOTPSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Action, settings.Challenge, settings.Code = "totp-finish", start.Challenge, totpCode(secret, e.clock.Now().Unix()/30)
+	if _, err = a.ChangeLoginMethod(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(30 * time.Second)
+	code := totpCode(secret, e.clock.Now().Unix()/30)
+	direct := in
+	direct.Username, direct.Method, direct.Code = "owner", "totp", code
+	if _, err = a.Login(ctx, direct); err == nil {
+		t.Fatal("管理员单独使用 TOTP 登录")
+	}
+	q = next()
+	q.Method, q.Code = "totp", code
+	res, err := a.FinishExternal(ctx, in, q)
+	if err != nil || !res.IsAdmin || res.NewCredential == "" {
+		t.Fatalf("二次验证失败 %v", err)
+	}
+	if _, err = a.FinishExternal(ctx, in, q); err == nil {
+		t.Fatal("重复使用授权确认")
+	}
+	replay := next()
+	replay.Method, replay.Code = "totp", code
+	if _, err = a.FinishExternal(ctx, in, replay); err == nil {
+		t.Fatal("重复使用动态验证码")
+	}
+	actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+	events, err := a.AuditLog(ctx, actor, "", "", "bind-github", "", "")
+	if err != nil || len(events) != 1 {
+		t.Fatal("缺少管理员绑定审计", err)
+	}
+	if err = a.UnbindExternal(ctx, admin, x.Provider, x.ID, ""); err == nil {
+		t.Fatal("未验证就解绑")
+	}
+	if err = a.UnbindExternal(ctx, admin, x.Provider, x.ID, "owner-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = a.ExternalLinks(ctx, res.NewCredential, in.BrowserCredential); err == nil {
+		t.Fatal("解绑没有撤销管理员会话")
+	}
+}
+
+func bindAdminExternal(t *testing.T, a *AccountService, admin LoginInput) model.ExternalIdentity {
+	t.Helper()
+	ctx := context.Background()
+	a.rt.opts.External = map[string]config.ExternalClient{"github": {ID: "test", Secret: "mock"}}
+	x := model.ExternalIdentity{Provider: "github", Login: "admin-test", ID: 777}
+	if _, err := a.BeginExternal(ctx, admin, x.Provider, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range []string{"", "owner-password-123"} {
+		step, err := a.issueExternal(ctx, admin, externalFlow{Provider: x.Provider, Identity: x, Binding: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.FinishExternal(ctx, admin, ExternalConfirmation{Provider: x.Provider, Handle: step.Handle, Password: password})
+		if (err == nil) != (password != "") {
+			t.Fatalf("绑定确认结果不正确 %v", err)
+		}
+	}
+	return x
+}

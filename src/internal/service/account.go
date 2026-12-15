@@ -170,16 +170,15 @@ func (s *AccountService) createRegistered(ctx context.Context, tx *dao.Store, us
 
 // Login 校验凭据并按浏览器、授权流程和邮箱验证状态建立或沿用会话。
 func (s *AccountService) Login(ctx context.Context, in LoginInput) (result SessionResult, loginErr error) {
-	return s.login(ctx, in, nil)
+	return s.login(ctx, in, nil, "")
 }
 
 // 第三方凭据只能由服务端完成换码后传入，表单 method 无法构造。
-func (s *AccountService) login(ctx context.Context, in LoginInput, external *model.ExternalIdentity) (result SessionResult, loginErr error) {
+func (s *AccountService) login(ctx context.Context, in LoginInput, external *model.ExternalIdentity, externalHandle string) (result SessionResult, loginErr error) {
 	var subject string
 	method, source := s.rt.loginLabels(in)
 	if external != nil {
 		method = external.Provider
-		in.Method = method
 	}
 	event := model.LoginEvent{Method: method, Source: source, Device: in.Device}
 	defer func() {
@@ -220,7 +219,11 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 	var passkeySession *webauthn.SessionData
 	if in.Method == "passkey" {
 		var sessData webauthn.SessionData
-		if err := s.rt.consumeLoginChallenge(ctx, passkeyLoginScope(in, username), "passkey-login", in.Challenge, &sessData); err != nil {
+		scope := passkeyLoginScope(in, username)
+		if external != nil {
+			scope = externalPasskeyScope(in, external.Provider, externalHandle)
+		}
+		if err := s.rt.consumeLoginChallenge(ctx, scope, "passkey-login", in.Challenge, &sessData); err != nil {
 			return SessionResult{}, err
 		}
 		passkeySession = &sessData
@@ -300,14 +303,22 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 			}
 		}
 		if external != nil {
-			if fresh.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || fresh.Subject != user.Subject {
+			if fresh.IsAdmin != user.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || fresh.Subject != user.Subject {
 				return ErrForbidden
 			}
-			if err := tx.UseExternal(ctx, fresh.ID, *external, now); err != nil {
-				return ErrInvalidCredentials
+			// 平台身份不能单独建立管理员会话。先复核绑定，再消费本站第二因素。
+			if fresh.IsAdmin {
+				if string(fresh.PasswordHash) == noPassword || (in.Method != "totp" && in.Method != "passkey") {
+					return ErrInvalidCredentials
+				}
+				owner, err := tx.ExternalOwner(ctx, external.Provider, external.ID)
+				if err != nil || owner.ID != fresh.ID {
+					return ErrInvalidCredentials
+				}
 			}
-		} else if !passwordLogin {
-			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now)
+		}
+		if !passwordLogin && (external == nil || fresh.IsAdmin) {
+			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now, external != nil)
 			if altErr != nil {
 				if commitReject {
 					if in.Method == "passkey" {
@@ -319,8 +330,13 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 				return altErr
 			}
 		}
+		if external != nil {
+			if err := tx.UseExternal(ctx, fresh.ID, *external, now); err != nil {
+				return ErrInvalidCredentials
+			}
+		}
 		// 密码和通行密钥登录成功后解除 TOTP 连续失败锁定。TOTP 成功时由消费时间步的条件更新清零。
-		if external == nil && in.Method != "totp" {
+		if passwordLogin || in.Method == "passkey" {
 			if err := tx.ResetLoginTOTPFailures(ctx, fresh.ID); err != nil {
 				return err
 			}

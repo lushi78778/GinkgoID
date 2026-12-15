@@ -40,7 +40,7 @@ var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // LoginMethodSettings 汇总账户页可见的登录方式、通行密钥状态和剩余恢复码数量。
 type LoginMethodSettings struct {
-	CanEnrollTOTP bool
+	Admin         bool
 	CanAddPasskey bool
 	TOTP          bool
 	Passkeys      []LoginPasskeyView
@@ -78,7 +78,7 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 		if err != nil {
 			return err
 		}
-		view.CanEnrollTOTP = !user.IsAdmin
+		view.Admin = user.IsAdmin
 		_, err = tx.LoginTOTP(ctx, user.ID)
 		view.TOTP = err == nil
 		if err != nil && !errors.Is(err, dao.ErrNotFound) {
@@ -315,10 +315,10 @@ func (rt *sharedRuntime) consumeLoginChallenge(ctx context.Context, scope [32]by
 	})
 }
 
-func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64) (bool, error) {
+func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64, externalVerified bool) (bool, error) {
 	if in.Method == "totp" {
 		// 管理员账号禁止使用无密码单因素 TOTP 直接登录。
-		if user.IsAdmin {
+		if user.IsAdmin && !externalVerified {
 			return false, ErrInvalidCredentials
 		}
 		row, err := tx.LoginTOTP(ctx, user.ID)
@@ -353,9 +353,6 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Stor
 }
 
 func (rt *sharedRuntime) changeTOTP(ctx context.Context, tx *dao.Store, in LoginMethodInput, user model.User, scope [32]byte, now int64, result *LoginMethodResult) error {
-	if user.IsAdmin {
-		return ErrForbidden
-	}
 	if _, err := tx.LoginTOTP(ctx, user.ID); err == nil {
 		return ErrInvalidInput
 	} else if !errors.Is(err, dao.ErrNotFound) {

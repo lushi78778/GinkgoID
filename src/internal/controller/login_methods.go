@@ -162,7 +162,7 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 	}
 	h.renderPage(w, status, "account_login_methods.html", csp, map[string]any{
 		"Title": "登录方式", "CSRF": computeCSRF(session, "POST", loginMethodsPath),
-		"CanEnrollTOTP": settings.CanEnrollTOTP, "CanAddPasskey": settings.CanAddPasskey,
+		"Admin": settings.Admin, "CanAddPasskey": settings.CanAddPasskey,
 		"TOTP": settings.TOTP, "Passkeys": keys, "RecoveryCount": settings.RecoveryCount,
 		"PasskeyScript": true, "TOTPSecret": result.TOTPSecret, "Challenge": result.Challenge,
 		"RecoveryCodes": result.RecoveryCodes, "Error": message, "TOTPQR": qrImage,

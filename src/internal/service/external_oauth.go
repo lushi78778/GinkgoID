@@ -39,7 +39,7 @@ func (s *AccountService) ExternalProviders() []string {
 
 type externalFlow struct {
 	Provider, Tx, Verifier, Email string
-	Binding, Known                bool
+	Binding, Known, Admin         bool
 	Identity                      model.ExternalIdentity
 	Owner                         string
 }
@@ -68,7 +68,7 @@ func (s *AccountService) BeginExternal(ctx context.Context, in LoginInput, p str
 	var uid *int64
 	if bind {
 		_, u, _, err := rt.verifyEditableSession(ctx, rt.root, in.CurrentSession, in.BrowserCredential, rt.nowUnix(), false)
-		if err != nil || u.IsAdmin || in.Tx != "" {
+		if err != nil || in.Tx != "" {
 			return "", ErrForbidden
 		}
 		uid = &u.ID

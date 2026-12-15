@@ -9,7 +9,7 @@
   <header class="space-y-2">
     <a class="link" href="/account">返回我的账户</a>
     <h1 class="page-title">登录方式</h1>
-    <p class="muted">{{if .CanEnrollTOTP}}设置后，登录时可直接使用动态验证码或通行密钥。{{else}}管理员可使用密码或通行密钥登录，不能使用动态验证码直接登录。{{end}}</p>
+    <p class="muted">{{if not .Admin}}设置后，登录时可直接使用动态验证码或通行密钥。{{else}}管理员可使用密码或通行密钥登录。动态验证码仅用于第三方登录后的二次验证，不能单独登录。{{end}}</p>
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
   <section class="panel space-y-4"{{if .TOTPSecret}} data-sensitive{{end}}>
@@ -48,13 +48,11 @@
         <button class="btn btn-danger" name="action" value="totp-remove" type="submit">关闭动态验证码</button>
       </form>
       </details>
-    {{else if .CanEnrollTOTP}}
+    {{else}}
       <form class="space-y-4" method="post" action="/account/login-methods">
         {{template "confirm_password" .}}
         <button class="btn btn-secondary" name="action" value="totp-begin" type="submit">设置动态验证码</button>
       </form>
-    {{else}}
-      <p class="muted">管理员账户不提供此设置。</p>
     {{end}}
   </section>
   <section class="panel space-y-4">

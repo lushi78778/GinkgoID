@@ -33,10 +33,10 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatal("RFC TOTP value did not match")
 	}
 
-	// 管理员禁止启用无密码动态验证码。
+	// 管理员允许设置二次验证，但不能单独用动态验证码登录。
 	settings.Action = "totp-begin"
-	if _, err := accounts.ChangeLoginMethod(ctx, settings); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("admin TOTP enrollment must be rejected: %v", err)
+	if _, err := accounts.ChangeLoginMethod(ctx, settings); err != nil {
+		t.Fatal(err)
 	}
 	other, err := env.svcs.Session.EnsureBrowser(ctx, "")
 	if err != nil {
@@ -324,6 +324,39 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 	retryGood.Response = passkeyTestResponse(t, credentialID, map[string][]byte{"clientDataJSON": failClient, "authenticatorData": failAuthData, "signature": failSig, "userHandle": handleBytes})
 	if _, err := accounts.Login(ctx, retryGood); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("consumed WebAuthn challenge should not be reusable after failed attempt: %v", err)
+	}
+
+	// 平台确认与通行密钥断言必须同时有效，普通登录不能消费二次验证的挑战。
+	x := bindAdminExternal(t, accounts, LoginInput{CurrentSession: session, BrowserCredential: browser, RateLimitKey: "binding"})
+	isolated, err := env.svcs.Session.EnsureBrowser(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := LoginInput{BrowserCredential: isolated.NewCredential, ExpectedGen: isolated.Generation, RateLimitKey: "external-passkey"}
+	confirm, err := accounts.issueExternal(ctx, ext, externalFlow{Provider: x.Provider, Identity: x})
+	if err != nil || !confirm.Admin {
+		t.Fatal("缺少管理员确认", err)
+	}
+	options, err := accounts.BeginExternalPasskey(ctx, ext, x.Provider, confirm.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := passkeyTestClientData(t, "webauthn.get", options.PublicOptions.(*protocol.CredentialAssertion).Response.Challenge)
+	ch := sha256.Sum256(data)
+	hash := sha256.Sum256(append(append([]byte{}, failAuthData...), ch[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, hash[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := passkeyTestResponse(t, credentialID, map[string][]byte{"clientDataJSON": data, "authenticatorData": failAuthData, "signature": sig, "userHandle": handleBytes})
+	plain := ext
+	plain.Username, plain.Method, plain.Challenge, plain.Response = "owner", "passkey", options.Challenge, proof
+	if _, err := accounts.Login(ctx, plain); err == nil {
+		t.Fatal("跨用途使用通行密钥挑战")
+	}
+	verified, err := accounts.FinishExternal(ctx, ext, ExternalConfirmation{Provider: x.Provider, Handle: confirm.Handle, Method: "passkey", Challenge: options.Challenge, Response: proof})
+	if err != nil || !verified.IsAdmin || verified.NewCredential == "" {
+		t.Fatal("平台加通行密钥验证失败", err)
 	}
 
 	// 验证 SignCount 回退触发 CloneWarning 后持久化冻结该通行密钥。

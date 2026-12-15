@@ -45,6 +45,8 @@ func (h *Handler) externalError(w http.ResponseWriter, err error) {
 	}
 	message := "办理未完成，请重新发起第三方授权并核对账号、邮箱和验证码。"
 	switch {
+	case errors.Is(err, service.ErrInvalidCredentials):
+		message = "身份验证未通过或挑战已失效，请重新发起授权。管理员也可使用本地密码登录后检查登录方式。"
 	case errors.Is(err, service.ErrExternalConflict):
 		message = "邮箱或第三方身份已有关联，请先登录原账号，再到我的账户确认绑定。"
 	case errors.Is(err, service.ErrRegistrationClosed):
@@ -76,7 +78,7 @@ func (h *Handler) beginExternal(w http.ResponseWriter, r *http.Request, p, tx st
 }
 
 func (h *Handler) showExternal(w http.ResponseWriter, in service.LoginInput, step service.ExternalStep) {
-	h.renderPage(w, 200, "external.html", cspSameOrigin, map[string]any{"Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
+	h.renderPage(w, 200, "external.html", cspSameOriginScript, map[string]any{"PasskeyScript": step.Admin, "Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
 }
 
 // ExternalCallback 固定平台路径，拒绝参数重复或授权取消。
@@ -93,7 +95,7 @@ func (h *Handler) ExternalCallback(w http.ResponseWriter, r *http.Request) {
 		h.externalError(w, err)
 		return
 	}
-	if step.Known {
+	if step.Known && !step.Admin {
 		in, err = h.externalInput(r, step.Tx)
 		if err != nil {
 			h.externalError(w, err)
@@ -119,6 +121,11 @@ func (h *Handler) ExternalPost(w http.ResponseWriter, r *http.Request) {
 		h.externalError(w, service.ErrInvalidInput)
 		return
 	}
+	if form["method"] == "passkey-begin" {
+		options, err := h.cfg.Services.Account.BeginExternalPasskey(r.Context(), in, form["provider"], form["handle"])
+		h.writePasskeyOptions(w, options, err)
+		return
+	}
 	if form["action"] == "send" {
 		step, err := h.cfg.Services.Account.SendExternalEmail(r.Context(), in, form["provider"], form["handle"], form["email"])
 		if err != nil {
@@ -128,7 +135,7 @@ func (h *Handler) ExternalPost(w http.ResponseWriter, r *http.Request) {
 		h.showExternal(w, in, step)
 		return
 	}
-	h.completeExternal(w, r, in, service.ExternalConfirmation{Provider: form["provider"], Handle: form["handle"], Password: form["password"], Code: form["code"], Challenge: form["challenge"], Terms: form["terms"] == "on", Age: form["age"] == "on"})
+	h.completeExternal(w, r, in, service.ExternalConfirmation{Provider: form["provider"], Handle: form["handle"], Method: form["method"], Response: form["response"], Password: form["password"], Code: form["code"], Challenge: form["challenge"], Terms: form["terms"] == "on", Age: form["age"] == "on"})
 }
 
 func (h *Handler) completeExternal(w http.ResponseWriter, r *http.Request, in service.LoginInput, q service.ExternalConfirmation) {

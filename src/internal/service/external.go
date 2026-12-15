@@ -15,7 +15,7 @@ import (
 // ExternalStep 只向页面传递确认所需信息，平台 ID 和已验证地址以服务端挑战为准。
 type ExternalStep struct {
 	Provider, Login, Email, Handle, Tx, Challenge string
-	Binding, Known                                bool
+	Binding, Known, Admin                         bool
 }
 
 func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, f externalFlow) (ExternalStep, error) {
@@ -24,7 +24,7 @@ func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, f ext
 	var uid *int64
 	if f.Binding {
 		_, u, _, err := s.rt.verifyEditableSession(ctx, s.rt.root, in.CurrentSession, in.BrowserCredential, s.rt.nowUnix(), false)
-		if err != nil || u.IsAdmin {
+		if err != nil {
 			return step, ErrForbidden
 		}
 		uid = &u.ID
@@ -32,6 +32,7 @@ func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, f ext
 		owner, err := s.rt.root.ExternalOwner(ctx, f.Provider, f.Identity.ID)
 		if err == nil {
 			step.Known = true
+			step.Admin, f.Admin = owner.IsAdmin, owner.IsAdmin
 			f.Owner = owner.Subject
 			uid = &owner.ID
 		} else if !errors.Is(err, dao.ErrNotFound) {
@@ -87,8 +88,8 @@ func (s *AccountService) SendExternalEmail(ctx context.Context, in LoginInput, p
 
 // ExternalConfirmation 不接受外部账号标识或可信邮箱。
 type ExternalConfirmation struct {
-	Provider, Handle, Challenge, Code, Password string
-	Terms, Age                                  bool
+	Provider, Handle, Challenge, Code, Password, Method, Response string
+	Terms, Age                                                    bool
 }
 
 // FinishExternal 由服务端挑战确定绑定、登录或注册，禁止客户端切换用途。
@@ -123,11 +124,18 @@ func (s *AccountService) FinishExternal(ctx context.Context, in LoginInput, q Ex
 	if err != nil {
 		return empty, err
 	}
-	if f.Known && f.Owner != u.Subject {
+	if f.Known && (f.Owner != u.Subject || f.Admin != u.IsAdmin) {
 		return empty, ErrFlowUnavailable
 	}
 	in.Username = u.Username
-	return s.login(ctx, in, &f.Identity)
+	in.Method = f.Provider
+	if u.IsAdmin {
+		if !f.Known || (q.Method != "totp" && q.Method != "passkey") {
+			return empty, ErrInvalidCredentials
+		}
+		in.Method, in.Code, in.Challenge, in.Response = q.Method, q.Code, q.Challenge, q.Response
+	}
+	return s.login(ctx, in, &f.Identity, q.Handle)
 }
 
 func (s *AccountService) registerExternal(ctx context.Context, in LoginInput, f externalFlow, q ExternalConfirmation) error {
@@ -249,7 +257,7 @@ func (s *AccountService) UnbindExternal(ctx context.Context, in LoginInput, p st
 func (s *AccountService) changeExternal(ctx context.Context, in LoginInput, x model.ExternalIdentity, password string, remove bool) error {
 	rt := s.rt
 	sess, u, _, err := rt.verifyEditableSession(ctx, rt.root, in.CurrentSession, in.BrowserCredential, rt.nowUnix(), false)
-	if err != nil || u.IsAdmin {
+	if err != nil {
 		return ErrForbidden
 	}
 	if err := rt.checkRateLimit(ctx, "external-edit", rt.accountRateKey(u.Subject), 5, 600); err != nil {
@@ -271,7 +279,7 @@ func (s *AccountService) changeExternal(ctx context.Context, in LoginInput, x mo
 	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		active, current, _, err := rt.verifyEditableSession(ctx, tx, in.CurrentSession, in.BrowserCredential, now, false)
-		if err != nil || current.Subject != u.Subject || current.IsAdmin || password == "" && !recentPasskey(active, now) {
+		if err != nil || current.Subject != u.Subject || current.IsAdmin != u.IsAdmin || password == "" && !recentPasskey(active, now) {
 			return ErrForbidden
 		}
 		fresh, err := tx.UserAuthByID(ctx, current.ID)
@@ -298,6 +306,11 @@ func (s *AccountService) changeExternal(ctx context.Context, in LoginInput, x mo
 		}
 		if err = tx.SaveLoginEvent(ctx, u.Subject, method, "ok", rt.authSource(in.RateLimitKey), now); err != nil {
 			return err
+		}
+		if current.IsAdmin {
+			if err := rt.auditManagement(ctx, tx, current.Subject, method, current.Subject, now); err != nil {
+				return err
+			}
 		}
 		if remove {
 			return revokeUserCredentialsInTx(ctx, tx, current.ID, now)

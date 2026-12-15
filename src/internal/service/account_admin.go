@@ -235,7 +235,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
 			return err
 		}
-		// 管理员禁用上游登录。交接前须先设置本地密码并解除第三方绑定。
+		// 交接时不继承普通账号的第三方登录关系，新管理员可在交接后重新绑定。
 		links, err := tx.ExternalLinks(ctx, toUser.ID)
 		if err != nil {
 			return err
