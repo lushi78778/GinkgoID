@@ -141,7 +141,7 @@ func New(cfg Config) (*Handler, error) {
 		tmpls[name] = t
 	}
 	assets := make(map[string]staticAsset)
-	for _, name := range []string{"app.css", "ui.js", "browser-init.js", "passkeys.js", "applications.js"} {
+	for _, name := range []string{"app.css", "logo.png", "ui.js", "browser-init.js", "passkeys.js", "applications.js"} {
 		data, err := fs.ReadFile(cfg.WebFS, "static/"+name)
 		if err != nil {
 			return nil, fmt.Errorf("读取静态资源 %s: %w", name, err)
@@ -150,6 +150,8 @@ func New(cfg Config) (*Handler, error) {
 		media := "application/javascript; charset=utf-8"
 		if strings.HasSuffix(name, ".css") {
 			media = "text/css; charset=utf-8"
+		} else if name == "logo.png" {
+			media = "image/png"
 		}
 		assets[name] = staticAsset{Version: fmt.Sprintf("%x", digest[:8]), contentType: media, body: data}
 	}

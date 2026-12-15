@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} - GinkgoID</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/logo.png?v={{(index .Assets "logo.png").Version}}">
   <link rel="stylesheet" href="/static/app.css?v={{(index .Assets "app.css").Version}}">
   <script src="/static/ui.js?v={{(index .Assets "ui.js").Version}}" defer></script>
   {{if and (eq .Page "applications") .CanManage}}<script src="/static/applications.js?v={{(index .Assets "applications.js").Version}}" defer></script>{{end}}
@@ -13,7 +14,7 @@
   <a class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳转到正文</a>
   <header class="site-header">
     <div class="shell site-nav">
-      <a class="site-name" href="/">GinkgoID</a>
+      <a class="site-name" href="/"><img src="/static/logo.png?v={{(index .Assets "logo.png").Version}}" alt="" width="32" height="32">GinkgoID</a>
       <nav aria-label="主导航">
         <a class="link" href="/account"{{if eq .Page "account"}} aria-current="page"{{end}}>我的账户</a>
       </nav>

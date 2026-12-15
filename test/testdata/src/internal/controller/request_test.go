@@ -133,7 +133,7 @@ func TestPublicAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"app.css", "applications.js", "ui.js", "passkeys.js", "browser-init.js", "unknown.js"} {
+	for _, name := range []string{"app.css", "logo.png", "applications.js", "ui.js", "passkeys.js", "browser-init.js", "unknown.js"} {
 		r := httptest.NewRequest("GET", "/static/"+name, nil)
 		r.SetPathValue("asset", name)
 		w := httptest.NewRecorder()
@@ -147,6 +147,8 @@ func TestPublicAssets(t *testing.T) {
 		typ := "application/javascript"
 		if name == "app.css" {
 			typ = "text/css"
+		} else if name == "logo.png" {
+			typ = "image/png"
 		}
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), typ) || w.Body.Len() == 0 || len(h.assets[name].Version) != 16 {
 			t.Errorf("资源响应异常 %s", name)

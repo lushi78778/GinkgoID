@@ -28,7 +28,8 @@
   .site-header { @apply border-b border-line; }
   .site-footer { @apply border-t border-line; }
   .site-nav { @apply flex min-h-14 flex-wrap items-center justify-between gap-x-5 gap-y-2 py-3 text-sm; }
-  .site-name { @apply font-semibold; }
+  .site-name { @apply inline-flex items-center gap-2 font-semibold; }
+  .site-name img { @apply rounded-lg; }
   .main-content { @apply py-8 sm:py-12; }
   .narrow { @apply mx-auto w-full max-w-lg; }
   .page-title { @apply text-2xl font-semibold leading-tight tracking-tight sm:text-3xl; overflow-wrap: anywhere; }
