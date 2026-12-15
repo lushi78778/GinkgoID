@@ -34,6 +34,7 @@ type sqlExecutor interface {
 // Store 持有 SQLite 连接池或当前事务视图，对外提供带谓词的原子数据操作。
 type Store struct {
 	db       *sql.DB
+	readers  *sql.DB
 	tx       *sql.Tx
 	exec     sqlExecutor
 	readOnly bool
@@ -56,7 +57,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, exec: db}, nil
+	// 独立只读池避免连接复用时 query_only 泄漏到写事务，并由 SQLite 拒绝误写。
+	readers, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	readers.SetMaxOpenConns(4)
+	return &Store{db: db, exec: db, readers: readers}, nil
 }
 
 func verifyPragmas(ctx context.Context, db *sql.DB) error {
@@ -82,6 +90,9 @@ func verifyPragmas(ctx context.Context, db *sql.DB) error {
 
 // Close 关闭底层 SQLite 连接池，应在 HTTP 服务和清理任务停止后调用。
 func (s *Store) Close(ctx context.Context) error {
+	if s.readers != nil {
+		defer s.readers.Close()
+	}
 	if s.db == nil {
 		return nil
 	}
@@ -161,7 +172,7 @@ func (s *Store) WithReadTx(ctx context.Context, fn func(*Store) error) error {
 	if s.tx != nil {
 		return errors.New("禁止嵌套调用 WithReadTx")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("开启只读事务: %w", err)
 	}
@@ -264,6 +275,9 @@ func (s *Store) ConfirmRestoreReview(ctx context.Context, reviewID string, now i
 
 // InvalidateAllCredentials 执行备份恢复后的全量凭据失效处置。
 func (s *Store) InvalidateAllCredentials(ctx context.Context, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	stmts := []struct {
 		query string
 		args  []any
@@ -350,4 +364,12 @@ func scanOptionalInt64(n sql.NullInt64) *int64 {
 	}
 	v := n.Int64
 	return &v
+}
+
+// 多步写入必须共享调用方的写事务，禁止在根连接池逐条自动提交。
+func (s *Store) requireWriteTx() error {
+	if s.tx == nil || s.readOnly {
+		return errors.New("多步更新必须使用写事务")
+	}
+	return nil
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -214,16 +215,24 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 
 // TransferAdmin 在单个写事务内将管理员权限从启用管理员交接给已验证邮箱的启用普通账户，并撤销双方旧凭据。
 func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInput) error {
-	if in.FromSubject == "" || in.ToSubject == "" || in.FromSubject == in.ToSubject || in.ActionID == "" {
+	if in.FromSubject == "" || in.ToSubject == "" || in.FromSubject == in.ToSubject || strings.TrimSpace(in.ActionID) == "" || len(in.ActionID) > 128 {
 		return ErrInvalidInput
 	}
-	return s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	// 操作号只保存摘要，避免将外部自由文本带入审计与恢复日志。
+	hash := sha256.Sum256([]byte(in.ActionID))
+	id := "transfer:" + hex.EncodeToString(hash[:])
+	var checkpoint model.PrivacyJournalEntry
+	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		same, err := tx.SameAdminRequest(ctx, id, in.FromSubject, in.ToSubject, "transfer-admin", "")
+		if err != nil || same {
+			return err
+		}
 		now := s.rt.nowUnix()
 		fromUser, err := tx.UserBySubject(ctx, in.FromSubject)
 		if err != nil && !errors.Is(err, dao.ErrNotFound) {
 			return err
 		}
-		if err != nil || !fromUser.IsAdmin || fromUser.DisabledAt != nil {
+		if err != nil || !fromUser.IsAdmin || fromUser.ClosureDue != 0 || fromUser.DisabledAt != nil {
 			return ErrInvalidInput
 		}
 		toUser, err := tx.UserBySubject(ctx, in.ToSubject)
@@ -247,11 +256,33 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 		} else if n != 1 {
 			return errors.New("撤销原管理员权限失败")
 		}
-		if err := revokeUserCredentialsInTx(ctx, tx, fromUser.ID, now); err != nil {
+		for _, u := range []model.User{fromUser, toUser} {
+			if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+				return err
+			}
+			if _, err := tx.ClearUserConsents(ctx, u.ID); err != nil {
+				return err
+			}
+			if err := tx.AdvanceAccountRevision(ctx, u); err != nil {
+				return err
+			}
+		}
+		if err := tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: fromUser.Subject, Target: toUser.Subject, Action: "transfer-admin", At: now}); err != nil {
 			return err
 		}
-		return revokeUserCredentialsInTx(ctx, tx, toUser.ID, now)
+		if s.rt.opts.Journal == nil {
+			return nil
+		}
+		version, source := s.rt.journalSubjectMAC(fromUser.PrivacySubject)
+		_, target := s.rt.journalSubjectMAC(toUser.PrivacySubject)
+		checkpoint = model.PrivacyJournalEntry{ActionID: id, Action: "admin_transfer", Status: "pending", KeyVersion: version, SubjectMAC: source, TransferTarget: target, PolicyRevision: fromUser.PolicyRevision + 1, TargetRevision: toUser.PolicyRevision + 1, OccurredAt: now}
+		return s.rt.opts.Journal.Append(ctx, checkpoint)
 	})
+	if err != nil {
+		return err
+	}
+	s.rt.completePolicyCheckpoint(ctx, checkpoint)
+	return nil
 }
 
 // DeleteUser 在事务内清理业务数据、保留用户名冷却指纹，提交前写 pending，提交后再写 completed。
@@ -376,6 +407,9 @@ func (s *AccountService) prepareDeletion(ctx context.Context, tx *dao.Store, tar
 
 // 管理页提权与本地交接使用一致的凭据要求。
 func (s *AccountService) checkPromotion(ctx context.Context, tx *dao.Store, toUser model.User) error {
+	if toUser.AccountProtected() || toUser.IsAdmin || toUser.DisabledAt != nil {
+		return ErrForbidden
+	}
 	if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
 		return err
 	}

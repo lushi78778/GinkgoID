@@ -476,7 +476,10 @@ func TestAuthorizationChangesBeforeCodeIssue(t *testing.T) {
 						case "session":
 							_, err = env.st.RevokeSession(ctx, sess.ID, now)
 						case "email":
-							_, err = env.st.DeleteUserEmailByBinding(ctx, user.ID, email.BindingID)
+							err = env.st.WithTx(ctx, func(tx *dao.Store) error {
+								_, e := tx.DeleteUserEmailByBinding(ctx, user.ID, email.BindingID)
+								return e
+							})
 						case "policy":
 							err = env.st.UpsertClientEmailPolicy(ctx, rp.Client.ClientID, []string{"allowed.example.org"})
 						}

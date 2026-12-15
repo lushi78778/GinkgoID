@@ -158,3 +158,24 @@ func TestJournal_AppendTruncatesIncompleteTail(t *testing.T) {
 		t.Fatalf("读取结果不符合预期: %+v", entries)
 	}
 }
+
+func TestJournalCommitBoundary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actions.log")
+	j, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"action_id":"partial","status":"pending"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if rows, err := j.ReadAll(ctx); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if err := j.Append(ctx, model.PrivacyJournalEntry{ActionID: "new", Action: "account_policy", Status: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := j.ReadAll(ctx); err != nil || len(rows) != 1 || rows[0].ActionID != "new" {
+		t.Fatal(rows, err)
+	}
+}

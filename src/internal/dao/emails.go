@@ -73,6 +73,9 @@ func (s *Store) UpsertUserEmail(ctx context.Context, email model.UserEmail) erro
 
 // DeleteUserEmailByBinding 按不可变 binding_id 清理旧邮箱绑定及关联挑战，用于处置日志重放。
 func (s *Store) DeleteUserEmailByBinding(ctx context.Context, userID int64, bindingID [16]byte) (int64, error) {
+	if err := s.requireWriteTx(); err != nil {
+		return 0, err
+	}
 	if _, err := s.exec.ExecContext(ctx,
 		`DELETE FROM email_challenges WHERE user_id = :user_id AND expected_binding_id = :old_binding_id`,
 		sql.Named("user_id", userID), sql.Named("old_binding_id", bindingID[:]),

@@ -115,3 +115,16 @@ func (s *Store) SetExportResult(ctx context.Context, id string, complete bool) e
 	}
 	return nil
 }
+
+// AdvanceAccountRevision 在角色交接事务中标记双方旧策略快照失效。
+func (s *Store) AdvanceAccountRevision(ctx context.Context, u model.User) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
+	res, err := s.exec.ExecContext(ctx, "UPDATE users SET policy_revision=policy_revision+1 WHERE id=? AND policy_revision=?", u.ID, u.PolicyRevision)
+	if err != nil {
+		return err
+	}
+	_, err = expectSingleRow(res)
+	return err
+}

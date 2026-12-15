@@ -291,8 +291,8 @@ func (s *Store) ConsumeRefreshToken(ctx context.Context, hash [32]byte, now int6
 // RevokeGrantTokens 在调用方的事务内成对撤销访问和刷新令牌。任一步失败都交由外层回滚。
 // 已撤销的凭据允许重复处理，受影响行数可以为零。单独撤销访问令牌另走 RevokeAccessTokenByHash。
 func (s *Store) RevokeGrantTokens(ctx context.Context, target model.TokenSelector, now int64) error {
-	if s.tx == nil || s.readOnly {
-		return errors.New("批量撤销派生令牌必须使用写事务")
+	if err := s.requireWriteTx(); err != nil {
+		return err
 	}
 	filter, args, err := grantUpdate(target, now)
 	if err != nil {
@@ -309,6 +309,9 @@ func (s *Store) RevokeGrantTokens(ctx context.Context, target model.TokenSelecto
 
 // RevokeBrowserTokens 撤销指定浏览器历次会话派生的全部 Access Token 与 Refresh Token。
 func (s *Store) RevokeBrowserTokens(ctx context.Context, browserID, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	const revAccess = `UPDATE access_tokens SET revoked_at = :now
 		WHERE revoked_at IS NULL AND code_id IN (
 		    SELECT id FROM authorization_codes
@@ -330,6 +333,9 @@ func (s *Store) RevokeBrowserTokens(ctx context.Context, browserID, now int64) e
 
 // RevokeOfflineGrantTokens 撤销原授权含 offline_access 的全部 Access/Refresh Token，用于关闭离线能力启动校正。
 func (s *Store) RevokeOfflineGrantTokens(ctx context.Context, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	const revAccess = `UPDATE access_tokens SET revoked_at = :now
 		WHERE revoked_at IS NULL AND code_id IN (
 		    SELECT id FROM authorization_codes WHERE (' ' || scope || ' ') LIKE '% offline_access %'
@@ -361,6 +367,9 @@ func (s *Store) RevokeAccessTokenByHash(ctx context.Context, hash [32]byte, clie
 
 // RevokeAllTokens 撤销全部 Access Token 与 Refresh Token，用于 OP 隐私规则版本升级。
 func (s *Store) RevokeAllTokens(ctx context.Context, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	if _, err := s.exec.ExecContext(ctx, `UPDATE access_tokens SET revoked_at = :now WHERE revoked_at IS NULL`, sql.Named("now", now)); err != nil {
 		return fmt.Errorf("撤销全部访问令牌: %w", err)
 	}

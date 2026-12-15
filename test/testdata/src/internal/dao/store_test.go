@@ -424,7 +424,7 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 	if err = st.BindExternal(ctx, a.ID, other, 1); !errors.Is(err, ErrConflict) {
 		t.Fatal("同一平台重复绑定", err)
 	}
-	if err = st.ClearRestoredLoginMethods(ctx); err != nil {
+	if err = st.WithTx(ctx, func(tx *Store) error { return tx.ClearRestoredLoginMethods(ctx) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = st.ExternalOwner(ctx, x.Provider, x.ID); !errors.Is(err, ErrNotFound) {
@@ -433,10 +433,29 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 	if err = st.BindExternal(ctx, a.ID, x, 2); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.DeleteUser(ctx, a.ID); err != nil {
+	if err = st.WithTx(ctx, func(tx *Store) error { return tx.DeleteUser(ctx, a.ID) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = st.ExternalOwner(ctx, x.Provider, x.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal("注销残留绑定", err)
+	}
+}
+
+func TestWriteBoundaries(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if st.InvalidateAllCredentials(ctx, 1) == nil {
+		t.Fatal("根连接接受多步写入")
+	}
+	if err := st.WithReadTx(ctx, func(tx *Store) error {
+		if tx.DeleteUser(ctx, 1) == nil {
+			t.Fatal("只读事务接受多步写入")
+		}
+		if _, err := tx.exec.ExecContext(ctx, "DELETE FROM users"); err == nil {
+			t.Fatal("SQLite 未拒绝写入")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

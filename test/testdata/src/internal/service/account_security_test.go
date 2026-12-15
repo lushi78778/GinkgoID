@@ -605,3 +605,49 @@ func TestAdminAccountLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminTransferCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	env.setupVerifiedAdminAndRP(t)
+	a := env.svcs.Account
+	opts := a.rt.opts
+	opts.EmailHMACKey = make([]byte, 31)
+	if _, err := NewServices(ctx, env.st, opts); err == nil {
+		t.Fatal("接受短密钥")
+	}
+	owner, err := env.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := a.CreateUser(ctx, CreateUserInput{Username: "visitor", Password: "visitor-password-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.execTestSQL(t, "INSERT INTO user_emails(user_id,binding_id,address,domain,verified_at) SELECT id,randomblob(16),'visitor@example.org','example.org',1 FROM users WHERE username='visitor'")
+	snap := backupForRestoreTest(t, env.dbPath)
+	in := TransferAdminInput{FromSubject: owner.Subject, ToSubject: sub, ActionID: "handover"}
+	for range 2 {
+		if err := a.TransferAdmin(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, subject := range []string{owner.Subject, sub} {
+		u, err := env.st.UserBySubject(ctx, subject)
+		if err != nil || u.IsAdmin != (subject == sub) || u.PolicyRevision != 1 {
+			t.Fatal(subject, err)
+		}
+	}
+	db, err := dao.Open(ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	services, err := NewServices(ctx, db, a.rt.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := services.Maintenance.RestoreBackup(ctx); err == nil || !strings.Contains(err.Error(), "管理员交接") {
+		t.Fatal("旧快照未拦截", err)
+	}
+}

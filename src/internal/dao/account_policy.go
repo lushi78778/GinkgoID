@@ -33,6 +33,9 @@ CREATE INDEX audit_target_time ON admin_audit_events(target_subject,created_at);
 PRAGMA user_version=130;`
 
 func (s *Store) migrateAccountPolicy(ctx context.Context) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	var version int
 	if err := s.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -103,6 +106,9 @@ func (s *Store) DemoClientAllowed(ctx context.Context, userID int64, clientID st
 
 // SetDemoClients 只接收无开发者资料、无应用和无备用凭据的专用普通账号。
 func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	res, err := s.exec.ExecContext(ctx, `UPDATE users SET is_demo=1,policy_revision=policy_revision+1
  WHERE id=?1 AND closure_due=0 AND is_admin=0 AND EXISTS(SELECT 1 FROM user_emails WHERE user_id=?1)
  AND NOT EXISTS(SELECT 1 FROM developer_profiles WHERE user_id=?1)

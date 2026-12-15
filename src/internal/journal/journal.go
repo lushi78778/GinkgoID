@@ -4,6 +4,7 @@ package journal
 // 每行一条 JSON 记录。追加受文件锁保护，重放用动作标识配对准备记录和完成记录。
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -167,26 +168,26 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 		return nil, fmt.Errorf("获取处置日志共享锁: %w", err)
 	}
 
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, fmt.Errorf("读取处置日志内容: %w", err)
-	}
-	hasTrailingNewline := len(data) == 0 || data[len(data)-1] == '\n'
-	rawLines := strings.Split(string(data), "\n")
+	// 与追加前的残尾截断保持一致，换行才是记录提交边界。
+	reader := bufio.NewReader(f)
 	var entries []model.PrivacyJournalEntry
-	for idx, rawLine := range rawLines {
-		lineNo := idx + 1
-		text := strings.TrimSpace(rawLine)
-		if text == "" {
+	for line := 1; ; line++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		raw, err := reader.ReadString('\n')
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("读取处置日志: %w", err)
+		}
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
 		var entry model.PrivacyJournalEntry
-		if err := json.Unmarshal([]byte(text), &entry); err != nil {
-			// 仅忽略文件末尾缺少换行符的不完整崩溃写入残片；完整行损坏仍直接报错。
-			if idx == len(rawLines)-1 && !hasTrailingNewline {
-				break
-			}
-			return nil, fmt.Errorf("解析处置日志第 %d 行: %w", lineNo, err)
+		if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+			return nil, fmt.Errorf("解析处置日志第 %d 行: %w", line, err)
 		}
 		entries = append(entries, entry)
 	}

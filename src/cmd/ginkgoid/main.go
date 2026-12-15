@@ -342,7 +342,10 @@ func openCLIServices(ctx context.Context, lookup func(string) (string, bool)) (*
 		_ = st.Close(context.Background())
 		return nil, nil, err
 	}
+	// 运维入口不提供验证码服务，使用独立用途密钥，不能签发 HTTP 服务接受的验证码。
+	cliKey := model.DerivePrivacyMAC(cfg.PrivacyKeys.Keys[cfg.PrivacyKeys.Active], "cli-only", "no-mail")
 	svcs, err := service.NewServices(ctx, st, service.Options{
+		EmailHMACKey:         cliKey[:],
 		TermsVersion:         cfg.TermsVersion,
 		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
 		BcryptCost:           cfg.BcryptCost,

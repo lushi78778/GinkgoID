@@ -347,6 +347,33 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 			return err
 		}
 		return tx.SetClosure(ctx, u, id, entry.ClosureDue, entry.PolicyRevision)
+	case "admin_transfer":
+		// 不从旧快照自动恢复管理员权限。双方版本未覆盖交接时拒绝开放服务。
+		other := entry
+		other.SubjectMAC = entry.TransferTarget
+		targetID, _, err := idx.lookup(other)
+		if err != nil {
+			return err
+		}
+		if entry.PolicyRevision < 1 || entry.TargetRevision < 1 || entry.SubjectMAC == entry.TransferTarget {
+			return errors.New("管理员交接日志无效")
+		}
+		for _, side := range []struct {
+			id, revision int64
+			admin        bool
+		}{{userID, entry.PolicyRevision, false}, {targetID, entry.TargetRevision, true}} {
+			if side.id == 0 {
+				continue
+			}
+			u, err := tx.UserByID(ctx, side.id)
+			if err != nil {
+				return err
+			}
+			if u.PolicyRevision < side.revision || u.PolicyRevision == side.revision && u.IsAdmin != side.admin {
+				return errors.New("快照与管理员交接不一致，请隔离复核双方角色")
+			}
+		}
+		return nil
 	case "account_policy":
 		// 正常启动不将未提交的管理请求当成已生效。隔离恢复不能从旧库推断最新策略，先停用再复核。
 		if entry.PolicyRevision < 1 {

@@ -342,6 +342,8 @@ func (rt *sharedRuntime) completePolicyCheckpoint(ctx context.Context, e model.P
 	if e.ActionID == "" {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	e.Status = "completed"
 	if err := rt.opts.Journal.Append(ctx, e); err != nil {
 		rt.opts.Logger.Error("账号策略完成记录待启动核对", "err", err)

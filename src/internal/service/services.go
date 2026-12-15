@@ -98,6 +98,9 @@ func NewServices(ctx context.Context, st *dao.Store, opts Options) (*Services, e
 	if opts.EmailMode == "" {
 		opts.EmailMode = config.EmailModeVerified
 	}
+	if len(opts.EmailHMACKey) < 32 {
+		return nil, errors.New("邮件验证码密钥至少需要 32 字节")
+	}
 	if opts.PrivacyKeys.Active == "" || len(opts.PrivacyKeys.Keys[opts.PrivacyKeys.Active]) < 32 {
 		return nil, errors.New("隐私密钥环缺少有效活动密钥")
 	}

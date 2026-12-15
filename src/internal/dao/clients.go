@@ -387,7 +387,7 @@ func (s *Store) ActiveConsentSummaries(ctx context.Context, userID, now int64, l
 		) AS has_active_offline
 		FROM clients p
 		LEFT JOIN consents c ON c.client_id = p.id AND c.user_id = :user_id
-		WHERE p.disabled_at IS NULL
+		WHERE p.deleted_at IS NULL AND p.disabled_at IS NULL
 		  AND ((c.scope IS NOT NULL AND c.scope <> '') OR EXISTS (
 		      SELECT 1 FROM authorization_codes ac
 		      JOIN refresh_tokens rt ON rt.code_id = ac.id

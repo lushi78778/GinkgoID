@@ -222,6 +222,9 @@ func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
 
 // DeleteUser 按外键顺序删除指定用户及其关联邮箱、令牌、授权码、同意和会话记录。
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	stmts := []string{
 		// 事件编号和请求编号也可能包含主体号，整条清除两侧可关联的审计。
 		`DELETE FROM admin_audit_events WHERE actor_subject=(SELECT subject FROM users WHERE id=:user_id) OR target_subject=(SELECT subject FROM users WHERE id=:user_id)`,
@@ -231,7 +234,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		`DELETE FROM email_challenges
 			WHERE user_id = :user_id
 			   OR session_id IN (SELECT id FROM sessions WHERE user_id = :user_id)
-			   OR address IN (SELECT address FROM user_emails WHERE user_id = :user_id)`,
+			   OR address COLLATE NOCASE IN (SELECT address FROM user_emails WHERE user_id = :user_id)`,
 		`DELETE FROM user_emails WHERE user_id = :user_id`,
 		`DELETE FROM access_tokens WHERE code_id IN (SELECT id FROM authorization_codes WHERE user_id = :user_id)`,
 		`DELETE FROM refresh_tokens WHERE code_id IN (SELECT id FROM authorization_codes WHERE user_id = :user_id)`,
