@@ -5,11 +5,13 @@ type ManagedAccount struct {
 	ClosureDue                                                 int64
 	Closing                                                    bool
 	Matches                                                    int
+	AllowedClients                                             []string
 	Owned                                                      []string
 	ClientRevision                                             string
 	Grants                                                     []UserConsentSummary
 	Subject, Username, Email                                   string
-	Admin, Demo, Protected, Disabled, TOTP                     bool
+	Policy                                                     AccountPolicy
+	Admin, Protected, Disabled, TOTP                           bool
 	Revision, Created, LastLogin, Passkeys, Recovery, Sessions int64
 }
 

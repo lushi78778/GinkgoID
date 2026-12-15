@@ -41,6 +41,8 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		return err
 	}
 	switch version {
+	case 150:
+		return s.verifyAccountSchema(ctx)
 	case 0:
 		var shape string
 		if err := s.exec.QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM pragma_table_info('users')").Scan(&shape); err != nil {
@@ -103,23 +105,43 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		}
 	}
 	_, err = s.exec.ExecContext(ctx, "SELECT placeholder FROM email_challenges LIMIT 0")
-	return err
+	if err != nil {
+		return err
+	}
+	var legacy bool
+	if err = s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE totp_enabled<>0 OR length(totp_secret)>0)").Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		return fmt.Errorf("检测到旧版 TOTP 数据，需人工核对后再迁移")
+	}
+	if _, err = s.exec.ExecContext(ctx, accountSchema150); err != nil {
+		return fmt.Errorf("升级账号模型: %w", err)
+	}
+	var broken bool
+	if err = s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return fmt.Errorf("账号迁移后存在无效外键，已中止升级")
+	}
+	return s.verifyAccountSchema(ctx)
 }
 
-// DemoClientAllowed 仅检查显式授权，空名单默认拒绝。
-func (s *Store) DemoClientAllowed(ctx context.Context, userID int64, clientID string) (bool, error) {
+// AccountClientAllowed 仅检查显式授权，空名单默认拒绝。
+func (s *Store) AccountClientAllowed(ctx context.Context, userID int64, clientID string) (bool, error) {
 	var ok bool
-	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM demo_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
+	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM account_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
 	return ok, err
 }
 
-// SetDemoClients 只接收无开发者资料、无应用和无备用凭据的专用普通账号。
-func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, now int64) error {
+// SetSharedClients 只接收无开发者资料、无应用和无备用凭据的专用普通账号。
+func (s *Store) SetSharedClients(ctx context.Context, userID int64, ids []string, now int64) error {
 	if err := s.requireWriteTx(); err != nil {
 		return err
 	}
-	res, err := s.exec.ExecContext(ctx, `UPDATE users SET is_demo=1,policy_revision=policy_revision+1
- WHERE id=?1 AND closure_due=0 AND is_admin=0 AND EXISTS(SELECT 1 FROM user_emails WHERE user_id=?1)
+	res, err := s.exec.ExecContext(ctx, `UPDATE users SET policy_id='shared',security_revision=security_revision+1,policy_revision=policy_revision+1
+ WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM account_closures WHERE user_id=?1) AND EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?1) AND role='user' AND EXISTS(SELECT 1 FROM user_emails WHERE user_id=?1)
  AND NOT EXISTS(SELECT 1 FROM developer_profiles WHERE user_id=?1)
  AND NOT EXISTS(SELECT 1 FROM client_applications WHERE applicant_id=?1)
  AND NOT EXISTS(SELECT 1 FROM login_totp WHERE user_id=?1)
@@ -136,11 +158,11 @@ func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, 
 	if n != 1 {
 		return ErrConflict
 	}
-	if _, err := s.exec.ExecContext(ctx, "DELETE FROM demo_allowed_clients WHERE user_id=?", userID); err != nil {
+	if _, err := s.exec.ExecContext(ctx, "DELETE FROM account_allowed_clients WHERE user_id=?", userID); err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := s.exec.ExecContext(ctx, "INSERT INTO demo_allowed_clients VALUES(?,?,?)", userID, id, now); err != nil {
+		if _, err := s.exec.ExecContext(ctx, "INSERT INTO account_allowed_clients VALUES(?,?,?)", userID, id, now); err != nil {
 			return err
 		}
 	}
@@ -151,7 +173,25 @@ func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, 
 // QuarantinePolicy 隔离策略过期的恢复记录。重复恢复相同版本不再变更账号。
 func (s *Store) QuarantinePolicy(ctx context.Context, id, revision, now int64) error {
 	_, err := s.exec.ExecContext(ctx, `UPDATE users SET disabled_at=coalesce(disabled_at,?1),
- protected_at=coalesce(protected_at,?1),protection_reason='备份策略过期，待人工核对',
- policy_revision=?2 WHERE id=?3 AND policy_revision<?2 AND is_admin=0`, now, revision, id)
+ security_revision=security_revision+1,policy_id=CASE WHEN policy_id='shared' THEN policy_id ELSE 'protected' END,protected_at=coalesce(protected_at,?1),protection_reason='备份策略过期，待人工核对',
+ policy_revision=?2 WHERE id=?3 AND policy_revision<?2 AND role='user'`, now, revision, id)
 	return err
+}
+
+// AllowedClients 返回账号配置的完整名单，实际签发还要复核客户端是否有效。
+func (s *Store) AllowedClients(ctx context.Context, id int64) ([]string, error) {
+	rows, err := s.exec.QueryContext(ctx, "SELECT client_id FROM account_allowed_clients WHERE user_id=? ORDER BY client_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

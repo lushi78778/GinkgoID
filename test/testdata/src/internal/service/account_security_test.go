@@ -130,7 +130,7 @@ func TestRecoveryAtomicReset(t *testing.T) {
 		return a.RecoverPassword(ctx, "owner", codes.RecoveryCodes[i], "new-owner-password-123", "recovery")
 	}
 	// 模拟密码写入未命中。恢复码消费、凭据撤销和密码变更必须一起回滚。
-	env.execTestSQL(t, `CREATE TRIGGER skip_password BEFORE UPDATE OF password_hash ON users BEGIN SELECT RAISE(IGNORE); END`)
+	env.execTestSQL(t, `CREATE TRIGGER skip_password BEFORE UPDATE OF password_hash ON user_passwords BEGIN SELECT RAISE(IGNORE); END`)
 	if err := recoverOne(0); err == nil {
 		t.Fatal("未写入密码却报告重置成功")
 	}
@@ -229,7 +229,7 @@ func TestAccountDeletionRollbackAndReservation(t *testing.T) {
 	if _, err := a.CreateUser(ctx, CreateUserInput{Username: "other", Password: "other-password-123"}); err != nil {
 		t.Fatal(err)
 	}
-	env.execTestSQL(t, `UPDATE users SET is_admin=1 WHERE username='other';
+	env.execTestSQL(t, `UPDATE users SET role='admin' WHERE username='other';
  CREATE TRIGGER skip_delete BEFORE DELETE ON users BEGIN SELECT RAISE(IGNORE); END`)
 	if err := a.DeleteUser(ctx, op); err == nil {
 		t.Fatal("主记录未删除却报告成功")
@@ -355,7 +355,7 @@ func TestProtectedAccountWrites(t *testing.T) {
 	env := newTestEnv(t, false, false)
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
 	a := env.svcs.Account
-	for _, q := range []string{"UPDATE users SET is_admin=0,protected_at=100", "UPDATE users SET protected_at=NULL,is_demo=1"} {
+	for _, q := range []string{"UPDATE users SET role='user',policy_id='protected',protected_at=100", "UPDATE users SET protected_at=NULL,policy_id='shared'"} {
 		env.execTestSQL(t, q)
 		if _, err := a.LoginMethods(ctx, session, browser); err != nil {
 			t.Fatal(err)
@@ -417,7 +417,7 @@ func TestAdminPolicyAuditRollback(t *testing.T) {
 }
 
 // 演示账号按主体配置，白名单替换后旧会话不能继续授权。
-func TestSetDemoBySubject(t *testing.T) {
+func TestSetSharedPolicyBySubject(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, false, false)
 	session, browser, rp := env.setupVerifiedAdminAndRP(t)
@@ -426,23 +426,23 @@ func TestSetDemoBySubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SetDemo(ctx, u.Subject, nil); !errors.Is(err, ErrForbidden) {
+	if err := a.SetSharedPolicy(ctx, u.Subject, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatal("不应允许管理员转演示身份")
 	}
-	env.execTestSQL(t, "UPDATE users SET is_admin=0")
-	if err := a.SetDemo(ctx, u.Subject, []string{rp.Client.ClientID}); err != nil {
+	env.execTestSQL(t, "UPDATE users SET role='user'")
+	if err := a.SetSharedPolicy(ctx, u.Subject, []string{rp.Client.ClientID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.LoginMethods(ctx, session, browser); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatal("旧会话仍有效")
 	}
-	if ok, err := env.st.DemoClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || !ok {
+	if ok, err := env.st.AccountClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || !ok {
 		t.Fatal("白名单未生效", err)
 	}
-	if err := a.SetDemo(ctx, u.Subject, nil); err != nil {
+	if err := a.SetSharedPolicy(ctx, u.Subject, nil); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := env.st.DemoClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || ok {
+	if ok, err := env.st.AccountClientAllowed(ctx, u.ID, rp.Client.ClientID); err != nil || ok {
 		t.Fatal("白名单未清空", err)
 	}
 }

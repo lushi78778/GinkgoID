@@ -35,7 +35,7 @@ func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in Flow
 		if flow.BrowserID == nil || *flow.BrowserID != browser.ID {
 			return FlowView{}, ErrFlowUnavailable
 		}
-		if err := checkDemoGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
+		if err := checkAccountGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
 			return FlowView{}, err
 		}
 		if flowNeedsReauth(flow, sess, now) {
@@ -115,7 +115,7 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 		if flowNeedsReauth(flow, sess, now) {
 			return ErrUnauthenticated
 		}
-		if err := checkDemoGrant(ctx, tx, user, client.ID, flow.Scope); err != nil {
+		if err := checkAccountGrant(ctx, tx, user, client.ID, flow.Scope); err != nil {
 			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
@@ -244,7 +244,7 @@ func (s *AuthorizationService) ListActiveConsents(ctx context.Context, credentia
 	if err != nil {
 		return nil, err
 	}
-	if user.IsDemo {
+	if !user.Policy.Personal() {
 		return nil, nil
 	}
 	items, err := s.rt.root.ListActiveUserConsents(ctx, user.ID, now)
@@ -300,7 +300,7 @@ func (s *AuthorizationService) RevokeClientConsent(ctx context.Context, in Revok
 			if err != nil {
 				return err
 			}
-			if u.IsDemo {
+			if !u.Policy.Personal() {
 				return ErrForbidden
 			}
 			user = u

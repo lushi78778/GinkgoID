@@ -215,7 +215,7 @@ func (rt *sharedRuntime) comparePassword(ctx context.Context, hash []byte, passw
 	if model.ValidatePasswordEncoding(password) != nil {
 		return ErrInvalidCredentials
 	}
-	missing := string(hash) == noPassword
+	missing := len(hash) == 0
 	if missing {
 		hash = rt.dummyHash
 	}

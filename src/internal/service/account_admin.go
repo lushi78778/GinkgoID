@@ -305,7 +305,7 @@ func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, tic
 			return err
 		}
 
-		if target.ClosureID != ticket || ticket != "" && (target.ClosureDue > now || target.IsAdmin || (target.IsDemo || target.ProtectedAt != nil) && !strings.HasPrefix(ticket, "admin-")) {
+		if target.ClosureID != ticket || ticket != "" && (target.ClosureDue > now || target.IsAdmin || (!target.Policy.CanEditIdentity()) && !strings.HasPrefix(ticket, "admin-")) {
 			return ErrForbidden
 		}
 		if ticket != "" {
@@ -422,7 +422,7 @@ func (s *AccountService) checkPromotion(ctx context.Context, tx *dao.Store, toUs
 	if err != nil {
 		return err
 	}
-	if len(links) > 0 || string(auth.PasswordHash) == noPassword {
+	if len(links) > 0 || len(auth.PasswordHash) == 0 {
 		return ErrInvalidInput
 	}
 	return nil

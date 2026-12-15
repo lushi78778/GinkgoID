@@ -191,7 +191,7 @@ func (s *AccountService) registerExternal(ctx context.Context, in LoginInput, f 
 	if q.Password == "" && rt.opts.SendMail == nil {
 		return ErrMailerUnavailable
 	}
-	hash := []byte(noPassword)
+	var hash []byte
 	if q.Password != "" {
 		if model.ValidatePassword(q.Password) != nil {
 			return ErrInvalidInput
@@ -266,7 +266,6 @@ func (s *AccountService) registerExternal(ctx context.Context, in LoginInput, f 
 var ErrExternalConflict = errors.New("请先登录已有账号并在账户页绑定")
 
 // 未设置本地密码的显式标记，沿用非空 BLOB 列。密码校验始终拒绝此标记。
-const noPassword = "!external"
 
 // ExternalLinks 查询本人的绑定关系和首次设置密码状态。
 func (s *AccountService) ExternalLinks(ctx context.Context, session, browser string) ([]model.ExternalIdentity, bool, error) {
@@ -281,7 +280,7 @@ func (s *AccountService) ExternalLinks(ctx context.Context, session, browser str
 		if err != nil {
 			return err
 		}
-		first = string(auth.PasswordHash) == noPassword
+		first = len(auth.PasswordHash) == 0
 		links, err = tx.ExternalLinks(ctx, u.ID)
 		return err
 	})
@@ -306,7 +305,7 @@ func (s *AccountService) changeExternal(ctx context.Context, in LoginInput, x mo
 	if err != nil {
 		return err
 	}
-	if string(auth.PasswordHash) == noPassword {
+	if len(auth.PasswordHash) == 0 {
 		return ErrForbidden
 	}
 	if password != "" || !recentPasskey(sess, rt.nowUnix()) {
@@ -379,7 +378,7 @@ func (s *AccountService) SendFirstPassword(ctx context.Context, in LoginInput) (
 		return "", ErrForbidden
 	}
 	auth, err := rt.root.UserAuthByID(ctx, u.ID)
-	if err != nil || string(auth.PasswordHash) != noPassword {
+	if err != nil || len(auth.PasswordHash) != 0 {
 		return "", ErrForbidden
 	}
 	if rt.opts.SendMail == nil {
@@ -441,7 +440,7 @@ func (s *AccountService) SetFirstPassword(ctx context.Context, in LoginInput, ha
 			return ErrForbidden
 		}
 		auth, err := tx.UserAuthByID(ctx, u.ID)
-		if err != nil || string(auth.PasswordHash) != noPassword {
+		if err != nil || len(auth.PasswordHash) != 0 {
 			return ErrForbidden
 		}
 		email, err := tx.UserEmailByUserID(ctx, u.ID)

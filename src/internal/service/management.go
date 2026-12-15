@@ -33,6 +33,12 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 				return err
 			}
 			out[0].ClosureDue = u.ClosureDue
+			if u.Policy.Shared() {
+				out[0].AllowedClients, e = tx.AllowedClients(ctx, u.ID)
+				if e != nil {
+					return e
+				}
+			}
 			out[0].Owned, out[0].ClientRevision, e = ownedClientSnapshot(ctx, tx, u.ID)
 			if e != nil {
 				return e
@@ -195,7 +201,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 					return err
 				}
 			case "unprotect":
-				if u.IsDemo || u.ProtectedAt == nil {
+				if u.Policy != model.PolicyProtected {
 					return ErrForbidden
 				}
 			case "disable":
@@ -281,8 +287,8 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	return nil
 }
 
-// SetDemo 按主体配置专用体验身份并整体替换白名单。禁止将共享身份直接转换回个人账号。
-func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) error {
+// SetSharedPolicy 按主体配置专用体验身份并整体替换白名单。禁止将共享身份直接转换回个人账号。
+func (s *AccountService) SetSharedPolicy(ctx context.Context, sub string, ids []string) error {
 	if sub == "" || len(ids) > 64 {
 		return ErrInvalidInput
 	}
@@ -309,13 +315,13 @@ func (s *AccountService) SetDemo(ctx context.Context, sub string, ids []string) 
 				return ErrClientDisabled
 			}
 		}
-		if err := tx.SetDemoClients(ctx, u.ID, ids, now); err != nil {
+		if err := tx.SetSharedClients(ctx, u.ID, ids, now); err != nil {
 			return err
 		}
 		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
-		if err := tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-demo", Reason: "更新演示应用白名单", At: now}); err != nil {
+		if err := tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-shared", Reason: "更新共享账号应用白名单", At: now}); err != nil {
 			return err
 		}
 		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, event, now)

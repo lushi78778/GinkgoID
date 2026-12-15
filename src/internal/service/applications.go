@@ -42,7 +42,7 @@ func (s *ApplicationService) ListMine(ctx context.Context, session, browser stri
 	if err != nil {
 		return nil, err
 	}
-	if user.IsDemo {
+	if !user.Policy.Personal() {
 		return nil, ErrForbidden
 	}
 	return s.rt.root.ListClientApplications(ctx, &user.ID)

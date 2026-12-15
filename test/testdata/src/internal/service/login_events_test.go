@@ -57,7 +57,7 @@ func TestLoginEventPrivacyAndRetention(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatal("过期成功仍可见", err)
 	}
-	e.execTestSQL(t, "UPDATE users SET is_admin=0")
+	e.execTestSQL(t, "UPDATE users SET role='user'")
 	if err := a.DeleteUser(ctx, DeleteUserInput{Subject: user.Subject, RequestID: "test-closure"}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAuthReviewRequiresAdminAndAudit(t *testing.T) {
 	if rows, err := a.ReviewAuthEvents(ctx, actor, pw, filter); err == nil || len(rows) != 0 {
 		t.Fatal("审计失败仍返回数据")
 	}
-	e.execTestSQL(t, "UPDATE users SET is_admin=0")
+	e.execTestSQL(t, "UPDATE users SET role='user'")
 	if _, err := a.ReviewAuthEvents(ctx, actor, pw, filter); !errors.Is(err, ErrForbidden) {
 		t.Fatal("普通用户查阅", err)
 	}

@@ -42,17 +42,30 @@ func (s *Store) ConsumeClosureCode(ctx context.Context, id int64, mac [32]byte, 
 
 // SetClosure 以策略版本防止旧申请覆盖新状态，恢复时允许跳过中间版本。
 func (s *Store) SetClosure(ctx context.Context, u model.User, id string, due, revision int64) error {
-	res, err := s.exec.ExecContext(ctx, `UPDATE users SET closure_id=?,closure_due=?,policy_revision=? WHERE id=? AND policy_revision=?`, id, due, revision, u.ID, u.PolicyRevision)
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
+	if (id == "") != (due == 0) {
+		return ErrConflict
+	}
+	res, err := s.exec.ExecContext(ctx, `UPDATE users SET security_revision=security_revision+1,policy_revision=? WHERE id=? AND role='user' AND policy_revision=?`, revision, u.ID, u.PolicyRevision)
 	if err != nil {
 		return err
 	}
-	_, err = expectSingleRow(res)
+	if _, err = expectSingleRow(res); err != nil {
+		return err
+	}
+	if due == 0 {
+		_, err = s.exec.ExecContext(ctx, "DELETE FROM account_closures WHERE user_id=?", u.ID)
+	} else {
+		_, err = s.exec.ExecContext(ctx, `INSERT INTO account_closures VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET closure_id=excluded.closure_id,closure_due=excluded.closure_due`, u.ID, id, due)
+	}
 	return err
 }
 
 // DueClosures 仅选取一批候选，释放读游标后由每个写事务复核申请编号。
 func (s *Store) DueClosures(ctx context.Context, now, afterDue, afterID int64) ([]model.User, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT subject,closure_id,closure_due,id FROM users WHERE closure_due>0 AND closure_due<=? AND (closure_due,id)>(?,?) ORDER BY closure_due,id LIMIT 32`, now, afterDue, afterID)
+	rows, err := s.exec.QueryContext(ctx, `SELECT subject,closure_id,closure_due,id FROM account_closures JOIN users ON users.id=user_id WHERE closure_due<=? AND (closure_due,user_id)>(?,?) ORDER BY closure_due,user_id LIMIT 32`, now, afterDue, afterID)
 	if err != nil {
 		return nil, err
 	}

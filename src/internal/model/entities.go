@@ -67,7 +67,7 @@ const (
 type User struct {
 	ClosureID       string
 	ClosureDue      int64
-	IsDemo          bool
+	Policy          AccountPolicy
 	ProtectedAt     *int64
 	PolicyRevision  int64
 	ID              int64
@@ -82,8 +82,8 @@ type User struct {
 	CreatedAt       int64
 }
 
-// AccountProtected 统一判断演示身份、注销冷静期和显式保护，禁用状态另行检查。
-func (u User) AccountProtected() bool { return u.ClosureDue != 0 || u.IsDemo || u.ProtectedAt != nil }
+// AccountProtected 统一判断共享身份、注销冷静期和显式保护，禁用状态另行检查。
+func (u User) AccountProtected() bool { return u.ClosureDue != 0 || !u.Policy.CanEditIdentity() }
 
 // UserIdentity 表示用于备份恢复重放匹配 subject_mac 的最小账户标识。
 type UserIdentity struct {

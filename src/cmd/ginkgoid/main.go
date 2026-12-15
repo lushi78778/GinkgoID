@@ -509,9 +509,9 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		_, _ = fmt.Fprintln(stdout, "已撤销该用户全部会话及派生凭据。")
 		return nil
 
-	case "set-demo":
-		fs := flag.NewFlagSet("user set-demo", flag.ContinueOnError)
-		sub := fs.String("subject", "", "专用演示账号编号")
+	case "set-shared":
+		fs := flag.NewFlagSet("user set-shared", flag.ContinueOnError)
+		sub := fs.String("subject", "", "专用共享账号编号")
 		clients := fs.String("clients", "", "以逗号分隔的完整白名单，留空拒绝全部 RP")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -528,7 +528,7 @@ func runUserCLI(ctx context.Context, args []string, lookup func(string) (string,
 		if *clients != "" {
 			ids = strings.Split(*clients, ",")
 		}
-		return svcs.Account.SetDemo(ctx, *sub, ids)
+		return svcs.Account.SetSharedPolicy(ctx, *sub, ids)
 	case "disable":
 		fs := flag.NewFlagSet("user disable", flag.ContinueOnError)
 		username := fs.String("username", "", "用户名")

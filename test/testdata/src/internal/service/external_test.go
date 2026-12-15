@@ -193,11 +193,7 @@ func TestExternalLifecycle(t *testing.T) {
 	if err != nil || res4.Subject == res.Subject || res4.Username == res.Username {
 		t.Fatal("补验证及重名注册", err)
 	}
-	e.execTestSQL(t, "UPDATE users SET is_demo=1 WHERE username LIKE 'gid_%'")
-	if _, err := finish(next("gitee", false), ""); !errors.Is(err, ErrForbidden) {
-		t.Fatal("演示账号登录", err)
-	}
-	e.execTestSQL(t, "UPDATE users SET is_demo=0,closure_id='pending',closure_due=1700000030 WHERE username LIKE 'gid_%'")
+	e.execTestSQL(t, "INSERT INTO account_closures SELECT id,'pending'||id,1700000030 FROM users WHERE username LIKE 'gid_%'")
 	restricted, err := finish(next("gitee", false), "")
 	if err != nil || !restricted.Closing || !restricted.SetupOnly {
 		t.Fatal("注销冷静期登录", err)
@@ -205,6 +201,11 @@ func TestExternalLifecycle(t *testing.T) {
 	e.clock.Advance(time.Minute)
 	if _, err := finish(next("gitee", false), ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("到期仍允许登录", err)
+	}
+	e.execTestSQL(t, "DELETE FROM account_closures")
+	e.execTestSQL(t, "UPDATE users SET policy_id='shared' WHERE username LIKE 'gid_%'")
+	if _, err := finish(next("gitee", false), ""); !errors.Is(err, ErrForbidden) {
+		t.Fatal("演示账号登录", err)
 	}
 	stale = begin("gitee", false)
 	e.clock.Advance(6 * time.Minute)

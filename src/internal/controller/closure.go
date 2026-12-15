@@ -33,7 +33,7 @@ func (h *Handler) AccountClosure(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, 409, "conflict", "请先处理未完成的开发者认证、接入申请和名下应用，必要时联系管理员。")
 		return
 	case errors.Is(err, service.ErrForbidden):
-		h.renderLocalError(w, 403, "forbidden", "管理员、演示账号和受保护账号无法自主注销。")
+		h.renderLocalError(w, 403, "forbidden", "管理员、共享账号和受保护账号无法自主注销。")
 		return
 	case err != nil:
 		h.renderLocalError(w, 500, "server_error", "暂时无法查看注销状态")

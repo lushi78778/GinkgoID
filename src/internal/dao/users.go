@@ -12,25 +12,41 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
-// CreateUser 插入含密码摘要的账户并返回内部 ID，用户名或 subject 冲突时返回 ErrConflict。
+// CreateUser 原子写入身份、协议及可选的密码凭据并返回内部 ID，用户名或 subject 冲突时返回 ErrConflict。
 func (s *Store) CreateUser(ctx context.Context, user model.User) (int64, error) {
-	const q = `INSERT INTO users(subject, username, password_hash, is_admin, terms_version, terms_accepted_at, created_at)
-		VALUES (:subject, :username, :password_hash, :is_admin, :terms_version, :terms_accepted_at, :now) RETURNING id`
 	var id int64
-	err := s.exec.QueryRowContext(ctx, q,
-		sql.Named("subject", user.Subject),
-		sql.Named("username", user.Username),
-		sql.Named("password_hash", user.PasswordHash),
-		sql.Named("is_admin", boolToInt(user.IsAdmin)),
-		sql.Named("terms_version", user.TermsVersion),
-		sql.Named("terms_accepted_at", user.TermsAcceptedAt),
-		sql.Named("now", user.CreatedAt),
-	).Scan(&id)
+	if s.tx == nil {
+		err := s.WithTx(ctx, func(tx *Store) error {
+			var err error
+			id, err = tx.CreateUser(ctx, user)
+			return err
+		})
+		if err != nil {
+			return 0, err
+		}
+		return id, nil
+	}
+	if err := s.requireWriteTx(); err != nil {
+		return 0, err
+	}
+	role := "user"
+	if user.IsAdmin {
+		role = "admin"
+	}
+	err := s.exec.QueryRowContext(ctx, `INSERT INTO users(subject,username,role,created_at) VALUES(?,?,?,?) RETURNING id`, user.Subject, user.Username, role, user.CreatedAt).Scan(&id)
 	if isUniqueConstraintErr(err) {
 		return 0, ErrConflict
 	}
 	if err != nil {
 		return 0, fmt.Errorf("插入用户: %w", err)
+	}
+	if _, err = s.exec.ExecContext(ctx, "INSERT INTO user_terms VALUES(?,?,?)", id, user.TermsVersion, user.TermsAcceptedAt); err != nil {
+		return 0, err
+	}
+	if len(user.PasswordHash) > 0 {
+		if _, err = s.exec.ExecContext(ctx, "INSERT INTO user_passwords VALUES(?,?)", id, user.PasswordHash); err != nil {
+			return 0, err
+		}
 	}
 	return id, nil
 }
@@ -72,12 +88,12 @@ func (s *Store) ReserveUsername(ctx context.Context, keyVersion string, username
 
 // UserByUsername 按规范化用户名读取认证字段，未找到返回 ErrNotFound。
 func (s *Store) UserByUsername(ctx context.Context, username string) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, is_demo, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM users WHERE username = :username`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, (SELECT password_hash FROM user_passwords WHERE user_id=account_state.id), is_admin, policy_id, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM account_state WHERE username = :username`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("username", username)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.IsDemo, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.Policy, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -92,12 +108,12 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (model.User
 
 // UserByID 按内部 ID 读取账户公开字段与当前角色（不含密码摘要），未找到返回 ErrNotFound。
 func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, is_demo, protected_at, policy_revision, closure_id, closure_due, disabled_at, created_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, policy_id, protected_at, policy_revision, closure_id, closure_due, disabled_at, created_at FROM account_state WHERE id = :id`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.IsDemo, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled, &u.CreatedAt,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.Policy, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled, &u.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -112,12 +128,12 @@ func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
 
 // UserAuthByID 按内部 ID 读取含密码摘要的账户记录，仅用于当前密码校验路径。
 func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, password_hash, is_admin, is_demo, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM users WHERE id = :id`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, (SELECT password_hash FROM user_passwords WHERE user_id=account_state.id), is_admin, policy_id, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM account_state WHERE id = :id`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.IsDemo, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.Policy, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -132,12 +148,12 @@ func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) 
 
 // UserBySubject 按不可变公开 subject 读取账户状态，未找到返回 ErrNotFound。
 func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, error) {
-	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, is_demo, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM users WHERE subject = :subject`
+	const q = `SELECT id, subject, COALESCE(legacy_subject, subject), username, is_admin, policy_id, protected_at, policy_revision, closure_id, closure_due, disabled_at FROM account_state WHERE subject = :subject`
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("subject", subject)).Scan(
-		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.IsDemo, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
+		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.Policy, &u.ProtectedAt, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
@@ -175,7 +191,7 @@ func (s *Store) ListUserIdentities(ctx context.Context) ([]model.UserIdentity, e
 
 // UpdateUserPassword 更新指定用户的密码摘要，必须恰好写入一行，避免空更新后继续撤销凭据。
 func (s *Store) UpdateUserPassword(ctx context.Context, id int64, passwordHash []byte) (int64, error) {
-	const q = `UPDATE users SET password_hash = :password_hash WHERE id = :id`
+	const q = `INSERT INTO user_passwords SELECT id,:password_hash FROM users WHERE id=:id ON CONFLICT(user_id) DO UPDATE SET password_hash=excluded.password_hash`
 	res, err := s.exec.ExecContext(ctx, q, sql.Named("password_hash", passwordHash), sql.Named("id", id))
 	if err != nil {
 		return 0, fmt.Errorf("更新用户密码摘要: %w", err)
@@ -202,7 +218,9 @@ func (s *Store) UpdateUsername(ctx context.Context, id int64, currentUsername, n
 
 // SetUserAdmin 更新指定用户的管理员角色标记，用于同一事务内的管理员权限交接。
 func (s *Store) SetUserAdmin(ctx context.Context, id int64, isAdmin bool) (int64, error) {
-	const q = `UPDATE users SET is_admin = :is_admin WHERE id = :id AND disabled_at IS NULL`
+	const q = `UPDATE users SET security_revision=security_revision+1,role=CASE :is_admin WHEN 1 THEN 'admin' ELSE 'user' END
+ WHERE id=:id AND disabled_at IS NULL AND policy_id='standard'
+ AND NOT EXISTS(SELECT 1 FROM account_closures WHERE user_id=:id)`
 	res, err := s.exec.ExecContext(ctx, q, sql.Named("is_admin", boolToInt(isAdmin)), sql.Named("id", id))
 	if err != nil {
 		return 0, fmt.Errorf("更新管理员角色: %w", err)
@@ -212,7 +230,7 @@ func (s *Store) SetUserAdmin(ctx context.Context, id int64, isAdmin bool) (int64
 
 // DisableUser 标记尚未停用的用户为停用状态，返回受影响行数。
 func (s *Store) DisableUser(ctx context.Context, id, now int64) (int64, error) {
-	const q = `UPDATE users SET disabled_at = :now, policy_revision = policy_revision + 1 WHERE id = :id AND disabled_at IS NULL`
+	const q = `UPDATE users SET security_revision=security_revision+1,disabled_at = :now, policy_revision = policy_revision + 1 WHERE id = :id AND disabled_at IS NULL`
 	res, err := s.exec.ExecContext(ctx, q, sql.Named("now", now), sql.Named("id", id))
 	if err != nil {
 		return 0, fmt.Errorf("停用用户: %w", err)
@@ -260,7 +278,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 // AdminExists 查询当前是否存在管理员账户，用于初始化事务防重。
 func (s *Store) AdminExists(ctx context.Context) (bool, error) {
 	var exists int
-	if err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE is_admin = 1)`).Scan(&exists); err != nil {
+	if err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE role='admin')`).Scan(&exists); err != nil {
 		return false, fmt.Errorf("检查管理员是否存在: %w", err)
 	}
 	return exists == 1, nil
@@ -269,7 +287,7 @@ func (s *Store) AdminExists(ctx context.Context) (bool, error) {
 // ActiveAdminCount 统计当前未停用的管理员账户数量，用于最后一位管理员保护。
 func (s *Store) ActiveAdminCount(ctx context.Context) (int64, error) {
 	var count int64
-	if err := s.exec.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1 AND disabled_at IS NULL`).Scan(&count); err != nil {
+	if err := s.exec.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role='admin' AND disabled_at IS NULL`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("统计启用管理员数量: %w", err)
 	}
 	return count, nil
@@ -327,8 +345,8 @@ func (s *Store) IncrementBrowserGeneration(ctx context.Context, id, expectedGen 
 
 // InsertSession 写入新会话并返回内部会话 ID。
 func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64, error) {
-	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at, admin_verified_at)
-		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at, :verified) RETURNING id`
+	const q = `INSERT INTO sessions(session_hash, user_id, browser_id, setup_only, auth_time, expires_at, admin_verified_at,security_revision)
+		VALUES (:hash, :user_id, :browser_id, :setup_only, :auth_time, :expires_at, :verified,(SELECT security_revision FROM users WHERE id=:user_id)) RETURNING id`
 	var id int64
 	err := s.exec.QueryRowContext(ctx, q,
 		sql.Named("hash", session.SessionHash[:]),
@@ -350,7 +368,7 @@ func (s *Store) InsertSession(ctx context.Context, session model.Session) (int64
 // SessionByHash 读取会话状态（包含已撤销或已过期记录），未找到返回 ErrNotFound。
 func (s *Store) SessionByHash(ctx context.Context, hash [32]byte) (model.Session, error) {
 	const q = `SELECT id, user_id, browser_id, setup_only, auth_time, expires_at, revoked_at, admin_verified_at
-		FROM sessions WHERE session_hash = :hash`
+		FROM sessions WHERE session_hash = :hash AND security_revision=(SELECT security_revision FROM users WHERE id=sessions.user_id)`
 	var sess model.Session
 	var setupOnly int
 	var revoked sql.NullInt64
@@ -376,7 +394,7 @@ func (s *Store) RenewSession(ctx context.Context, id, now, expiresAt, renewBefor
 		WHERE id = :id AND expires_at < :renew_before
 		  AND expires_at > :now AND revoked_at IS NULL AND setup_only = 0
 		  AND EXISTS (
-		      SELECT 1 FROM users WHERE id = sessions.user_id AND is_admin = 0 AND disabled_at IS NULL
+		      SELECT 1 FROM users WHERE id = sessions.user_id AND role='user' AND users.security_revision=sessions.security_revision AND disabled_at IS NULL
 		  )`
 	res, err := s.exec.ExecContext(ctx, q,
 		sql.Named("expires_at", expiresAt),

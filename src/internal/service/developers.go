@@ -58,7 +58,7 @@ func (s *ApplicationService) SubmitDeveloper(ctx context.Context, session, brows
 		if err != nil {
 			return err
 		}
-		if user.IsDemo {
+		if !user.Policy.Personal() {
 			return ErrForbidden
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, nil); err != nil {
@@ -133,7 +133,7 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 }
 
 func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *dao.Store, user model.User) error {
-	if user.IsDemo {
+	if !user.Policy.Personal() {
 		return ErrForbidden
 	}
 

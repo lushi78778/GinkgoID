@@ -61,7 +61,7 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 	}
 	var events []loginRow
 	var next string
-	if !sess.IsDemo {
+	if sess.Policy.Personal() {
 		q, err := parseSingleQuery(r)
 		if err != nil {
 			h.renderLocalError(w, 400, "invalid_request", "查询参数无效")
@@ -102,7 +102,7 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"Title":      "我的账户",
 		"Username":   sess.Username,
 		"Subject":    sess.Subject,
-		"IsAdmin":    sess.IsAdmin, "Demo": sess.IsDemo, "Protected": sess.Protected,
+		"IsAdmin":    sess.IsAdmin, "Policy": sess.Policy, "Protected": sess.Protected,
 		"Email":      emailView,
 		"CreatedAt":  localTime(createdAt),
 		"LatestAt":   localTime(activity.Latest.At),

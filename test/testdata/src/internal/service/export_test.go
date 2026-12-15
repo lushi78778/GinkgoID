@@ -57,11 +57,11 @@ func TestDataExports(t *testing.T) {
 			t.Fatal("不应导出凭据", f.Name)
 		}
 	}
-	env.execTestSQL(t, "UPDATE users SET is_admin=0")
+	env.execTestSQL(t, "UPDATE users SET role='user'")
 	if _, err := export(true); !errors.Is(err, ErrForbidden) {
 		t.Fatal("普通用户越权导出", err)
 	}
-	env.execTestSQL(t, "UPDATE users SET is_demo=1")
+	env.execTestSQL(t, "UPDATE users SET policy_id='shared'")
 	if _, err := export(false); !errors.Is(err, ErrForbidden) {
 		t.Fatal("演示账号导出", err)
 	}
@@ -73,8 +73,8 @@ func TestExportLimitAndDisconnect(t *testing.T) {
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
 	a := env.svcs.Account
 	env.execTestSQL(t, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<500)
- INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at)
- SELECT printf('%06d',70000+i),'sample'||i,X'01','v1',1,1 FROM ids`)
+ INSERT INTO users(subject,username,created_at)
+ SELECT printf('%06d',70000+i),'sample'||i,1 FROM ids`)
 	export := func(state string) (*ExportFile, error) {
 		return a.ExportData(ctx, session, browser, "owner-password-123", true, "", state)
 	}

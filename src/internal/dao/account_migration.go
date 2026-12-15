@@ -1,0 +1,53 @@
+package dao
+
+import "context"
+
+// 保留 users 主键及其所有引用。旧版外部身份占位值不构成密码凭据。
+// 迁移和版本写入均由 Initialize 的同一写事务提交。
+const accountSchema150 = `
+CREATE TABLE user_passwords(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,password_hash BLOB NOT NULL CHECK(length(password_hash)>0)) STRICT;
+INSERT INTO user_passwords SELECT id,password_hash FROM users WHERE password_hash<>CAST('!external' AS BLOB);
+CREATE TABLE user_terms(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,terms_version TEXT NOT NULL,terms_accepted_at INTEGER NOT NULL) STRICT;
+INSERT INTO user_terms SELECT id,terms_version,terms_accepted_at FROM users;
+CREATE TABLE account_closures(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,closure_id TEXT NOT NULL UNIQUE CHECK(closure_id<>''),closure_due INTEGER NOT NULL CHECK(closure_due>0)) STRICT;
+INSERT INTO account_closures SELECT id,closure_id,closure_due FROM users WHERE closure_due>0;
+DROP INDEX closure_deadline;
+CREATE INDEX closure_deadline ON account_closures(closure_due,user_id);
+ALTER TABLE demo_allowed_clients RENAME TO account_allowed_clients;
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin'));
+ALTER TABLE users ADD COLUMN policy_id TEXT NOT NULL DEFAULT 'standard' CHECK(policy_id IN ('standard','protected','shared') AND (role='user' OR policy_id='standard'));
+UPDATE users SET role=CASE WHEN is_admin THEN 'admin' ELSE 'user' END,
+ policy_id=CASE WHEN is_demo THEN 'shared' WHEN protected_at IS NOT NULL THEN 'protected' ELSE 'standard' END;
+ALTER TABLE users DROP COLUMN closure_due;
+ALTER TABLE users DROP COLUMN closure_id;
+ALTER TABLE users DROP COLUMN is_demo;
+ALTER TABLE users DROP COLUMN is_admin;
+ALTER TABLE users DROP COLUMN password_hash;
+ALTER TABLE users DROP COLUMN terms_version;
+ALTER TABLE users DROP COLUMN terms_accepted_at;
+ALTER TABLE users DROP COLUMN totp_enabled;
+ALTER TABLE users DROP COLUMN totp_secret;
+ALTER TABLE users ADD COLUMN security_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN security_revision INTEGER NOT NULL DEFAULT 0;
+-- 密码首次设置和替换都使现存会话过期，注册时还没有会话。
+CREATE TRIGGER password_created AFTER INSERT ON user_passwords WHEN EXISTS(SELECT 1 FROM sessions WHERE user_id=NEW.user_id)
+ BEGIN UPDATE users SET security_revision=security_revision+1 WHERE id=NEW.user_id; END;
+CREATE TRIGGER password_changed AFTER UPDATE OF password_hash ON user_passwords
+ BEGIN UPDATE users SET security_revision=security_revision+1 WHERE id=NEW.user_id; END;
+CREATE TRIGGER password_removed AFTER DELETE ON user_passwords
+ BEGIN UPDATE users SET security_revision=security_revision+1 WHERE id=OLD.user_id; END;
+CREATE TRIGGER shared_permanent BEFORE UPDATE OF policy_id ON users WHEN OLD.policy_id='shared' AND NEW.policy_id<>'shared'
+ BEGIN SELECT RAISE(ABORT,'shared account is permanent'); END;
+CREATE VIEW account_state AS SELECT u.*,u.role='admin' AS is_admin,coalesce(c.closure_id,'') AS closure_id,coalesce(c.closure_due,0) AS closure_due
+ FROM users u LEFT JOIN account_closures c ON c.user_id=u.id;
+-- 离线令牌可以超过浏览器会话有效期，只校验安全版本和账号状态。
+CREATE VIEW grant_sessions AS SELECT s.id,s.user_id FROM sessions s JOIN users u ON u.id=s.user_id
+ WHERE u.security_revision=s.security_revision AND u.disabled_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM account_closures WHERE user_id=u.id);
+PRAGMA user_version=150;`
+
+func (s *Store) verifyAccountSchema(ctx context.Context) error {
+	_, err := s.exec.ExecContext(ctx, `SELECT g.id,u.role,u.policy_id,u.security_revision,u.closure_due,p.password_hash,t.terms_version,a.client_id,s.security_revision,e.placeholder
+ FROM grant_sessions g,account_state u,user_passwords p,user_terms t,account_allowed_clients a,sessions s,email_challenges e LIMIT 0`)
+	return err
+}

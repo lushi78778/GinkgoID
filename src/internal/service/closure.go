@@ -35,7 +35,7 @@ func (s *AccountService) closureUser(ctx context.Context, session, browser strin
 	if err != nil {
 		return model.User{}, 0, err
 	}
-	if u.IsAdmin || u.IsDemo || u.ProtectedAt != nil {
+	if u.IsAdmin || !u.Policy.CanEditIdentity() {
 		return model.User{}, 0, ErrForbidden
 	}
 	if u.ClosureDue == 0 {
@@ -73,7 +73,7 @@ func (s *AccountService) VerifyClosureIdentity(ctx context.Context, session, bro
 	if err != nil {
 		return "", 0, err
 	}
-	if u.IsAdmin || u.IsDemo || u.ProtectedAt != nil {
+	if u.IsAdmin || !u.Policy.CanEditIdentity() {
 		return "", 0, ErrForbidden
 	}
 	if err = rt.checkRateLimit(ctx, "closure-identity", rt.accountRateKey(u.Subject), 5, 600); err != nil {
@@ -178,7 +178,7 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser, 
 		if err != nil {
 			return err
 		}
-		if fresh.Subject != u.Subject || fresh.ID != u.ID || fresh.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || now >= expires {
+		if fresh.Subject != u.Subject || fresh.ID != u.ID || fresh.IsAdmin || !fresh.Policy.CanEditIdentity() || now >= expires {
 			return ErrForbidden
 		}
 		addr, err := tx.UserEmailByUserID(ctx, fresh.ID)
@@ -234,7 +234,7 @@ func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, pr
 		if err != nil {
 			return err
 		}
-		if current.Subject != u.Subject || current.IsAdmin || current.IsDemo || current.ProtectedAt != nil || cancel != (current.ClosureDue != 0) {
+		if current.Subject != u.Subject || current.IsAdmin || !current.Policy.CanEditIdentity() || cancel != (current.ClosureDue != 0) {
 			return ErrForbidden
 		}
 		if !cancel {

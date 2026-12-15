@@ -100,7 +100,7 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 	if err != nil {
 		return nil, err
 	}
-	if u.IsDemo || admin && !u.IsAdmin {
+	if !u.Policy.Personal() || admin && !u.IsAdmin {
 		return nil, ErrForbidden
 	}
 	if len(q) > 320 {
@@ -136,7 +136,7 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 		if password == "" && !recentPasskey(active, now) {
 			return ErrInvalidCredentials
 		}
-		if current.Subject != u.Subject || current.IsDemo {
+		if current.Subject != u.Subject || !current.Policy.Personal() {
 			return ErrForbidden
 		}
 		if admin {
@@ -220,12 +220,12 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 	if admin {
 		buf.WriteString("\xef\xbb\xbf")
 		w := csv.NewWriter(&buf)
-		if err := w.Write([]string{"账号编号", "用户名", "脱敏邮箱", "管理员", "演示", "已禁用", "注销中", "受保护", "注册时间", "最近登录", "TOTP", "通行密钥"}); err != nil {
+		if err := w.Write([]string{"账号编号", "用户名", "脱敏邮箱", "管理员", "账号策略", "已禁用", "注销中", "受保护", "注册时间", "最近登录", "TOTP", "通行密钥"}); err != nil {
 			return nil, err
 		}
 		for _, r := range users {
 			b := strconv.FormatBool
-			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), b(r.Demo), b(r.Disabled), b(r.Closing), b(r.Protected), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
+			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), string(r.Policy), b(r.Disabled), b(r.Closing), b(r.Protected), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
 				return nil, err
 			}
 		}
@@ -273,7 +273,7 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 		if password == "" && !recentPasskey(active, now) {
 			return ErrInvalidCredentials
 		}
-		if current.IsDemo || current.Subject != u.Subject || admin && !current.IsAdmin {
+		if !current.Policy.Personal() || current.Subject != u.Subject || admin && !current.IsAdmin {
 			return ErrForbidden
 		}
 		action := "personal-archive"

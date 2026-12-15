@@ -236,7 +236,7 @@ func TestOIDCCodeAndIdleExpiry(t *testing.T) {
 func TestDemoGrantBoundary(t *testing.T) {
 	ctx := context.Background()
 	env, in, session, browser := offlineCode(t)
-	env.execTestSQL(t, "UPDATE users SET is_admin=0,is_demo=1")
+	env.execTestSQL(t, "UPDATE users SET role='user',policy_id='shared'")
 	req := AuthorizationInput{ResponseType: "code", ClientID: in.ClientID, RedirectURI: in.RedirectURI, Scope: "openid profile", Nonce: "n", State: "valid", CodeChallengeMethod: "S256", CodeChallenge: oidc.ComputeS256Challenge(in.CodeVerifier), SessionCredential: session, BrowserCredential: browser, Prompt: "consent"}
 	start := func() AuthorizationStep {
 		t.Helper()
@@ -249,7 +249,7 @@ func TestDemoGrantBoundary(t *testing.T) {
 	if start().ErrorCode != "access_denied" {
 		t.Fatal("空名单未拒绝")
 	}
-	env.execTestSQL(t, "INSERT INTO demo_allowed_clients SELECT users.id,clients.id,1 FROM users,clients")
+	env.execTestSQL(t, "INSERT INTO account_allowed_clients SELECT users.id,clients.id,1 FROM users,clients")
 	if step := start(); step.ErrorCode != "" || step.Tx == "" {
 		t.Fatal("演示站未进入同意流程")
 	}

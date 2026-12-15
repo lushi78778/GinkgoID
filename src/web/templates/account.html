@@ -4,7 +4,7 @@
     <div class="profile">
       <svg viewBox="0 0 64 64" width="68" height="68" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="#e4efe9"/><circle cx="32" cy="24" r="11" fill="currentColor"/><path fill="currentColor" d="M10 54a23 20 0 0 1 44 0A32 32 0 0 1 10 54"/></svg>
       <div><h1 class="page-title">{{.Username}}</h1>
-      <p class="muted">{{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}} · {{.Subject}}</p></div>
+      <p class="muted">{{if .Policy.Shared}}共享账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}} · {{.Subject}}</p></div>
     </div>
     <nav class="account-links" aria-label="账户页面导航">
       <a href="#account-security">账号安全</a>
@@ -27,7 +27,7 @@
   <div class="settings">
   <section class="panel space-y-3" aria-labelledby="account-security">
     <h2 class="section-title" id="account-security">账号安全</h2>
-    {{if .Protected}}<p role="status">{{if .Demo}}演示账号仅供体验，无法修改资料或安全设置。{{else}}管理员已开启账号保护，如需修改请联系管理员。{{end}}</p>{{else}}
+    {{if .Protected}}<p role="status">{{if .Policy.Shared}}共享账号仅供体验，无法修改资料或安全设置。{{else}}管理员已开启账号保护，如需修改请联系管理员。{{end}}</p>{{else}}
     <div class="settings-list">
       {{if .FirstPassword}}<a href="#external">设置本地密码</a>{{else}}<a href="/account/password">修改密码</a>{{end}}
       <a href="/account/login-methods#totp">动态验证码</a>
@@ -39,7 +39,7 @@
 
   <section class="panel space-y-3" id="external">
     <h2 class="section-title">第三方登录</h2>
-    {{if .Demo}}<p>演示账号不能绑定第三方账号。</p>
+    {{if .Policy.Shared}}<p>共享账号不能绑定第三方账号。</p>
     {{else if .Protected}}<p>账号保护期间无法使用或变更第三方登录。</p>
     {{else if not (or .Providers .Links .FirstPassword)}}<p>本站尚未启用第三方登录。</p>
     {{else}}
@@ -87,8 +87,8 @@
           <span class="muted" data-copy-status role="status"></span>
         </dd>
       </div>
-      <div><dt>已验证邮箱</dt><dd>{{if .Demo}}已隐藏{{else if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
-      <div><dt>账号类型</dt><dd>{{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
+      <div><dt>已验证邮箱</dt><dd>{{if .Policy.Shared}}已隐藏{{else if .Email.Bound}}{{.Email.MaskedAddr}}{{else}}未绑定{{end}}</dd></div>
+      <div><dt>账号类型</dt><dd>{{if .Policy.Shared}}共享账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}}</dd></div>
       {{if .CreatedAt.Text}}<div><dt>注册时间</dt><dd><time datetime="{{.CreatedAt.DateTime}}">{{.CreatedAt.Text}}</time></dd></div>{{end}}
     </dl>
   </section>
@@ -123,7 +123,7 @@
 
   <section class="panel space-y-3" aria-labelledby="account-activity">
     <h2 class="section-title" id="account-activity">登录与安全活动 <small class="muted">北京时间</small></h2>
-    {{if .Demo}}<p>演示账号不展示登录记录。</p>{{else}}
+    {{if .Policy.Shared}}<p>共享账号不展示登录记录。</p>{{else}}
     <dl class="details-grid">
         <div>
           <dt>最近登录</dt>
@@ -149,12 +149,12 @@
   <section class="panel space-y-3" aria-labelledby="account-developer">
     <h2 class="section-title" id="account-developer">开发者</h2>
     <div class="button-row">
-      {{if not .Demo}}<a class="link" href="/account/apps">接入申请</a>{{end}}
+      {{if not .Policy.Shared}}<a class="link" href="/account/apps">接入申请</a>{{end}}
       <a class="link" href="/developers">接入文档</a>
     </div>
   </section>
 
-  {{if not .Demo}}
+  {{if not .Policy.Shared}}
   {{template "personal_download" .}}
   {{end}}
   <section class="panel space-y-3" aria-labelledby="account-signout">

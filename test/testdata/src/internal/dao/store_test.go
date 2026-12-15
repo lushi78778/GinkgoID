@@ -395,8 +395,12 @@ func TestAccountPolicyMigration(t *testing.T) {
 
 func TestExternalMigrationAndRecovery(t *testing.T) {
 	ctx := context.Background()
-	st := openTestStore(t)
-	if _, err := st.exec.ExecContext(ctx, `ALTER TABLE email_challenges DROP COLUMN placeholder;DROP TABLE external_identities;PRAGMA user_version=133;
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "legacy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close(ctx)
+	if _, err := st.exec.ExecContext(ctx, initialSchema+accountPolicySchema+authSchema+closureSchema+authContextSchema+`
  INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at)
  VALUES ('066001','sample',X'01','v1',1,1),('066002','second',X'02','v1',1,1)`); err != nil {
 		t.Fatal(err)
@@ -405,7 +409,7 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 135 {
+	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 150 {
 		t.Fatal(version, err)
 	}
 	a, err := st.UserBySubject(ctx, "066001")
@@ -457,5 +461,99 @@ func TestWriteBoundaries(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 直接从旧表构造快照，验证升级失败不改变原库，重开不会重置授权。
+func TestAccountSchema150(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close(ctx)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.exec.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(initialSchema + accountPolicySchema + authSchema + closureSchema + authContextSchema + externalSchema)
+	exec(`INSERT INTO users(id,subject,username,password_hash,terms_version,terms_accepted_at,created_at,is_demo) VALUES
+ (1,'066002','one',X'01','v1',11,1,1),(2,'066003','two',X'02','v2',22,1,1),(3,'066004','three',CAST('!external' AS BLOB),'v3',33,1,0);
+ UPDATE users SET closure_id='ticket',closure_due=55,disabled_at=44,protected_at=1,policy_revision=7 WHERE id=3;
+ INSERT INTO clients(id,name,secret_hash,redirect_uris_json,created_at,updated_at) VALUES
+ ('a','A',zeroblob(32),'["https://a.example/"]',1,1),('b','B',zeroblob(32),'["https://b.example/"]',1,1);
+ INSERT INTO demo_allowed_clients VALUES(1,'a',1),(2,'b',1);
+ CREATE TABLE user_terms(id INTEGER);`)
+	if st.Initialize(ctx) == nil {
+		t.Fatal("冲突应中止升级")
+	}
+	exec("SELECT is_demo FROM users;CREATE TABLE user_passwords(id INTEGER);DROP TABLE user_passwords;DROP TABLE user_terms")
+	for range 2 {
+		if err := st.Initialize(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for i, id := range []string{"a", "b"} {
+			ids, err := st.AllowedClients(ctx, int64(i+1))
+			if err != nil || len(ids) != 1 || ids[0] != id {
+				t.Fatal(ids, err)
+			}
+		}
+		u, err := st.UserByUsername(ctx, "one")
+		if err != nil || u.Subject != "066002" || !u.Policy.Shared() || string(u.PasswordHash) != "\x01" {
+			t.Fatal("共享身份或密码变更", err)
+		}
+		u, err = st.UserByUsername(ctx, "three")
+		if err != nil || u.Policy != model.PolicyProtected || u.DisabledAt == nil || *u.DisabledAt != 44 || u.ClosureDue != 55 || u.ClosureID != "ticket" || u.PolicyRevision != 7 || len(u.PasswordHash) != 0 {
+			t.Fatal("账号状态迁移错误", err)
+		}
+		var ok bool
+		if err = st.exec.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM user_passwords)=2 AND EXISTS(SELECT 1 FROM user_terms WHERE user_id=3 AND terms_version='v3' AND terms_accepted_at=33) AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)`).Scan(&ok); err != nil || !ok {
+			t.Fatal("凭据、协议或引用异常", err)
+		}
+	}
+	overview, err := st.AccountOverview(ctx, 100)
+	if err != nil || overview["Shared"] != 2 || overview["Protected"] != 1 || overview["Standard"] != 0 || overview["Closing"] != 1 || overview["Disabled"] != 1 {
+		t.Fatal(overview, err)
+	}
+	for _, q := range []string{"UPDATE users SET policy_id='standard' WHERE id=1", "UPDATE users SET role='admin' WHERE id=2"} {
+		if _, err := st.exec.ExecContext(ctx, q); err == nil {
+			t.Fatal("绕过共享策略", q)
+		}
+	}
+}
+
+func TestPasswordRevision(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	id, err := st.CreateUser(ctx, model.User{Subject: "066001", Username: "owner", PasswordHash: []byte("old")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.InsertBrowser(ctx, sha256.Sum256([]byte("browser")), 999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte("session"))
+	sid, err := st.InsertSession(ctx, model.Session{SessionHash: hash, UserID: id, BrowserID: b, AuthTime: 1, ExpiresAt: 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SessionByHash(ctx, hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.UpdateUserPassword(ctx, id, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SessionByHash(ctx, hash); !errors.Is(err, ErrNotFound) {
+		t.Fatal("旧会话未失效", err)
+	}
+	if n, err := st.RenewSession(ctx, sid, 2, 200, 150); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	var n int
+	if err = st.exec.QueryRowContext(ctx, "SELECT count(*) FROM grant_sessions WHERE id=?", sid).Scan(&n); err != nil || n != 0 {
+		t.Fatal("旧会话仍可用于授权", err)
 	}
 }

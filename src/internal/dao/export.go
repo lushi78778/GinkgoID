@@ -29,15 +29,15 @@ func (s *Store) AccountOverview(ctx context.Context, now int64) (map[string]int,
 		return nil, err
 	}
 	var closing, overdue, delay int
-	if err := s.exec.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE closure_due<=?1),max(0,?1-coalesce(min(closure_due),?1)) FROM users WHERE closure_due>0`, now).Scan(&closing, &overdue, &delay); err != nil {
+	if err := s.exec.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE closure_due<=?1),max(0,?1-coalesce(min(closure_due),?1)) FROM account_closures WHERE closure_due>0`, now).Scan(&closing, &overdue, &delay); err != nil {
 		return nil, err
 	}
-	var total, disabled, created, active, sessions, pending int
-	err := s.exec.QueryRowContext(ctx, `SELECT count(*),count(disabled_at),count(*) FILTER(WHERE created_at>=?1),
+	var standard, protected, shared, total, disabled, created, active, sessions, pending int
+	err := s.exec.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE policy_id='standard'),count(*) FILTER(WHERE policy_id='protected'),count(*) FILTER(WHERE policy_id='shared'),count(*),count(disabled_at),count(*) FILTER(WHERE created_at>=?1),
  (SELECT count(*) FROM user_login_activity WHERE latest_at>=?1),
- (SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND expires_at>?2),
- (SELECT count(*) FROM developer_profiles WHERE status='pending') FROM users`, start, now).Scan(&total, &disabled, &created, &active, &sessions, &pending)
-	return map[string]int{"DBKiB": size, "Schema": version, "Closing": closing, "Overdue": overdue, "Delay": delay, "Total": total, "Disabled": disabled, "Created": created, "Active": active, "Sessions": sessions, "Pending": pending}, err
+ (SELECT count(*) FROM sessions s JOIN users u ON u.id=s.user_id AND u.security_revision=s.security_revision WHERE revoked_at IS NULL AND expires_at>?2),
+ (SELECT count(*) FROM developer_profiles WHERE status='pending') FROM users`, start, now).Scan(&standard, &protected, &shared, &total, &disabled, &created, &active, &sessions, &pending)
+	return map[string]int{"DBKiB": size, "Schema": version, "Closing": closing, "Overdue": overdue, "Delay": delay, "Standard": standard, "Protected": protected, "Shared": shared, "Total": total, "Disabled": disabled, "Created": created, "Active": active, "Sessions": sessions, "Pending": pending}, err
 }
 
 // ApplicationSummaries 只读取下载所需字段，避免载入完整申请和回调列表。

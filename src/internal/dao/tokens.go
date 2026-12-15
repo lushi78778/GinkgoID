@@ -46,15 +46,20 @@ func (s *Store) InsertCode(ctx context.Context, code model.AuthorizationCode) er
 	return err
 }
 
+// 签码兑换和 UserInfo 复用同一授权约束。刷新另行排除全部共享账号。
+const grantSessionSQL = ` AND EXISTS(SELECT 1 FROM grant_sessions s WHERE s.id=c.session_id AND s.user_id=u.id)`
+const grantPolicySQL = grantSessionSQL + `
+ AND (u.policy_id IN ('standard','protected') OR
+ (u.policy_id='shared' AND c.scope IN ('openid','openid profile','profile openid') AND EXISTS
+ (SELECT 1 FROM account_allowed_clients d WHERE d.user_id=u.id AND d.client_id=c.client_id)))`
+
 // CodeByHash 读取授权码、公开 subject 与用户状态，保留 used_at 供重放检测使用，未找到返回 ErrNotFound。
 func (s *Store) CodeByHash(ctx context.Context, hash [32]byte) (model.CodeGrant, error) {
 	const q = `SELECT c.id, c.client_id, c.user_id, c.session_id, c.redirect_uri, c.scope, c.nonce,
 		c.code_challenge, c.offline_consent_event_id, c.auth_time, c.created_at, c.expires_at,
 		c.used_at, c.invalidated_at, u.subject, COALESCE(u.legacy_subject, u.subject), u.disabled_at
 		FROM authorization_codes c JOIN users u ON u.id = c.user_id
-		WHERE c.code_hash = :hash AND (u.is_demo=0 OR
- (c.scope IN ('openid','openid profile','profile openid') AND EXISTS
- (SELECT 1 FROM demo_allowed_clients d WHERE d.user_id=u.id AND d.client_id=c.client_id)))`
+		WHERE c.code_hash = :hash` + grantPolicySQL
 	var g model.CodeGrant
 	var used, invalidated, userDisabled sql.NullInt64
 	var offlineEventID []byte
@@ -201,9 +206,7 @@ const accessIdentitySQL = `SELECT a.scope, a.expires_at, a.revoked_at,
  JOIN users u ON u.id=c.user_id
  JOIN user_emails e ON e.user_id=u.id
  LEFT JOIN client_email_policies policy ON policy.client_id=p.id
- WHERE a.token_hash=:hash AND (u.is_demo=0 OR
- (c.scope IN ('openid','openid profile','profile openid') AND EXISTS
- (SELECT 1 FROM demo_allowed_clients d WHERE d.user_id=u.id AND d.client_id=c.client_id)))`
+ WHERE a.token_hash=:hash` + grantPolicySQL
 
 // AccessIdentityByHash 在同一条查询内读取授权上下文。没有已验证邮箱时不返回身份。
 func (s *Store) AccessIdentityByHash(ctx context.Context, hash [32]byte) (model.AccessIdentity, error) {
@@ -257,7 +260,7 @@ func (s *Store) RefreshByHash(ctx context.Context, hash [32]byte) (model.Refresh
 		FROM refresh_tokens r
 		JOIN authorization_codes c ON c.id = r.code_id
 		JOIN users u ON u.id = c.user_id
-		WHERE r.token_hash = :hash AND u.is_demo=0`
+		WHERE r.token_hash = :hash` + grantSessionSQL + ` AND u.policy_id IN ('standard','protected')`
 	var g model.RefreshGrant
 	var rotated, revoked, userDisabled sql.NullInt64
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(

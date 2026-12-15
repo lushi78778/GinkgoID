@@ -145,7 +145,7 @@ func TestPolicyDenialRequiresCommittedFlow(t *testing.T) {
 func TestSessionRenewalUsesTransactionTime(t *testing.T) {
 	env := newTestEnv(t, true, false)
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
-	env.execTestSQL(t, `UPDATE users SET is_admin=0 WHERE username='owner';
+	env.execTestSQL(t, `UPDATE users SET role='user' WHERE username='owner';
  UPDATE sessions SET expires_at=auth_time+2 WHERE revoked_at IS NULL AND setup_only=0`)
 	now := env.clock.Now()
 	calls := 0

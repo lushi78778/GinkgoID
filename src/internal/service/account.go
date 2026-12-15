@@ -303,12 +303,12 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 			}
 		}
 		if external != nil {
-			if fresh.IsAdmin != user.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || fresh.Subject != user.Subject {
+			if fresh.IsAdmin != user.IsAdmin || !fresh.Policy.CanEditIdentity() || fresh.Subject != user.Subject {
 				return ErrForbidden
 			}
 			// 平台身份不能单独建立管理员会话。先复核绑定，再消费本站第二因素。
 			if fresh.IsAdmin {
-				if string(fresh.PasswordHash) == noPassword || (in.Method != "totp" && in.Method != "passkey") {
+				if len(fresh.PasswordHash) == 0 || (in.Method != "totp" && in.Method != "passkey") {
 					return ErrInvalidCredentials
 				}
 				owner, err := tx.ExternalOwner(ctx, external.Provider, external.ID)
@@ -395,7 +395,7 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 					UserID:    fresh.ID,
 					Subject:   fresh.Subject,
 					Username:  fresh.Username,
-					IsAdmin:   fresh.IsAdmin, IsDemo: fresh.IsDemo, Protected: fresh.AccountProtected(),
+					IsAdmin:   fresh.IsAdmin, Policy: fresh.Policy, Protected: fresh.AccountProtected(),
 					SetupOnly:         false,
 					AuthTime:          existingSess.AuthTime,
 					ExpiresAt:         existingSess.ExpiresAt,
@@ -482,7 +482,7 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 			UserID:    fresh.ID,
 			Subject:   fresh.Subject,
 			Username:  fresh.Username,
-			IsAdmin:   fresh.IsAdmin, IsDemo: fresh.IsDemo, Protected: fresh.AccountProtected(),
+			IsAdmin:   fresh.IsAdmin, Policy: fresh.Policy, Protected: fresh.AccountProtected(),
 			SetupOnly:         setupOnly,
 			AuthTime:          now,
 			ExpiresAt:         expiresAt,

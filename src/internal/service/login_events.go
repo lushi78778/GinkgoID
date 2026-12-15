@@ -81,7 +81,7 @@ func (s *AccountService) LoginHistory(ctx context.Context, session, browser stri
 	if err != nil {
 		return nil, err
 	}
-	if u.IsDemo {
+	if !u.Policy.Personal() {
 		return nil, ErrForbidden
 	}
 	if before == 0 {

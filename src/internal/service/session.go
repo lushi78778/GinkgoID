@@ -133,7 +133,7 @@ func (s *SessionService) sessionSnapshot(ctx context.Context, credential, browse
 			UserID:    user.ID,
 			Subject:   user.Subject,
 			Username:  user.Username,
-			IsAdmin:   user.IsAdmin, IsDemo: user.IsDemo, Protected: user.AccountProtected(),
+			IsAdmin:   user.IsAdmin, Policy: user.Policy, Protected: user.AccountProtected(),
 			SetupOnly:         sess.SetupOnly,
 			AuthTime:          sess.AuthTime,
 			ExpiresAt:         sess.ExpiresAt,

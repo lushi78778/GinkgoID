@@ -38,7 +38,7 @@ func (s *AuthorizationService) issueDirectCode(ctx context.Context, in Authoriza
 		if authAgeExceeded(maxAge, sess.AuthTime, now) {
 			return errAuthorizationReauthRequired
 		}
-		if err := checkDemoGrant(ctx, tx, user, client.ID, scope); err != nil {
+		if err := checkAccountGrant(ctx, tx, user, client.ID, scope); err != nil {
 			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {
@@ -197,15 +197,15 @@ func redirectErrorStep(uri, state, code, desc string) AuthorizationStep {
 	}
 }
 
-// checkDemoGrant 在确定主体后和签码事务内分别核对，禁止共享身份获取离线授权。
-func checkDemoGrant(ctx context.Context, st *dao.Store, u model.User, clientID, scope string) error {
-	if !u.IsDemo {
+// checkAccountGrant 在确定主体后和签码事务内分别核对，禁止共享身份获取离线授权。
+func checkAccountGrant(ctx context.Context, st *dao.Store, u model.User, clientID, scope string) error {
+	if u.Policy.Personal() {
 		return nil
 	}
-	if !model.IsScopeSubset(scope, "openid profile") {
+	if !u.Policy.Shared() || !model.IsScopeSubset(scope, "openid profile") {
 		return ErrForbidden
 	}
-	ok, err := st.DemoClientAllowed(ctx, u.ID, clientID)
+	ok, err := st.AccountClientAllowed(ctx, u.ID, clientID)
 	if err != nil {
 		return err
 	}

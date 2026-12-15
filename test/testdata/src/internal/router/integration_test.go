@@ -311,27 +311,35 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if rec := doReq(reqUserInit, userJar); rec.Code != http.StatusNoContent {
 		t.Fatalf("普通用户初始化浏览器失败: %d", rec.Code)
 	}
-	userLoginPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), userJar)
-	reqUserIdent := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
-		"csrf": {extractInputValue(t, userLoginPage.Body.String(), "csrf")}, "step": {"identify"}, "username": {"totp-user"},
-	}.Encode()))
-	reqUserIdent.Header.Set("Origin", "https://id.example.org")
-	reqUserIdent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	userAuthPage := doReq(reqUserIdent, userJar)
-	reqUserLogin := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
-		"csrf": {extractInputValue(t, userAuthPage.Body.String(), "csrf")}, "step": {"authenticate"}, "method": {"password"},
-		"username": {"totp-user"}, "identity_proof": {extractInputValue(t, userAuthPage.Body.String(), "identity_proof")},
-		"password": {"totp-user-password-123"},
-	}.Encode()))
-	reqUserLogin.Header.Set("Origin", "https://id.example.org")
-	reqUserLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if rec := doReq(reqUserLogin, userJar); rec.Code != http.StatusSeeOther {
-		t.Fatalf("普通用户登录失败: %d", rec.Code)
+	loginUser := func() {
+		t.Helper()
+		userLoginPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), userJar)
+		reqUserIdent := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
+			"csrf": {extractInputValue(t, userLoginPage.Body.String(), "csrf")}, "step": {"identify"}, "username": {"totp-user"},
+		}.Encode()))
+		reqUserIdent.Header.Set("Origin", "https://id.example.org")
+		reqUserIdent.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		userAuthPage := doReq(reqUserIdent, userJar)
+		reqUserLogin := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(url.Values{
+			"csrf": {extractInputValue(t, userAuthPage.Body.String(), "csrf")}, "step": {"authenticate"}, "method": {"password"},
+			"username": {"totp-user"}, "identity_proof": {extractInputValue(t, userAuthPage.Body.String(), "identity_proof")},
+			"password": {"totp-user-password-123"},
+		}.Encode()))
+		reqUserLogin.Header.Set("Origin", "https://id.example.org")
+		reqUserLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if rec := doReq(reqUserLogin, userJar); rec.Code != http.StatusSeeOther {
+			t.Fatalf("普通用户登录失败: %d", rec.Code)
+		}
 	}
-	// 模拟管理事务已变更保护标记，旧会话直接访问设置入口也不能得到表单。
+	loginUser()
+	// 策略变更先使旧会话失效；用新会话单独验证受保护账号的页面权限。
 	if err := st.UpdateAccountPolicy(ctx, totpUser, "protect", "测试", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
+	if rec := doReq(httptest.NewRequest("GET", "https://id.example.org/account/password", nil), userJar); rec.Code != 303 || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
+		t.Fatal("保护后旧会话仍可用", rec.Code, rec.Header().Get("Location"))
+	}
+	loginUser()
 	for _, path := range []string{"/account/password", "/account/email", "/account/username", "/account/login-methods", "/admin/users", "/admin/audit"} {
 		if rec := doReq(httptest.NewRequest("GET", "https://id.example.org"+path, nil), userJar); rec.Code != 403 {
 			t.Fatalf("未拒绝 %s: %d", path, rec.Code)
@@ -341,6 +349,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	if err := st.UpdateAccountPolicy(ctx, totpUser, "unprotect", "测试", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
+	loginUser()
 	userSettings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), userJar)
 	if !strings.Contains(userSettings.Body.String(), `value="totp-begin"`) {
 		t.Fatal("普通账号应可设置动态验证码")
