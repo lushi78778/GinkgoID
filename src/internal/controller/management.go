@@ -155,13 +155,17 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := h.cfg.Services.Account.ExportData(r.Context(), session, browser, form["password"], admin, form["q"], form["state"])
+	data, err := h.cfg.Services.Account.ExportRange(r.Context(), session, browser, form["password"], admin, form["q"], form["state"], form["from"], form["to"])
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrInvalidCredentials), errors.Is(err, service.ErrForbidden):
 			h.renderLocalError(w, 403, "forbidden", "身份验证失败或当前账号无权导出")
+		case errors.Is(err, service.ErrInvalidInput):
+			h.renderLocalError(w, 400, "invalid_request", "请检查查询条件，起止日期须同时填写且顺序正确")
+		case errors.Is(err, service.ErrSummaryLimit):
+			h.renderLocalError(w, 400, "invalid_request", err.Error())
 		case errors.Is(err, service.ErrExportLimit) && !admin:
-			h.renderLocalError(w, 400, "invalid_request", "登录明细超过 5000 条，请联系管理员协助下载")
+			h.renderLocalError(w, 400, "invalid_request", "登录明细超过 5000 条，请缩小日期范围分段下载，单日仍超限请联系管理员")
 		case errors.Is(err, service.ErrExportLimit):
 			h.renderLocalError(w, 400, "invalid_request", err.Error()+"，请缩小查询范围")
 		case h.writeRateLimitOrBusy(w, err, false, "/account"):

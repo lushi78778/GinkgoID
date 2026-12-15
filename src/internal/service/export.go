@@ -19,6 +19,29 @@ import (
 // ErrExportLimit 提示管理员缩小筛选范围，绝不静默截断数据。
 var ErrExportLimit = errors.New("导出范围超过 500 条")
 
+// ErrSummaryLimit 表示非登录数据超限，缩短登录日期范围无法解决。
+var ErrSummaryLimit = errors.New("个人数据摘要或文件过大，请联系管理员协助下载")
+
+const summaryLimit = 1000
+const archiveLimit = 8 << 20
+
+type archiveWriter struct {
+	ctx       context.Context
+	remaining int
+	dst       *bytes.Buffer
+}
+
+func (w *archiveWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(p) > w.remaining {
+		return 0, ErrSummaryLimit
+	}
+	w.remaining -= len(p)
+	return w.dst.Write(p)
+}
+
 // Overview 返回有效管理员可以查看的运行指标。
 func (s *AccountService) Overview(ctx context.Context, a AdminActor) (out map[string]int, err error) {
 	err = s.rt.root.WithReadTx(ctx, func(tx *dao.Store) error {
@@ -28,7 +51,21 @@ func (s *AccountService) Overview(ctx context.Context, a AdminActor) (out map[st
 		}
 		var e error
 		out, e = tx.AccountOverview(ctx, now)
-		return e
+		if e != nil {
+			return e
+		}
+		out["MailSent"] = int(s.rt.mailSent.Load())
+		out["MailFailed"] = int(s.rt.mailFailed.Load())
+		out["Dropped"] = int(DroppedLoginEvents())
+		out["StartupPending"] = int(s.rt.startupPending.Load())
+		if report := s.rt.lastCleanup.Load(); report != nil {
+			out["Ran"] = 1
+			out["Ago"] = int(max(0, now-report.at))
+			if report.failed {
+				out["Failed"] = 1
+			}
+		}
+		return nil
 	})
 	return
 }
@@ -41,6 +78,23 @@ type ExportFile struct {
 
 // ExportData 以当前会话确定主体。生成有限的内存快照并释放事务，再向浏览器发送。
 func (s *AccountService) ExportData(ctx context.Context, session, browser, password string, admin bool, q, state string) (*ExportFile, error) {
+	return s.ExportRange(ctx, session, browser, password, admin, q, state, "", "")
+}
+
+// ExportRange 仅对个人包的安全活动明细应用北京时间日期筛选。
+func (s *AccountService) ExportRange(ctx context.Context, session, browser, password string, admin bool, q, state, from, to string) (*ExportFile, error) {
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	var start, end int64
+	zone := time.FixedZone("UTC+8", 28800)
+	if from != "" || to != "" {
+		first, e1 := time.ParseInLocation(time.DateOnly, from, zone)
+		last, e2 := time.ParseInLocation(time.DateOnly, to, zone)
+		if admin || e1 != nil || e2 != nil || first.After(last) {
+			return nil, ErrInvalidInput
+		}
+		start, end = first.Unix(), last.AddDate(0, 0, 1).Unix()
+	}
 	rt := s.rt
 	sess, u, _, err := rt.sessionState(ctx, rt.root, session, browser, rt.nowUnix(), false, !admin)
 	if err != nil {
@@ -114,32 +168,38 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 		if err != nil {
 			return err
 		}
-		events, err := tx.LoginEvents(ctx, u.ID, now, now+1, 0, 5001)
+		before := now + 1
+		if end != 0 {
+			before = min(before, end)
+		}
+		events, err := tx.LoginEventsSince(ctx, u.ID, now, start, before, 0, 5001)
 		if err != nil {
 			return err
 		}
 		if len(events) > 5000 {
 			return ErrExportLimit
 		}
-		grants, err := tx.ListActiveUserConsents(ctx, u.ID, now)
+		grants, err := tx.ActiveConsentSummaries(ctx, u.ID, now, summaryLimit+1)
 		if err != nil {
 			return err
 		}
-		applications, err := tx.ListClientApplications(ctx, &u.ID)
+		apps, err := tx.ApplicationSummaries(ctx, u.ID, summaryLimit+1)
 		if err != nil {
 			return err
 		}
-		apps := []map[string]string{}
-		for _, app := range applications {
-			apps = append(apps, map[string]string{"name": app.Name, "domain": app.Domain, "status": app.Status, "purpose": app.Purpose})
+		if len(grants) > summaryLimit || len(apps) > summaryLimit {
+			return ErrSummaryLimit
 		}
 		history := []map[string]any{}
 		for v, key := range rt.opts.PrivacyKeys.Keys {
-			events, err := tx.ConsentHistory(ctx, v, model.DerivePrivacyMAC(key, purposeConsentSubject, current.PrivacySubject))
+			events, err := tx.ConsentHistory(ctx, v, model.DerivePrivacyMAC(key, purposeConsentSubject, current.PrivacySubject), summaryLimit+1-len(history))
 			if err != nil {
 				return err
 			}
 			history = append(history, events...)
+			if len(history) > summaryLimit {
+				return ErrSummaryLimit
+			}
 		}
 		a := users[0]
 		files = map[string]any{
@@ -170,13 +230,18 @@ func (s *AccountService) ExportData(ctx context.Context, session, browser, passw
 			return nil, err
 		}
 	} else {
-		z := zip.NewWriter(&buf)
+		z := zip.NewWriter(&archiveWriter{ctx: ctx, remaining: archiveLimit, dst: &buf})
 		note, err := z.Create("README.txt")
 		if err != nil {
 			return nil, err
 		}
 		if _, err := fmt.Fprintln(note, "GinkgoID 个人数据副本。时间为 Unix 秒。登录活动仅保留最近两次，授权与申请为摘要。请妥善保管。"); err != nil {
 			return nil, err
+		}
+		if from != "" {
+			if _, err := fmt.Fprintf(note, "登录与安全活动按末次发生日筛选，范围为北京时间 %s 至 %s（含首尾）。其他文件未按日期筛选。\n", from, to); err != nil {
+				return nil, err
+			}
 		}
 		for name, data := range files {
 			w, err := z.Create(name)

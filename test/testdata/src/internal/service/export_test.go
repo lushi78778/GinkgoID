@@ -15,6 +15,13 @@ func TestDataExports(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, false, false)
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	if err := env.svcs.Maintenance.RunCleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	overview, err := env.svcs.Account.Overview(ctx, AdminActor{SessionCredential: session, BrowserCredential: browser})
+	if err != nil || overview["Ran"] != 1 || overview["Failed"] != 0 || overview["DBKiB"] <= 0 || overview["Schema"] <= 0 || overview["MailSent"] < 1 {
+		t.Fatal(overview, err)
+	}
 	export := func(admin bool) ([]byte, error) {
 		file, err := env.svcs.Account.ExportData(ctx, session, browser, "owner-password-123", admin, "", "")
 		if err != nil {
@@ -113,5 +120,46 @@ func TestAuditDateAndDeniedExport(t *testing.T) {
 	rows, err := a.ManagedAccounts(ctx, actor, "", "admin", "", 1)
 	if err != nil || len(rows) != 1 || rows[0].Matches != 1 {
 		t.Fatal("筛选计数不一致", err)
+	}
+}
+
+func TestPersonalExportDates(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	session, browser, _ := e.setupVerifiedAdminAndRP(t)
+	a := e.svcs.Account
+	export := func(from, to string) (*ExportFile, error) {
+		return a.ExportRange(ctx, session, browser, "owner-password-123", false, "", "", from, to)
+	}
+	day := time.Unix(a.rt.nowUnix(), 0).In(time.FixedZone("UTC+8", 28800)).Format(time.DateOnly)
+	if _, err := export(day, ""); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal(err)
+	}
+	e.execTestSQL(t, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<5001)
+ INSERT INTO auth_events(user_id,method,result,source,first_at,last_at,expires_at)
+ SELECT 1,'old','ok','',1,1,9999999999 FROM ids`)
+	if _, err := export("", ""); !errors.Is(err, ErrExportLimit) {
+		t.Fatal(err)
+	}
+	f, err := export(day, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(f.Data), int64(len(f.Data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := z.Open("login_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil || bytes.Contains(data, []byte(`"old"`)) || !bytes.Contains(data, []byte("password")) {
+		t.Fatal("日期筛选错误", err)
+	}
+	w := archiveWriter{ctx: ctx, remaining: 1, dst: new(bytes.Buffer)}
+	if _, err := w.Write([]byte("ab")); !errors.Is(err, ErrSummaryLimit) || w.dst.Len() != 0 {
+		t.Fatal("超限写入", err)
 	}
 }

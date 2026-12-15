@@ -43,7 +43,12 @@ func (s *Store) SaveAuthEvent(ctx context.Context, subject string, e model.Login
 
 // LoginEvents 以末次时间和事件号稳定翻页，不返回未知主体或已过期明细。
 func (s *Store) LoginEvents(ctx context.Context, uid, now, before, id int64, limit int) ([]model.LoginEvent, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id,first_at,last_at,method,result,source,attempts,client_id,device FROM auth_events WHERE user_id=? AND expires_at>? AND (last_at,id)<(?,?) ORDER BY last_at DESC,id DESC LIMIT ?`, uid, now, before, id, limit)
+	return s.LoginEventsSince(ctx, uid, now, 0, before, id, limit)
+}
+
+// LoginEventsSince 按末次发生时间筛选，起点包含在内，终点由翻页游标确定。
+func (s *Store) LoginEventsSince(ctx context.Context, uid, now, start, before, id int64, limit int) ([]model.LoginEvent, error) {
+	rows, err := s.exec.QueryContext(ctx, `SELECT id,first_at,last_at,method,result,source,attempts,client_id,device FROM auth_events WHERE user_id=? AND expires_at>? AND last_at>=? AND (last_at,id)<(?,?) ORDER BY last_at DESC,id DESC LIMIT ?`, uid, now, start, before, id, limit)
 	if err != nil {
 		return nil, err
 	}

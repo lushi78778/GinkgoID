@@ -57,6 +57,10 @@
 {{with .Overview}}<section class="panel space-y-2">
   <h2 class="section-title">运行概览</h2>
   <p>全部账号 {{.Total}} · 已禁用 {{.Disabled}} · 有效会话 {{.Sessions}} · 待审开发者 {{.Pending}}</p>
+  <p>程序 {{$.ReleaseVersion}} · 数据库版本 {{.Schema}} · 主库逻辑大小 {{.DBKiB}} KiB</p>
+  <p>最近清理 {{if .Ran}}{{.Ago}} 秒前结束，{{if .Failed}}有失败，请查看服务日志{{else}}成功{{end}}{{else}}尚无结果{{end}} · 启动时待重放日志 {{.StartupPending}} 条</p>
+  <p>本次运行发信调用成功 {{.MailSent}} 次、失败 {{.MailFailed}} 次（含兜底） · 丢弃的认证失败记录 {{.Dropped}} 条</p>
+  <p>注销中 {{.Closing}} · 已到期未清理 {{.Overdue}} · 最长逾期 {{.Delay}} 秒</p>
   <p class="muted">今日新增 {{.Created}} · 今日登录 {{.Active}}（北京时间，按账号去重）</p>
 </section>{{end}}
 <form class="panel space-y-3" method="post" action="/admin/users/search">

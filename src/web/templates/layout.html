@@ -59,6 +59,9 @@
     <form method="post" action="/account/export" class="space-y-3">
       <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
       <p class="muted">包含个人资料、安全状态、最近两次登录记录、最近 90 天登录与安全活动和 30 天失败尝试明细（从启用记录起）、授权和接入申请摘要。请妥善保存下载文件。</p>
+      <p class="muted">可按北京时间分段下载登录与安全活动（按末次发生日，含首尾，每次最多 5000 条）。两个日期留空则下载全部保留记录。其他资料不受日期影响。</p>
+      <label class="field">开始日期<input class="input" type="date" name="from"></label>
+      <label class="field">结束日期<input class="input" type="date" name="to"></label>
       <label class="field">当前密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
       <button class="btn btn-secondary">下载个人数据 ZIP</button>
     </form>

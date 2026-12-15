@@ -372,6 +372,11 @@ func (s *Store) ConsentByPair(ctx context.Context, userID int64, clientID string
 
 // ListActiveUserConsents 列出指定用户当前有效的 RP 在线或离线授权摘要，供账户页展示与撤回。
 func (s *Store) ListActiveUserConsents(ctx context.Context, userID, now int64) ([]model.UserConsentSummary, error) {
+	return s.ActiveConsentSummaries(ctx, userID, now, -1)
+}
+
+// ActiveConsentSummaries 允许导出按上限多取一条，普通列表传 -1。
+func (s *Store) ActiveConsentSummaries(ctx context.Context, userID, now int64, limit int) ([]model.UserConsentSummary, error) {
 	const q = `SELECT p.id, p.name, COALESCE(c.scope, '') AS online_scope, c.granted_at,
 		EXISTS (
 		    SELECT 1 FROM authorization_codes ac
@@ -390,8 +395,8 @@ func (s *Store) ListActiveUserConsents(ctx context.Context, userID, now int64) (
 		        AND rt.rotated_at IS NULL AND rt.revoked_at IS NULL
 		        AND rt.expires_at > :now AND rt.grant_expires_at > :now
 		  ))
-		ORDER BY p.name, p.id`
-	rows, err := s.exec.QueryContext(ctx, q, sql.Named("user_id", userID), sql.Named("now", now))
+		ORDER BY p.name, p.id LIMIT :limit`
+	rows, err := s.exec.QueryContext(ctx, q, sql.Named("user_id", userID), sql.Named("now", now), sql.Named("limit", limit))
 	if err != nil {
 		return nil, fmt.Errorf("列出用户已授权 RP: %w", err)
 	}
