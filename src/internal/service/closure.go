@@ -49,7 +49,7 @@ func (rt *sharedRuntime) closureMAC(session, browser string, u model.User, email
 }
 
 // SendClosureCode 只向已绑定邮箱发信，网络调用在写事务之外。
-func (s *AccountService) SendClosureCode(ctx context.Context, session, browser string) error {
+func (s *AccountService) SendClosureCode(ctx context.Context, session, browser, rateKey string) error {
 	rt := s.rt
 	if rt.opts.SendMail == nil {
 		return ErrMailerUnavailable
@@ -58,11 +58,21 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser s
 	if err != nil {
 		return err
 	}
+	if _, busy := rt.closureSending.LoadOrStore(u.Subject, struct{}{}); busy {
+		return &RateLimitError{Bucket: "closure-mail", RetryAfterSeconds: 5}
+	}
+	defer rt.closureSending.Delete(u.Subject)
+	if err := rt.limitMailSource(ctx, rateKey); err != nil {
+		return err
+	}
 	if err := rt.checkRateLimit(ctx, "closure-mail", rt.accountRateKey(u.Subject), 3, 600); err != nil {
 		return err
 	}
 	email, err := rt.root.UserEmailByUserID(ctx, u.ID)
 	if err != nil {
+		return err
+	}
+	if err := rt.limitMailAddress(ctx, email.Address); err != nil {
 		return err
 	}
 	code, err := rt.randEightDigits()
@@ -74,17 +84,40 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser s
 		purpose = "撤销注销申请"
 	}
 	mac := rt.closureMAC(session, browser, u, email, code)
-	if err := rt.root.SetClosureCode(ctx, u.ID, mac, rt.nowUnix()+600); err != nil {
+	expires := rt.nowUnix() + 600
+	if err := (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, purpose); err != nil {
 		return err
 	}
-	return (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, purpose)
+	// 投递期间可能已撤销会话、换绑或改变申请，不能覆盖新状态下的挑战。
+	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := rt.nowUnix()
+		_, fresh, _, err := rt.sessionState(ctx, tx, session, browser, now, false, true)
+		if err != nil {
+			return err
+		}
+		if fresh.Subject != u.Subject || fresh.ID != u.ID || fresh.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || now >= expires {
+			return ErrForbidden
+		}
+		addr, err := tx.UserEmailByUserID(ctx, fresh.ID)
+		if err != nil {
+			return err
+		}
+		if rt.closureMAC(session, browser, fresh, addr, code) != mac {
+			return ErrForbidden
+		}
+		return tx.SetClosureCode(ctx, u.ID, mac, expires)
+	})
 }
 
 // ChangeClosure 在锁外完成慢密码比较，锁内复核当前会话、密码版本、邮箱、申请方向和截止时间。
-func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, password, code string, cancel bool) (eventErr error) {
+func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, password, code string, cancel bool, rateKey string) (eventErr error) {
 	var subject string
-	source := ""
-	defer s.rt.recordOperationFailure(ctx, &subject, "closure", source, &eventErr)
+	source := s.rt.authSource(rateKey)
+	method := "closure-request"
+	if cancel {
+		method = "closure-cancel"
+	}
+	defer s.rt.recordOperationFailure(ctx, &subject, method, source, &eventErr)
 	rt := s.rt
 	sess, u, _, err := rt.sessionState(ctx, rt.root, session, browser, rt.nowUnix(), false, true)
 	if err == nil {
@@ -153,7 +186,7 @@ func (s *AccountService) ChangeClosure(ctx context.Context, session, browser, pa
 			id = ""
 			due = 0
 		}
-		if err := tx.SaveLoginEvent(ctx, current.Subject, "closure", "ok", source, now); err != nil {
+		if err := tx.SaveLoginEvent(ctx, current.Subject, method, "ok", source, now); err != nil {
 			return err
 		}
 		if err := tx.SetClosure(ctx, current, id, due, current.PolicyRevision+1); err != nil {

@@ -51,8 +51,8 @@ func (s *Store) SetClosure(ctx context.Context, u model.User, id string, due, re
 }
 
 // DueClosures 仅选取一批候选，释放读游标后由每个写事务复核申请编号。
-func (s *Store) DueClosures(ctx context.Context, now int64) ([]model.User, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT subject,closure_id FROM users WHERE closure_due>0 AND closure_due<=? ORDER BY closure_due LIMIT 32`, now)
+func (s *Store) DueClosures(ctx context.Context, now, afterDue, afterID int64) ([]model.User, error) {
+	rows, err := s.exec.QueryContext(ctx, `SELECT subject,closure_id,closure_due,id FROM users WHERE closure_due>0 AND closure_due<=? AND (closure_due,id)>(?,?) ORDER BY closure_due,id LIMIT 32`, now, afterDue, afterID)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (s *Store) DueClosures(ctx context.Context, now int64) ([]model.User, error
 	var out []model.User
 	for rows.Next() {
 		var u model.User
-		if err := rows.Scan(&u.Subject, &u.ClosureID); err != nil {
+		if err := rows.Scan(&u.Subject, &u.ClosureID, &u.ClosureDue, &u.ID); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

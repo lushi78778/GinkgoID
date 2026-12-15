@@ -71,10 +71,10 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	if !s.rt.isDomainAllowedGlobal(domain) {
 		return SendEmailResult{}, ErrEmailNotAllowed
 	}
-	if err := s.rt.checkRateLimit(ctx, "email-ip", in.RateLimitKey, emailSendIPLimit, emailSendIPWindowSec); err != nil {
+	if err := s.rt.limitMailSource(ctx, in.RateLimitKey); err != nil {
 		return SendEmailResult{}, err
 	}
-	if err := s.rt.checkRateLimit(ctx, "email-addr", s.rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec); err != nil {
+	if err := s.rt.limitMailAddress(ctx, addr); err != nil {
 		return SendEmailResult{}, err
 	}
 
@@ -153,7 +153,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if !s.rt.isDomainAllowedGlobal(domain) {
 		return SendEmailResult{}, ErrEmailNotAllowed
 	}
-	if err := s.rt.checkRateLimit(ctx, "email-ip", in.RateLimitKey, emailSendIPLimit, emailSendIPWindowSec); err != nil {
+	if err := s.rt.limitMailSource(ctx, in.RateLimitKey); err != nil {
 		return SendEmailResult{}, err
 	}
 	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
@@ -165,7 +165,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if err != nil {
 		return SendEmailResult{}, err
 	}
-	if err := s.rt.checkRateLimit(ctx, "email-addr", s.rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec); err != nil {
+	if err := s.rt.limitMailAddress(ctx, addr); err != nil {
 		return SendEmailResult{}, err
 	}
 	authUser, err := s.rt.root.UserAuthByID(ctx, user.ID)
@@ -444,7 +444,17 @@ func (s *EmailVerificationService) sendTriggeredMail(ctx context.Context, msg ma
 	if err := s.reserveMailBudget(ctx, true, opts.PrimaryMailIsAliyun); err != nil {
 		return err
 	}
-	err := opts.SendMail(ctx, msg)
+	// 只记录实际调用的结果，不把预算拒绝计作投递失败。兜底单独计数。
+	deliver := func(send func(context.Context, mailer.Message) error) error {
+		err := send(ctx, msg)
+		if err != nil {
+			s.rt.mailFailed.Add(1)
+		} else {
+			s.rt.mailSent.Add(1)
+		}
+		return err
+	}
+	err := deliver(opts.SendMail)
 	if err == nil {
 		return nil
 	}
@@ -456,7 +466,7 @@ func (s *EmailVerificationService) sendTriggeredMail(ctx context.Context, msg ma
 		return err
 	}
 	opts.Logger.Warn("Resend 发信失败，转由阿里云发送")
-	if err := opts.SendFallbackMail(ctx, msg); err != nil {
+	if err := deliver(opts.SendFallbackMail); err != nil {
 		opts.Logger.Warn("阿里云兜底发信失败")
 		return ErrMailerUnavailable
 	}
@@ -568,4 +578,11 @@ func recordEmailFailure(ctx context.Context, tx *dao.Store, hash [32]byte, now i
 		return ErrInvalidInput
 	}
 	return nil
+}
+
+func (rt *sharedRuntime) limitMailSource(ctx context.Context, key string) error {
+	return rt.checkRateLimit(ctx, "email-ip", key, emailSendIPLimit, emailSendIPWindowSec)
+}
+func (rt *sharedRuntime) limitMailAddress(ctx context.Context, addr string) error {
+	return rt.checkRateLimit(ctx, "email-addr", rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec)
 }

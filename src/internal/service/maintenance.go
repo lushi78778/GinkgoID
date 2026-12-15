@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -16,7 +18,9 @@ import (
 
 // MaintenanceService 负责启动前状态校正、独立处置日志重放、定时清理及备份恢复凭据失效。
 type MaintenanceService struct {
-	rt *sharedRuntime
+	sweep             sync.Mutex
+	afterDue, afterID int64
+	rt                *sharedRuntime
 }
 
 // Ping 检查底层存储是否可响应只读探活，供 /readyz 健康检查使用。
@@ -45,25 +49,57 @@ func (s *MaintenanceService) RunStartupChecks(ctx context.Context) error {
 	return nil
 }
 
+type cleanupReport struct {
+	at     int64
+	failed bool
+}
+
 // RunCleanup 执行周期性过期数据与墓碑清理。
-func (s *MaintenanceService) RunCleanup(ctx context.Context) error {
+func (s *MaintenanceService) RunCleanup(ctx context.Context) (err error) {
+	defer func() { s.rt.lastCleanup.Store(&cleanupReport{at: s.rt.nowUnix(), failed: err != nil}) }()
 	now := s.rt.nowUnix()
-	due, err := s.rt.root.DueClosures(ctx, now)
+	// 两类任务各自有时间预算，注销积压时仍能回收过期数据。
+	closeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	failures := s.cleanClosures(closeCtx, now)
+	cancel()
+	dataCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	return errors.Join(failures, s.rt.root.Cleanup(dataCtx, model.CleanupLimits{
+		Now: now, RefreshBefore: now - model.CleanupGraceSeconds, CodeBefore: now - model.CleanupGraceSeconds, RateBefore: now - model.CleanupGraceSeconds,
+	}))
+}
+
+// 游标只记录已尝试的位置，失败记录留在数据库，下次绕回后重试。
+func (s *MaintenanceService) cleanClosures(ctx context.Context, now int64) error {
+	s.sweep.Lock()
+	defer s.sweep.Unlock()
+	due, err := s.rt.root.DueClosures(ctx, now, s.afterDue, s.afterID)
+	if err == nil && len(due) == 0 && s.afterDue != 0 {
+		s.afterDue, s.afterID = 0, 0
+		due, err = s.rt.root.DueClosures(ctx, now, 0, 0)
+	}
 	if err != nil {
 		return err
 	}
 	account := AccountService{rt: s.rt}
 	var failures error
+	failed := 0
 	for _, u := range due {
+		if ctx.Err() != nil {
+			return errors.Join(failures, ctx.Err())
+		}
+		s.afterDue, s.afterID = u.ClosureDue, u.ID
 		// 单个申请失败保持封闭，继续处理本批其余账号和过期数据。
-		failures = errors.Join(failures, account.deleteUser(ctx, DeleteUserInput{Subject: u.Subject, RequestID: "closure-" + u.ClosureID}, u.ClosureID))
+		err = account.deleteUser(ctx, DeleteUserInput{Subject: u.Subject, RequestID: "closure-" + u.ClosureID}, u.ClosureID)
+		if err != nil {
+			failed++
+			failures = errors.Join(failures, err)
+		}
 	}
-	return errors.Join(failures, s.rt.root.Cleanup(ctx, model.CleanupLimits{
-		Now:           now,
-		RefreshBefore: now - model.CleanupGraceSeconds,
-		CodeBefore:    now - model.CleanupGraceSeconds,
-		RateBefore:    now - model.CleanupGraceSeconds,
-	}))
+	if len(due) > 0 {
+		s.rt.opts.Logger.Info("到期注销处理", "尝试", len(due), "失败", failed)
+	}
+	return failures
 }
 
 // InvalidateCredentials 执行恢复前全量凭据失效命令（maintenance invalidate-credentials）。
@@ -173,6 +209,7 @@ func (s *MaintenanceService) replayPendingJournal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.rt.startupPending.Store(int64(len(pending)))
 	for _, entry := range pending {
 		finished := true
 		if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {

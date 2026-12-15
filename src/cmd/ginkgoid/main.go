@@ -283,9 +283,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	go func() {
 		defer close(cleanupDone)
 		runOnce := func() {
-			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			if err := svcs.Maintenance.RunCleanup(cctx); err != nil && !errors.Is(err, context.Canceled) {
+			if err := svcs.Maintenance.RunCleanup(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				logger.Error("周期清理失败", "err", err)
 			}
 		}

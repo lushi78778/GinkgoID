@@ -21,6 +21,8 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
@@ -38,10 +40,14 @@ const (
 )
 
 type sharedRuntime struct {
-	opts      Options
-	root      *dao.Store
-	bcryptSem chan struct{}
-	dummyHash []byte
+	lastCleanup          atomic.Pointer[cleanupReport]
+	mailSent, mailFailed atomic.Uint64
+	startupPending       atomic.Int64
+	closureSending       sync.Map // 同一主体只允许一次在途注销发信。
+	opts                 Options
+	root                 *dao.Store
+	bcryptSem            chan struct{}
+	dummyHash            []byte
 }
 
 // NewServices 校验装配选项，并从根 Store 绑定各用例的查询和事务依赖。

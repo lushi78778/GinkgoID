@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 )
 
 func TestClosureLifecycle(t *testing.T) {
@@ -14,7 +15,7 @@ func TestClosureLifecycle(t *testing.T) {
 	e := newTestEnv(t, false, false)
 	session, browser, _ := e.setupVerifiedAdminAndRP(t)
 	a := e.svcs.Account
-	if err := a.SendClosureCode(ctx, session, browser); !errors.Is(err, ErrForbidden) {
+	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("管理员不能注销", err)
 	}
 	e.execTestSQL(t, "UPDATE users SET is_admin=0")
@@ -42,14 +43,14 @@ func TestClosureLifecycle(t *testing.T) {
 		return res.NewCredential
 	}
 	change := func(cancel bool) {
-		if err := a.SendClosureCode(ctx, session, browser); err != nil {
+		if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 		code := e.lastCode(t)
-		if err := a.ChangeClosure(ctx, session, browser, password, code, !cancel); err == nil {
+		if err := a.ChangeClosure(ctx, session, browser, password, code, !cancel, "192.0.2.1"); err == nil {
 			t.Fatal("操作方向混淆")
 		}
-		if err := a.ChangeClosure(ctx, session, browser, password, code, cancel); err != nil {
+		if err := a.ChangeClosure(ctx, session, browser, password, code, cancel, "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := a.ClosureState(ctx, session, browser); err == nil {
@@ -111,27 +112,27 @@ func TestClosureGuardsAndRetry(t *testing.T) {
 	session, browser, _ := e.setupVerifiedAdminAndRP(t)
 	a := e.svcs.Account
 	e.execTestSQL(t, "UPDATE users SET is_admin=0,protected_at=1")
-	if err := a.SendClosureCode(ctx, session, browser); !errors.Is(err, ErrForbidden) {
+	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("受保护账号发码", err)
 	}
 	e.execTestSQL(t, "UPDATE users SET protected_at=NULL")
-	if err := a.SendClosureCode(ctx, session, browser); err != nil {
+	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	code := e.lastCode(t)
 	e.execTestSQL(t, "UPDATE users SET policy_revision=policy_revision+1")
 	const password = "owner-password-123"
-	if err := a.ChangeClosure(ctx, session, browser, password, code, false); !errors.Is(err, ErrInvalidCredentials) {
+	if err := a.ChangeClosure(ctx, session, browser, password, code, false, "192.0.2.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("旧策略验证码被接受", err)
 	}
-	if err := a.SendClosureCode(ctx, session, browser); err != nil {
+	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	code = e.lastCode(t)
-	if err := a.ChangeClosure(ctx, session, browser, "wrong", code, false); !errors.Is(err, ErrInvalidCredentials) {
+	if err := a.ChangeClosure(ctx, session, browser, "wrong", code, false, "192.0.2.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("错误密码被接受", err)
 	}
-	if err := a.ChangeClosure(ctx, session, browser, password, code, false); err != nil {
+	if err := a.ChangeClosure(ctx, session, browser, password, code, false, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	u, err := e.st.UserByUsername(ctx, "owner")
@@ -162,5 +163,62 @@ func TestClosureGuardsAndRetry(t *testing.T) {
 	}
 	if _, err := e.st.UserByUsername(ctx, "owner"); !errors.Is(err, dao.ErrNotFound) {
 		t.Fatal("重试未删除", err)
+	}
+}
+
+func TestClosureFailedResend(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	session, browser, _ := e.setupVerifiedAdminAndRP(t)
+	e.execTestSQL(t, "UPDATE users SET is_admin=0")
+	a := e.svcs.Account
+	const key = "192.0.2.1"
+	send := func() error { return a.SendClosureCode(ctx, session, browser, key) }
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	code := e.lastCode(t)
+	a.rt.opts.SendMail = func(context.Context, mailer.Message) error {
+		if err := send(); !errors.Is(err, ErrRateLimited) {
+			t.Fatal("在途重发", err)
+		}
+		return mailer.ErrDeliveryRejected
+	}
+	if err := send(); !errors.Is(err, ErrMailerUnavailable) {
+		t.Fatal(err)
+	}
+	if err := send(); !errors.Is(err, ErrRateLimited) {
+		t.Fatal("未共享绑定邮箱额度", err)
+	}
+	if err := a.ChangeClosure(ctx, session, browser, "owner-password-123", code, false, key); err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := a.rt.nowUnix()
+	events, err := e.st.LoginEvents(ctx, u.ID, now, now+1, 0, 1)
+	if err != nil || len(events) != 1 || events[0].Method != "closure-request" || events[0].Source != a.rt.authSource(key) {
+		t.Fatal(events, err)
+	}
+}
+
+func TestClosureQueueProgress(t *testing.T) {
+	e := newTestEnv(t, false, false)
+	e.setupVerifiedAdminAndRP(t)
+	e.execTestSQL(t, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<33)
+ INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at,closure_id,closure_due,protected_at)
+ SELECT printf('%06d',70000+i),'sample'||i,X'01','v1',1,1,'ticket'||i,1,1 FROM ids`)
+	ctx := context.Background()
+	m := e.svcs.Maintenance
+	for _, want := range []int64{32, 1, 32} {
+		prev := m.afterID
+		if err := m.RunCleanup(ctx); err == nil {
+			t.Fatal("未报告受保护账号")
+		}
+		if want == 1 && m.afterID != prev+1 || want == 32 && m.afterID != 33 {
+			t.Fatal("轮转顺序错误", m.afterID)
+		}
 	}
 }

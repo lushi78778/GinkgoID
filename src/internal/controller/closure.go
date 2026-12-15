@@ -50,9 +50,14 @@ func (h *Handler) AccountClosure(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		rateKey, err := h.extractRateLimitKey(r)
+		if err != nil {
+			h.renderLocalError(w, 400, "invalid_request", "无法识别来源地址")
+			return
+		}
 		switch form["action"] {
 		case "send":
-			err = a.SendClosureCode(r.Context(), session, browser)
+			err = a.SendClosureCode(r.Context(), session, browser, rateKey)
 			if err == nil {
 				message = "验证码已发送至绑定邮箱，10 分钟内有效。"
 			}
@@ -61,7 +66,7 @@ func (h *Handler) AccountClosure(w http.ResponseWriter, r *http.Request) {
 				message = "请先确认已了解操作后果。"
 				break
 			}
-			err = a.ChangeClosure(r.Context(), session, browser, form["password"], form["code"], due != 0)
+			err = a.ChangeClosure(r.Context(), session, browser, form["password"], form["code"], due != 0, rateKey)
 			if err == nil {
 				clearHostCookie(w, cookieSession)
 				h.renderPage(w, 200, "closure.html", cspSameOrigin, map[string]any{"Title": "注销办理结果", "Done": true, "Cancelled": due != 0})
