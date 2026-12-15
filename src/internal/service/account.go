@@ -105,62 +105,82 @@ func (s *AccountService) Register(ctx context.Context, in RegisterInput) error {
 			return ErrInvalidInput
 		}
 
-		subject, err := s.allocateSubject(ctx, tx)
-		if err != nil {
-			return err
-		}
-		userID, err := tx.CreateUser(ctx, model.User{
-			Subject:         subject,
-			Username:        username,
-			PasswordHash:    pwHash,
-			IsAdmin:         false,
-			TermsVersion:    s.rt.opts.TermsVersion,
-			TermsAcceptedAt: now,
-			CreatedAt:       now,
-		})
+		return s.createRegistered(ctx, tx, username, pwHash, bindingID, eventID, ch, now, nil)
+	})
+}
+
+func (s *AccountService) createRegistered(ctx context.Context, tx *dao.Store, username string, pwHash []byte, bindingID, eventID [16]byte, ch model.EmailChallenge, now int64, x *model.ExternalIdentity) error {
+	subject, err := s.allocateSubject(ctx, tx)
+	if err != nil {
+		return err
+	}
+	userID, err := tx.CreateUser(ctx, model.User{
+		Subject:         subject,
+		Username:        username,
+		PasswordHash:    pwHash,
+		IsAdmin:         false,
+		TermsVersion:    s.rt.opts.TermsVersion,
+		TermsAcceptedAt: now,
+		CreatedAt:       now,
+	})
+	if errors.Is(err, dao.ErrConflict) {
+		return ErrUsernameUnavailable
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := tx.UpsertUserEmail(ctx, model.UserEmail{
+		UserID:        userID,
+		BindingID:     bindingID,
+		Address:       ch.Address,
+		Domain:        ch.Domain,
+		PolicyVersion: ch.PolicyVersion,
+		VerifiedAt:    now,
+	}); err != nil {
 		if errors.Is(err, dao.ErrConflict) {
-			return ErrUsernameUnavailable
+			return ErrInvalidInput
 		}
-		if err != nil {
-			return err
-		}
+		return err
+	}
 
-		if err := tx.UpsertUserEmail(ctx, model.UserEmail{
-			UserID:        userID,
-			BindingID:     bindingID,
-			Address:       ch.Address,
-			Domain:        ch.Domain,
-			PolicyVersion: ch.PolicyVersion,
-			VerifiedAt:    now,
-		}); err != nil {
-			if errors.Is(err, dao.ErrConflict) {
-				return ErrInvalidInput
-			}
+	if err := tx.SaveLoginEvent(ctx, subject, "registration", "ok", "", now); err != nil {
+		return err
+	}
+	purpose := "register_email_verify"
+	if x != nil {
+		purpose = "register_" + x.Provider
+		if err := tx.BindExternal(ctx, userID, *x, now); err != nil {
 			return err
 		}
-
-		if err := tx.SaveLoginEvent(ctx, subject, "registration", "ok", "", now); err != nil {
-			return err
-		}
-		keyVer, subMAC := s.rt.subjectMACActive(subject)
-		return tx.InsertConsentEvent(ctx, model.ConsentEvent{
-			ID:                    eventID,
-			KeyVersion:            keyVer,
-			SubjectMAC:            subMAC,
-			EventType:             model.ConsentEventEmailBind,
-			PolicyVersion:         ch.PolicyVersion,
-			NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"purpose": "register_email_verify"}),
-			RetainOnAccountDelete: true,
-			OccurredAt:            now,
-			RetainUntil:           now + model.ConsentEventRetainLong,
-		})
+	}
+	keyVer, subMAC := s.rt.subjectMACActive(subject)
+	return tx.InsertConsentEvent(ctx, model.ConsentEvent{
+		ID:                    eventID,
+		KeyVersion:            keyVer,
+		SubjectMAC:            subMAC,
+		EventType:             model.ConsentEventEmailBind,
+		PolicyVersion:         ch.PolicyVersion,
+		NoticeSnapshotJSON:    buildConsentSnapshotJSON(map[string]any{"purpose": purpose}),
+		RetainOnAccountDelete: true,
+		OccurredAt:            now,
+		RetainUntil:           now + model.ConsentEventRetainLong,
 	})
 }
 
 // Login 校验凭据并按浏览器、授权流程和邮箱验证状态建立或沿用会话。
 func (s *AccountService) Login(ctx context.Context, in LoginInput) (result SessionResult, loginErr error) {
+	return s.login(ctx, in, nil)
+}
+
+// 第三方凭据只能由服务端完成换码后传入，表单 method 无法构造。
+func (s *AccountService) login(ctx context.Context, in LoginInput, external *model.ExternalIdentity) (result SessionResult, loginErr error) {
 	var subject string
 	method, source := s.rt.loginLabels(in)
+	if external != nil {
+		method = external.Provider
+		in.Method = method
+	}
 	event := model.LoginEvent{Method: method, Source: source, Device: in.Device}
 	defer func() {
 		if loginErr != nil {
@@ -174,7 +194,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 		return SessionResult{}, err
 	}
 	passwordLogin := in.Method == "" || in.Method == "password"
-	if !passwordLogin && in.Method != "totp" && in.Method != "passkey" {
+	if external == nil && !passwordLogin && in.Method != "totp" && in.Method != "passkey" {
 		return SessionResult{}, ErrInvalidCredentials
 	}
 	username, err := model.NormalizeUsername(in.Username)
@@ -279,7 +299,14 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 				return ErrInvalidCredentials
 			}
 		}
-		if !passwordLogin {
+		if external != nil {
+			if fresh.IsAdmin || fresh.IsDemo || fresh.ProtectedAt != nil || fresh.Subject != user.Subject {
+				return ErrForbidden
+			}
+			if err := tx.UseExternal(ctx, fresh.ID, *external, now); err != nil {
+				return ErrInvalidCredentials
+			}
+		} else if !passwordLogin {
 			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now)
 			if altErr != nil {
 				if commitReject {
@@ -293,7 +320,7 @@ func (s *AccountService) Login(ctx context.Context, in LoginInput) (result Sessi
 			}
 		}
 		// 密码和通行密钥登录成功后解除 TOTP 连续失败锁定。TOTP 成功时由消费时间步的条件更新清零。
-		if in.Method != "totp" {
+		if external == nil && in.Method != "totp" {
 			if err := tx.ResetLoginTOTPFailures(ctx, fresh.ID); err != nil {
 				return err
 			}

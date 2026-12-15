@@ -202,6 +202,7 @@ func runServe(parentCtx context.Context, lookup func(string) (string, bool), res
 	}
 
 	svcs, err := service.NewServices(parentCtx, st, service.Options{
+		External:             cfg.External,
 		Issuer:               cfg.Issuer,
 		TermsVersion:         cfg.TermsVersion,
 		PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,

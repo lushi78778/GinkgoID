@@ -150,6 +150,9 @@ func (s *Store) UseLoginRecoveryCode(ctx context.Context, userID int64, hash [32
 
 // ClearUserLoginMethods 清除指定账号的可选登录凭据和恢复码。
 func (s *Store) ClearUserLoginMethods(ctx context.Context, userID int64) error {
+	if _, err := s.exec.ExecContext(ctx, "DELETE FROM external_identities WHERE user_id=?", userID); err != nil {
+		return err
+	}
 	if err := s.DeleteLoginTOTP(ctx, userID); err != nil {
 		return err
 	}
@@ -201,6 +204,7 @@ func loginMethodChanged(result sql.Result, err error) error {
 // ClearRestoredLoginMethods 防止旧快照恢复已撤销的凭据或已消费的恢复码。
 func (s *Store) ClearRestoredLoginMethods(ctx context.Context) error {
 	for _, query := range []string{
+		`DELETE FROM external_identities`,
 		`DELETE FROM login_totp`,
 		`DELETE FROM login_passkeys`,
 		`DELETE FROM login_recovery_codes`,

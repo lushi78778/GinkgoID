@@ -14,7 +14,7 @@
     <h2 class="section-title" id="account-security">账号安全</h2>
     {{if .Protected}}<p role="status">{{if .Demo}}演示账号仅供体验，无法修改资料或安全设置。{{else}}管理员已开启账号保护，如需修改请联系管理员。{{end}}</p>{{else}}
     <div class="button-row">
-      <a class="btn btn-primary" href="/account/password">修改密码</a>
+      {{if .FirstPassword}}<a class="btn btn-primary" href="#external">设置本地密码</a>{{else}}<a class="btn btn-primary" href="/account/password">修改密码</a>{{end}}
       <a class="btn btn-secondary" href="/account/login-methods#totp">动态验证码</a>
       <a class="btn btn-secondary" href="/account/login-methods#passkeys">通行密钥</a>
       <a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>
@@ -40,6 +40,36 @@
     </dl>
   </section>
 
+  {{if and (not .Protected) (not .IsAdmin) (or .Providers .Links .FirstPassword)}}
+  <section class="panel space-y-3" id="external">
+    <h2 class="section-title">第三方登录</h2>
+    {{if .FirstPassword}}
+      <p>请先设置本地密码，以便管理绑定、下载数据和办理注销。</p>
+      <form method="post" action="/account/external">{{template "csrf_field" .ExternalCSRF}}<button class="btn btn-primary" name="action" value="send">向绑定邮箱发送设置密码验证码</button></form>
+    {{end}}
+    {{range .Links}}
+      <p>{{if eq .Identity.Provider "github"}}GitHub{{else}}Gitee{{end}} · {{.Identity.Login}} · 绑定于 {{.Bound}}{{if .Used}} · 最近使用 {{.Used}}{{end}}</p>
+      {{if not $.FirstPassword}}
+      <details><summary>解除绑定</summary>
+        <form class="space-y-3" method="post" action="/account/external">
+          {{template "csrf_field" $.ExternalCSRF}}
+          <input type="hidden" name="provider" value="{{.Identity.Provider}}">
+          <input type="hidden" name="id" value="{{.Identity.ID}}">
+          <label class="field">当前密码（近期通过通行密钥登录可留空）<input type="password" name="password" autocomplete="current-password"></label>
+          <button class="btn btn-danger" name="action" value="unbind">确认解绑并退出所有会话</button>
+        </form>
+      </details>
+      {{end}}
+    {{end}}
+    {{if not .FirstPassword}}{{range .Providers}}{{if not (index $.BoundProviders .)}}
+    <form method="post" action="/account/external">
+      {{template "csrf_field" $.ExternalCSRF}}
+      <input type="hidden" name="provider" value="{{.}}">
+      <button class="btn btn-secondary" name="action" value="bind">绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>
+    </form>
+    {{end}}{{end}}{{end}}
+  </section>
+  {{end}}
   <section class="panel space-y-3" aria-labelledby="account-consents">
     <h2 class="section-title" id="account-consents">已授权站点</h2>
     {{if .Consents}}

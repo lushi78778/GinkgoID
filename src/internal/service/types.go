@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -30,6 +31,9 @@ type MailSender func(ctx context.Context, msg mailer.Message) error
 
 // Options 保存装配全部 Service 所需的运行配置、密钥与依赖端口。
 type Options struct {
+	// ExternalTransport 用于在测试中隔离第三方请求，生产使用默认 HTTPS 传输。
+	ExternalTransport http.RoundTripper
+	External          map[string]config.ExternalClient
 	// LookupTXT 可替换系统 DNS 解析器，用于确定性测试接入申请。
 	LookupTXT            func(context.Context, string) ([]string, error)
 	Issuer               string

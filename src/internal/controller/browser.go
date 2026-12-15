@@ -214,6 +214,10 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if form["step"] == "external" {
+		h.beginExternal(w, r, form["provider"], tx, false)
+		return
+	}
 	if form["step"] == "identify" {
 		username, err := model.NormalizeUsername(form["username"])
 		if err != nil {
@@ -305,6 +309,10 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.finishLogin(w, r, res, bCred, tx)
+}
+
+func (h *Handler) finishLogin(w http.ResponseWriter, r *http.Request, res service.SessionResult, bCred, tx string) {
 	if res.NewCredential != "" {
 		h.setHostCookie(w, cookieSession, res.NewCredential, res.ExpiresAt)
 	}

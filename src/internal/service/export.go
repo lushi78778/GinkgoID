@@ -201,10 +201,14 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 				return ErrSummaryLimit
 			}
 		}
+		links, err := tx.ExternalLinks(ctx, u.ID)
+		if err != nil {
+			return err
+		}
 		a := users[0]
 		files = map[string]any{
 			"account.json":      map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now, "closure_due": current.ClosureDue},
-			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected},
+			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected, "external": links},
 			"login_events.json": events, "login_activity.json": activity, "authorized_apps.json": grants, "developer_applications.json": apps, "consent_history.json": history,
 		}
 		return nil

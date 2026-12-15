@@ -211,9 +211,13 @@ func (rt *sharedRuntime) comparePassword(ctx context.Context, hash []byte, passw
 	if model.ValidatePasswordEncoding(password) != nil {
 		return ErrInvalidCredentials
 	}
+	missing := string(hash) == noPassword
+	if missing {
+		hash = rt.dummyHash
+	}
 	return rt.withBcryptPermit(ctx, func() error {
 		err := bcrypt.CompareHashAndPassword(hash, []byte(password))
-		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		if missing || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			return ErrInvalidCredentials
 		}
 		if err != nil {

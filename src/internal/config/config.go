@@ -37,8 +37,12 @@ type PrivacyKeyRing struct {
 	Keys   map[string][]byte
 }
 
+// ExternalClient 为可选第三方登录应用配置。
+type ExternalClient struct{ ID, Secret string }
+
 // Config 保存经校验的 GinkgoID 运行时与 CLI 配置。
 type Config struct {
+	External             map[string]ExternalClient
 	DemoURL              string
 	Issuer               string
 	ICPRecordNumber      string
@@ -158,6 +162,17 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 
 	if cfg.TrustedProxyCIDRs, err = parseCIDRList(get("GINKGOID_TRUSTED_PROXY_CIDRS", "")); err != nil {
 		return Config{}, fmt.Errorf("GINKGOID_TRUSTED_PROXY_CIDRS: %w", err)
+	}
+	cfg.External = map[string]ExternalClient{}
+	for _, p := range []string{"github", "gitee"} {
+		prefix := "GINKGOID_" + strings.ToUpper(p) + "_CLIENT_"
+		id, secret := strings.TrimSpace(get(prefix+"ID", "")), strings.TrimSpace(get(prefix+"SECRET", ""))
+		if (id == "") != (secret == "") {
+			return Config{}, fmt.Errorf("%s 应用凭据须成对配置", p)
+		}
+		if id != "" {
+			cfg.External[p] = ExternalClient{ID: id, Secret: secret}
+		}
 	}
 	if cfg.AllowRegistration, err = parseStrictBool(get("GINKGOID_ALLOW_REGISTRATION", "false")); err != nil {
 		return Config{}, fmt.Errorf("GINKGOID_ALLOW_REGISTRATION: %w", err)

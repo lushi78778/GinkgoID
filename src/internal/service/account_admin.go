@@ -235,6 +235,18 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
 			return err
 		}
+		// 管理员禁用上游登录。交接前须先设置本地密码并解除第三方绑定。
+		links, err := tx.ExternalLinks(ctx, toUser.ID)
+		if err != nil {
+			return err
+		}
+		auth, err := tx.UserAuthByID(ctx, toUser.ID)
+		if err != nil {
+			return err
+		}
+		if len(links) > 0 || string(auth.PasswordHash) == noPassword {
+			return ErrInvalidInput
+		}
 		// 先授予再撤销，避免任何中间态无管理员。
 		if n, err := tx.SetUserAdmin(ctx, toUser.ID, true); err != nil {
 			return err

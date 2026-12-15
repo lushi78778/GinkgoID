@@ -31,7 +31,7 @@ import (
 )
 
 // releaseVersion 与发布标签一致。服务版本和用户同意的协议、隐私规则版本独立维护。
-const releaseVersion = "v1.3.0-alpha.5"
+const releaseVersion = "v1.4.0-alpha.1"
 
 const (
 	cookieSession        = "__Host-ginkgo_session"
@@ -44,7 +44,7 @@ const (
 	maxOnceEntries = 64
 	onceSecretTTL  = 60 * time.Second
 
-	cspCrossRedirect     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'"
+	cspCrossRedirect     = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self'; script-src 'self'; img-src 'self'"
 	cspCrossRedirectInit = cspCrossRedirect + "; connect-src 'self'"
 	cspSameOrigin        = cspCrossRedirect + "; form-action 'self'"
 	cspSameOriginScript  = cspCrossRedirectInit + "; form-action 'self'"
@@ -125,7 +125,7 @@ func New(cfg Config) (*Handler, error) {
 
 	pageFiles := []string{
 		"home.html", "terms.html", "privacy.html", "developer_guide.html",
-		"login.html", "register.html", "consent.html",
+		"external.html", "login.html", "register.html", "consent.html",
 		"admin_auth.html", "account.html", "closure.html", "account_username.html", "account_password.html", "account_email.html", "account_login_methods.html",
 		"admin_clients.html", "admin_users.html",
 		"admin_client_detail.html", "admin_client_secret.html",
@@ -195,6 +195,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
 	data["AllowRegistration"] = h.cfg.AllowRegistration
 	data["PrivacyMailDelivery"] = h.cfg.PrivacyMailDelivery
+	data["Providers"] = h.cfg.Services.Account.ExternalProviders()
 	data["Assets"] = h.assets
 	data["Page"] = strings.TrimSuffix(name, ".html")
 

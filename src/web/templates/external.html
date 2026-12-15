@@ -1,0 +1,45 @@
+{{define "content"}}
+<section class="narrow space-y-5">
+  <h1 class="page-title">{{.Title}}</h1>
+  {{if .First}}
+  <form class="space-y-4" action="/account/external" method="post">
+    {{template "csrf_field" .CSRF}}
+    <input type="hidden" name="handle" value="{{.First}}">
+    <label class="field">已绑定邮箱收到的验证码（5 分钟内有效）<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>
+    <label class="field">新密码（至少 12 个字符，最多 72 字节）<input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+    <button class="btn btn-primary" name="action" value="set">设置密码并退出登录</button>
+  </form>
+  {{else}}
+  {{with .Step}}
+  <p>{{if eq .Provider "github"}}GitHub{{else}}Gitee{{end}} · {{.Login}}</p>
+  <form class="space-y-4" action="/auth/confirm" method="post">
+    {{template "csrf_field" $.CSRF}}
+    <input type="hidden" name="provider" value="{{.Provider}}">
+    <input type="hidden" name="handle" value="{{.Handle}}">
+    <input type="hidden" name="tx" value="{{.Tx}}">
+    {{if .Binding}}
+      <p>确认这是你自己的第三方账号。绑定后可用它登录当前 GinkgoID 账号。</p>
+      <label class="field">当前密码（近期使用通行密钥登录可留空）<input type="password" name="password" autocomplete="current-password"></label>
+      <button class="btn btn-primary">确认绑定</button>
+    {{else if not (or .Email .Challenge)}}
+      <p>未获得可直接使用的已验证邮箱，请先验证邮箱。已有账号请登录后绑定。</p>
+      <p class="muted">邮箱用于账号验证和安全通知。{{$.PrivacyMailDelivery}} <a class="link" href="/privacy" target="_blank" rel="noreferrer">个人信息处理规则</a></p>
+      <label class="field">邮箱<input name="email" type="email" autocomplete="email" required></label>
+      <button class="btn btn-primary" name="action" value="send">发送验证码</button>
+    {{else}}
+      {{if .Email}}<p>将使用已验证的邮箱 {{.Email}} 创建账号。</p>{{else}}
+      <input type="hidden" name="challenge" value="{{.Challenge}}">
+      <label class="field">邮箱验证码（请在 5 分钟内完成注册，若收到安全提醒请登录原账号绑定）<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>
+      {{end}}
+      <p class="muted">自动分配用户名，之后可修改。留空密码时仅能通过此平台登录，需在账户页通过邮箱设置密码后才能管理登录方式和办理敏感操作。</p>
+      <label class="field">本地密码（可选，至少 12 个字符，最多 72 字节）<input type="password" name="password" autocomplete="new-password" minlength="12"></label>
+      <label class="check"><input type="checkbox" name="terms" required><span>我已阅读并同意<a class="link" href="/terms" target="_blank" rel="noreferrer">账号服务协议</a>和<a class="link" href="/privacy" target="_blank" rel="noreferrer">个人信息处理规则</a>。</span></label>
+      <label class="check"><input type="checkbox" name="age" required>我确认已年满 14 周岁。</label>
+      <button class="btn btn-primary">创建账号并登录</button>
+    {{end}}
+  </form>
+  {{end}}
+  {{end}}
+  <a class="link" href="/login">返回登录</a>
+</section>
+{{end}}

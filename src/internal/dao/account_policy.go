@@ -49,7 +49,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		if _, err := s.exec.ExecContext(ctx, accountPolicySchema); err != nil {
 			return fmt.Errorf("升级账号策略: %w", err)
 		}
-	case 130, 131, 132, 133:
+	case 130, 131, 132, 133, 134:
 	default:
 		return fmt.Errorf("不支持的数据库版本 %d", version)
 	}
@@ -82,6 +82,15 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		}
 	}
 	_, err = s.exec.ExecContext(ctx, `SELECT client_id,device FROM auth_events LIMIT 0`)
+	if err != nil {
+		return err
+	}
+	if version < 134 {
+		if _, err = s.exec.ExecContext(ctx, externalSchema); err != nil {
+			return fmt.Errorf("升级第三方登录: %w", err)
+		}
+	}
+	_, err = s.exec.ExecContext(ctx, `SELECT provider,remote_id,user_id,login,bound_at,last_used FROM external_identities LIMIT 0`)
 	return err
 }
 
@@ -100,6 +109,7 @@ func (s *Store) SetDemoClients(ctx context.Context, userID int64, ids []string, 
  AND NOT EXISTS(SELECT 1 FROM client_applications WHERE applicant_id=?1)
  AND NOT EXISTS(SELECT 1 FROM login_totp WHERE user_id=?1)
  AND NOT EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?1)
+ AND NOT EXISTS(SELECT 1 FROM external_identities WHERE user_id=?1)
  AND NOT EXISTS(SELECT 1 FROM login_recovery_codes WHERE user_id=?1)`, userID)
 	if err != nil {
 		return err

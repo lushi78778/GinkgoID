@@ -60,7 +60,7 @@
       <form class="method-form" method="post" action="/login">
         {{template "login_identity" .}}
         <input type="hidden" name="method" value="recovery">
-        <p class="muted">重置会结束此账户的全部会话，并清除动态验证码、通行密钥和其余恢复码。</p>
+        <p class="muted">重置会结束此账户的全部会话，并清除第三方绑定、动态验证码、通行密钥和其余恢复码。</p>
         <label class="field">恢复码
           <input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="22" required>
         </label>
@@ -85,6 +85,17 @@
       </label>
       <button type="submit" class="btn btn-primary">继续</button>
     </form>
+    {{if .Providers}}
+    <div class="rule space-y-3">
+      <p class="muted">其他登录方式 · {{if .AllowRegistration}}首次使用可按提示注册，{{else}}当前仅限已绑定账号，{{end}}已有账号请先登录后绑定。</p>
+      <form class="button-row" method="post" action="/login">
+        {{template "login_identity" .}}
+        <input type="hidden" name="step" value="external">
+        {{range .Providers}}<button class="btn btn-secondary" name="provider" value="{{.}}">{{if eq . "github"}}GitHub{{else}}Gitee{{end}} 登录</button>{{end}}
+      </form>
+      <p class="muted">继续将前往第三方平台授权读取账号标识、用户名和可用的邮箱信息。<a class="link" href="/privacy">了解详情</a></p>
+    </div>
+    {{end}}
     {{if .AllowRegistration}}
       <p class="muted text-center">还没有账号？<a class="link" href="/register{{if .Tx}}?tx={{.Tx}}{{end}}">前往注册</a></p>
     {{end}}

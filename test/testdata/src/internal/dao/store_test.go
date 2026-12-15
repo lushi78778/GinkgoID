@@ -392,3 +392,51 @@ func TestAccountPolicyMigration(t *testing.T) {
 		t.Fatal("未知版本应拒绝")
 	}
 }
+
+func TestExternalMigrationAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.exec.ExecContext(ctx, `DROP TABLE external_identities;PRAGMA user_version=133;
+ INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at)
+ VALUES ('066001','sample',X'01','v1',1,1),('066002','second',X'02','v1',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 134 {
+		t.Fatal(version, err)
+	}
+	a, err := st.UserBySubject(ctx, "066001")
+	if err != nil || a.Username != "sample" {
+		t.Fatal("旧用户迁移失败", err)
+	}
+	x := model.ExternalIdentity{Provider: "github", ID: 55, Login: "mock"}
+	if err = st.BindExternal(ctx, a.ID, x, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.BindExternal(ctx, 2, x, 1); !errors.Is(err, ErrConflict) {
+		t.Fatal("同一身份重复绑定", err)
+	}
+	other := x
+	other.ID++
+	if err = st.BindExternal(ctx, a.ID, other, 1); !errors.Is(err, ErrConflict) {
+		t.Fatal("同一平台重复绑定", err)
+	}
+	if err = st.ClearRestoredLoginMethods(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.ExternalOwner(ctx, x.Provider, x.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("恢复残留绑定", err)
+	}
+	if err = st.BindExternal(ctx, a.ID, x, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.DeleteUser(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.ExternalOwner(ctx, x.Provider, x.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("注销残留绑定", err)
+	}
+}

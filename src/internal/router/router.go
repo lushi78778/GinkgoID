@@ -41,6 +41,9 @@ func New(h *controller.Handler) http.Handler {
 
 	// 浏览器交互端点。
 	mux.HandleFunc("POST /browser/init", h.BrowserInit)
+	mux.HandleFunc("GET /auth/{provider}/callback", h.ExternalCallback)
+	mux.HandleFunc("POST /auth/confirm", h.ExternalPost)
+	mux.HandleFunc("POST /account/external", h.ExternalManage)
 	mux.HandleFunc("GET /login", h.LoginGet)
 	mux.HandleFunc("POST /login", h.LoginPost)
 	mux.HandleFunc("GET /register", h.RegisterGet)

@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,8 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	var lastMail mailer.Message
 	dnsRecords := map[string][]string{}
 	svcs, err := service.NewServices(ctx, st, service.Options{
+		External:          map[string]config.ExternalClient{"github": {ID: "mock-client", Secret: "mock-secret"}},
+		ExternalTransport: routerOAuthTransport{},
 		LookupTXT: func(_ context.Context, name string) ([]string, error) {
 			return dnsRecords[name], nil
 		},
@@ -194,6 +197,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("登录表单必须保留浏览器的同源信息，Referrer-Policy=%q", got)
 	}
 	loginCSRF := extractInputValue(t, recLoginGet.Body.String(), "csrf")
+	t.Run("第三方登录注册与回调", func(t *testing.T) {
+		testExternalHTTP(t, doReq, jar, loginCSRF)
+	})
 	loginForm := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {loginCSRF}}
 	reqLoginPost := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm.Encode()))
 	reqLoginPost.Header.Set("Origin", "https://id.example.org")
@@ -917,5 +923,51 @@ func verifyIDTokenViaJWKS(t *testing.T, app http.Handler, idToken, wantAud, want
 	if claims.Issuer != "https://id.example.org" || claims.Subject != "066001" || len(claims.Audience) != 1 ||
 		claims.Audience[0] != wantAud || claims.Nonce != wantNonce {
 		t.Fatalf("ID Token claims 不符: %+v", claims)
+	}
+}
+
+type routerOAuthTransport struct{}
+
+func (routerOAuthTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	data := map[string]string{
+		"https://github.com/login/oauth/access_token": `{"access_token":"mock"}`,
+		"https://api.github.com/user":                 `{"id":52,"login":"oauth_tester"}`,
+		"https://api.github.com/user/emails":          `[{"primary":true,"verified":true,"email":"oauth-test@example.org"}]`,
+	}[r.URL.String()]
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+}
+
+func testExternalHTTP(t *testing.T, do func(*http.Request, cookieJar) *httptest.ResponseRecorder, jar cookieJar, csrf string) {
+	isolated := cookieJar{}
+	for k, v := range jar {
+		isolated[k] = v
+	}
+	const origin = "https://id.example.org"
+	post := func(path string, v url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", origin+path, strings.NewReader(v.Encode()))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return do(r, isolated)
+	}
+	start := post("/login", url.Values{"step": {"external"}, "provider": {"github"}, "csrf": {csrf}})
+	loc, err := url.Parse(start.Header().Get("Location"))
+	if err != nil || start.Code != 303 || loc.Host != "github.com" {
+		t.Fatal("发起失败", start.Code)
+	}
+	callback := origin + "/auth/github/callback?code=test&state=" + url.QueryEscape(loc.Query().Get("state"))
+	confirm := do(httptest.NewRequest("GET", callback, nil), isolated)
+	if confirm.Code != 200 || !strings.Contains(confirm.Body.String(), "oauth-test@example.org") {
+		t.Fatal("回调失败", confirm.Code)
+	}
+	v := url.Values{"terms": {"on"}, "age": {"on"}}
+	for _, k := range []string{"handle", "provider", "csrf"} {
+		v.Set(k, extractInputValue(t, confirm.Body.String(), k))
+	}
+	if result := post("/auth/confirm", v); result.Code != 303 || result.Header().Get("Location") != "/account" {
+		t.Fatal("确认注册失败", result.Code)
+	}
+	account := do(httptest.NewRequest("GET", origin+"/account", nil), isolated)
+	if account.Code != 200 || !strings.Contains(account.Body.String(), "oauth_tester") || !strings.Contains(account.Body.String(), "设置本地密码") {
+		t.Fatal("未展示绑定", account.Code)
 	}
 }

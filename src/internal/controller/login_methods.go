@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
@@ -156,7 +157,7 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 		if png, err := qrcode.Encode(uri.String(), qrcode.Medium, 192); err == nil {
 			// 二维码在本地生成并内嵌，密钥不会出现在外部图片请求中。
 			qrImage = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
-			csp += "; img-src data:"
+			csp = strings.Replace(csp, "img-src 'self'", "img-src data: 'self'", 1)
 		}
 	}
 	h.renderPage(w, status, "account_login_methods.html", csp, map[string]any{
