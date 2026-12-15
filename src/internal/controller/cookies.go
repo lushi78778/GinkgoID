@@ -92,8 +92,8 @@ func extractFlowPairs(r *http.Request) (pairs []service.FlowPair, names []string
 	return pairs, names
 }
 
-// 会话结束时同步删除旧版表单 Cookie，保留浏览器标识和其他标签页的独立注册流程。
+// 会话结束时同步删除注销身份确认 Cookie，保留浏览器标识和其他标签页的独立注册流程。
 func clearSessionCookies(w http.ResponseWriter) {
 	clearHostCookie(w, cookieSession)
-	clearHostCookie(w, cookieForm)
+	clearHostCookie(w, closureCookie)
 }

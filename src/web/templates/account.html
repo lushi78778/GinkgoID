@@ -1,8 +1,7 @@
 {{/* 展示账号概况、登录活动与活跃授权。撤回授权由表单传递目标客户端和对应操作的 CSRF 信息。 */}}{{define "content"}}
-<div class="space-y-6">
-  <header class="space-y-3">
-    <h1 class="page-title">我的账户</h1>
-    <p class="muted">{{.Username}}</p>
+<div class="account-grid">
+  <header class="account-heading space-y-3">
+    <div class="row-between"><h1 class="page-title">我的账户</h1><span class="status status-green">{{.Username}} · {{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}}</span></div>
     <nav class="button-row" aria-label="账户页面导航">
       <a class="link" href="#account-security">账号安全</a>
       <a class="link" href="#external">第三方登录</a>
@@ -14,7 +13,7 @@
   {{if .IsAdmin}}
   <section class="panel space-y-3" aria-labelledby="admin-tools">
     <h2 class="section-title" id="admin-tools">管理员工具</h2>
-    <p class="muted">在用户管理中查询账号、变更启用或保护状态、强制退出或撤回站点授权。</p>
+
     <nav class="button-row" aria-label="管理员工具">
       <a class="btn btn-primary" href="/admin/users">用户管理</a>
       <a class="btn btn-secondary" href="/admin/auth-events">登录与安全活动</a>
@@ -36,6 +35,44 @@
     </div>{{end}}
   </section>
 
+  <section class="panel space-y-3" id="external">
+    <h2 class="section-title">第三方登录</h2>
+    {{if .Demo}}<p>演示账号不能绑定第三方账号。</p>
+    {{else if .Protected}}<p>账号保护期间无法使用或变更第三方登录。</p>
+    {{else if not (or .Providers .Links .FirstPassword)}}<p>本站尚未启用第三方登录。</p>
+    {{else}}
+    {{if .IsAdmin}}<p class="muted">请保留本地密码。平台授权后还需通行密钥或动态验证码。<a class="link" href="/account/login-methods">设置登录方式</a></p>{{end}}
+    {{if .FirstPassword}}
+      <p>请先设置本地密码，以便管理绑定、下载数据和办理注销。</p>
+      <form method="post" action="/account/external">{{template "csrf_field" .ExternalCSRF}}<button class="btn btn-primary" name="action" value="send">向绑定邮箱发送设置密码验证码</button></form>
+    {{end}}
+    {{range .Links}}
+      <div class="provider-row">
+      <div class="row-between"><strong>{{if eq .Identity.Provider "github"}}GitHub{{else}}Gitee{{end}} · {{.Identity.Login}}</strong><span class="status status-green">已绑定</span></div>
+      <p class="muted">绑定于 {{.Bound}}{{if .Used}} · 最近使用 {{.Used}}{{end}}</p>
+      {{if not $.FirstPassword}}
+      <details><summary>解除绑定</summary>
+        <form class="space-y-3" method="post" action="/account/external">
+          {{template "csrf_field" $.ExternalCSRF}}
+          <input type="hidden" name="provider" value="{{.Identity.Provider}}">
+          <input type="hidden" name="id" value="{{.Identity.ID}}">
+          <label class="field">当前密码（近期通过通行密钥登录可留空）<input type="password" name="password" autocomplete="current-password"></label>
+          <button class="btn btn-danger" name="action" value="unbind">确认解绑并退出所有会话</button>
+        </form>
+      </details>
+      {{end}}
+      </div>
+    {{end}}
+    {{if not .FirstPassword}}{{range .Providers}}{{if not (index $.BoundProviders .)}}
+    <form class="provider-row row-between" method="post" action="/account/external">
+      <div><strong>{{if eq . "github"}}GitHub{{else}}Gitee{{end}}</strong><p class="muted">未绑定</p></div>
+      {{template "csrf_field" $.ExternalCSRF}}
+      <input type="hidden" name="provider" value="{{.}}">
+      <button class="btn btn-secondary" name="action" value="bind">绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>
+    </form>
+    {{end}}{{end}}{{end}}
+    {{end}}
+  </section>
   <section class="panel space-y-4" aria-labelledby="account-info">
     <h2 class="section-title" id="account-info">账户信息</h2>
     <dl class="details-grid">
@@ -54,40 +91,6 @@
     </dl>
   </section>
 
-  <section class="panel space-y-3" id="external">
-    <h2 class="section-title">第三方登录</h2>
-    {{if .Demo}}<p>演示账号不能绑定第三方账号。</p>
-    {{else if .Protected}}<p>账号保护期间无法使用或变更第三方登录。</p>
-    {{else if not (or .Providers .Links .FirstPassword)}}<p>本站尚未启用第三方登录。</p>
-    {{else}}
-    {{if .IsAdmin}}<p>请保留本地密码。管理员通过第三方登录后，还要使用本站的通行密钥或动态验证码验证身份。若尚未设置，请先<a class="link" href="/account/login-methods">设置登录方式</a>。</p>{{end}}
-    {{if .FirstPassword}}
-      <p>请先设置本地密码，以便管理绑定、下载数据和办理注销。</p>
-      <form method="post" action="/account/external">{{template "csrf_field" .ExternalCSRF}}<button class="btn btn-primary" name="action" value="send">向绑定邮箱发送设置密码验证码</button></form>
-    {{end}}
-    {{range .Links}}
-      <p>{{if eq .Identity.Provider "github"}}GitHub{{else}}Gitee{{end}} · {{.Identity.Login}} · 绑定于 {{.Bound}}{{if .Used}} · 最近使用 {{.Used}}{{end}}</p>
-      {{if not $.FirstPassword}}
-      <details><summary>解除绑定</summary>
-        <form class="space-y-3" method="post" action="/account/external">
-          {{template "csrf_field" $.ExternalCSRF}}
-          <input type="hidden" name="provider" value="{{.Identity.Provider}}">
-          <input type="hidden" name="id" value="{{.Identity.ID}}">
-          <label class="field">当前密码（近期通过通行密钥登录可留空）<input type="password" name="password" autocomplete="current-password"></label>
-          <button class="btn btn-danger" name="action" value="unbind">确认解绑并退出所有会话</button>
-        </form>
-      </details>
-      {{end}}
-    {{end}}
-    {{if not .FirstPassword}}{{range .Providers}}{{if not (index $.BoundProviders .)}}
-    <form method="post" action="/account/external">
-      {{template "csrf_field" $.ExternalCSRF}}
-      <input type="hidden" name="provider" value="{{.}}">
-      <button class="btn btn-secondary" name="action" value="bind">绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>
-    </form>
-    {{end}}{{end}}{{end}}
-    {{end}}
-  </section>
   <section class="panel space-y-3" aria-labelledby="account-consents">
     <h2 class="section-title" id="account-consents">已授权站点</h2>
     {{if .Consents}}
@@ -136,7 +139,7 @@
         </div>
     </dl>
     <p class="muted">成功记录保留 90 天，失败尝试保留 30 天。失败尝试可能来自他人。同一分钟内的同类失败合并显示末次时间，来源代号每天更换。</p>
-    <ul>{{range .Events}}<li>{{.Time}} · {{.Method}} · {{.Result}}{{if .ClientID}} · 应用 <code>{{.ClientID}}</code>{{end}}{{if .Device}} · {{.Device}}{{end}}{{if .Source}} · 来源 <code>{{.Source}}</code>{{end}}{{if gt .Attempts 1}}（{{.Attempts}} 次）{{end}}</li>{{else}}<li>暂无明细</li>{{end}}</ul>
+    <ul class="event-list">{{range .Events}}<li>{{.Time}} · {{.Method}} · {{.Result}}{{if .ClientID}} · 应用 <code>{{.ClientID}}</code>{{end}}{{if .Device}} · {{.Device}}{{end}}{{if .Source}} · 来源 <code>{{.Source}}</code>{{end}}{{if gt .Attempts 1}}（{{.Attempts}} 次）{{end}}</li>{{else}}<li>暂无明细</li>{{end}}</ul>
     <nav class="button-row" aria-label="登录明细翻页"><a class="link" href="/account#account-activity">最新记录</a>{{if .NextHistory}}<a class="link" href="{{.NextHistory}}">更早记录</a>{{end}}</nav>
     {{end}}
   </section>

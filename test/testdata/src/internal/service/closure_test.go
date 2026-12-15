@@ -15,7 +15,7 @@ func TestClosureLifecycle(t *testing.T) {
 	e := newTestEnv(t, false, false)
 	session, browser, _ := e.setupVerifiedAdminAndRP(t)
 	a := e.svcs.Account
-	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); !errors.Is(err, ErrForbidden) {
+	if err := a.SendClosureCode(ctx, session, browser, "", "192.0.2.1"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("管理员不能注销", err)
 	}
 	e.execTestSQL(t, "UPDATE users SET is_admin=0")
@@ -43,14 +43,15 @@ func TestClosureLifecycle(t *testing.T) {
 		return res.NewCredential
 	}
 	change := func(cancel bool) {
-		if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
+		proof := closureProofForTest(t, a, session, browser)
+		if err := a.SendClosureCode(ctx, session, browser, proof, "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 		code := e.lastCode(t)
-		if err := a.ChangeClosure(ctx, session, browser, password, code, !cancel, "192.0.2.1"); err == nil {
+		if err := a.ChangeClosure(ctx, session, browser, proof, code, !cancel, "192.0.2.1"); err == nil {
 			t.Fatal("操作方向混淆")
 		}
-		if err := a.ChangeClosure(ctx, session, browser, password, code, cancel, "192.0.2.1"); err != nil {
+		if err := a.ChangeClosure(ctx, session, browser, proof, code, cancel, "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := a.ClosureState(ctx, session, browser); err == nil {
@@ -107,32 +108,35 @@ func TestClosureLifecycle(t *testing.T) {
 }
 
 func TestClosureGuardsAndRetry(t *testing.T) {
+	const password = "owner-password-123"
 	ctx := context.Background()
 	e := newTestEnv(t, false, false)
 	session, browser, _ := e.setupVerifiedAdminAndRP(t)
 	a := e.svcs.Account
 	e.execTestSQL(t, "UPDATE users SET is_admin=0,protected_at=1")
-	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); !errors.Is(err, ErrForbidden) {
+	if err := a.SendClosureCode(ctx, session, browser, "", "192.0.2.1"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("受保护账号发码", err)
 	}
 	e.execTestSQL(t, "UPDATE users SET protected_at=NULL")
-	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
+	proof := closureProofForTest(t, a, session, browser)
+	if err := a.SendClosureCode(ctx, session, browser, proof, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	code := e.lastCode(t)
 	e.execTestSQL(t, "UPDATE users SET policy_revision=policy_revision+1")
-	const password = "owner-password-123"
-	if err := a.ChangeClosure(ctx, session, browser, password, code, false, "192.0.2.1"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := a.ChangeClosure(ctx, session, browser, proof, code, false, "192.0.2.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("旧策略验证码被接受", err)
 	}
-	if err := a.SendClosureCode(ctx, session, browser, "192.0.2.1"); err != nil {
+	e.clock.Advance(120 * time.Second)
+	proof = closureProofForTest(t, a, session, browser)
+	if err := a.SendClosureCode(ctx, session, browser, proof, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	code = e.lastCode(t)
 	if err := a.ChangeClosure(ctx, session, browser, "wrong", code, false, "192.0.2.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("错误密码被接受", err)
 	}
-	if err := a.ChangeClosure(ctx, session, browser, password, code, false, "192.0.2.1"); err != nil {
+	if err := a.ChangeClosure(ctx, session, browser, proof, code, false, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	u, err := e.st.UserByUsername(ctx, "owner")
@@ -173,11 +177,20 @@ func TestClosureFailedResend(t *testing.T) {
 	e.execTestSQL(t, "UPDATE users SET is_admin=0")
 	a := e.svcs.Account
 	const key = "192.0.2.1"
-	send := func() error { return a.SendClosureCode(ctx, session, browser, key) }
+	proof := closureProofForTest(t, a, session, browser)
+	send := func() error { return a.SendClosureCode(ctx, session, browser, proof, key) }
 	if err := send(); err != nil {
 		t.Fatal(err)
 	}
 	code := e.lastCode(t)
+	e.clock.Advance(119 * time.Second)
+	if err := send(); !errors.Is(err, ErrRateLimited) {
+		t.Fatal("提前重发", err)
+	}
+	if wait, err := a.ClosureVerification(ctx, session, browser, proof); err != nil || wait != 1 {
+		t.Fatal(wait, err)
+	}
+	e.clock.Advance(time.Second)
 	a.rt.opts.SendMail = func(context.Context, mailer.Message) error {
 		if err := send(); !errors.Is(err, ErrRateLimited) {
 			t.Fatal("在途重发", err)
@@ -190,7 +203,7 @@ func TestClosureFailedResend(t *testing.T) {
 	if err := send(); !errors.Is(err, ErrRateLimited) {
 		t.Fatal("未共享绑定邮箱额度", err)
 	}
-	if err := a.ChangeClosure(ctx, session, browser, "owner-password-123", code, false, key); err != nil {
+	if err := a.ChangeClosure(ctx, session, browser, proof, code, false, key); err != nil {
 		t.Fatal(err)
 	}
 	u, err := e.st.UserByUsername(ctx, "owner")
@@ -220,5 +233,38 @@ func TestClosureQueueProgress(t *testing.T) {
 		if want == 1 && m.afterID != prev+1 || want == 32 && m.afterID != 33 {
 			t.Fatal("轮转顺序错误", m.afterID)
 		}
+	}
+}
+
+func closureProofForTest(t *testing.T, a *AccountService, session, browser string) string {
+	t.Helper()
+	proof, _, err := a.VerifyClosureIdentity(context.Background(), session, browser, "owner-password-123", "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proof
+}
+
+func TestClosureIdentityExpiry(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	env.execTestSQL(t, "UPDATE users SET is_admin=0")
+	a := env.svcs.Account
+	if _, _, err := a.VerifyClosureIdentity(ctx, session, browser, "wrong", "source"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal(err)
+	}
+	proof := closureProofForTest(t, a, session, browser)
+	if err := a.SendClosureCode(ctx, session, browser, proof+"x", "source"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal(err)
+	}
+	env.clock.Advance(500 * time.Second)
+	if err := a.SendClosureCode(ctx, session, browser, proof, "source"); err != nil {
+		t.Fatal(err)
+	}
+	code := env.lastCode(t)
+	env.clock.Advance(100 * time.Second)
+	if err := a.ChangeClosure(ctx, session, browser, proof, code, false, "source"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal("过期身份确认仍有效", err)
 	}
 }

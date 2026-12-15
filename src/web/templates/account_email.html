@@ -27,7 +27,15 @@
       </label>
       <button type="submit" class="btn btn-primary">确认绑定</button>
     </form>
-    <details class="panel-muted"><summary class="text-sm font-medium text-brand">重发验证码或更换邮箱</summary>
+    <form method="post" action="/account/email">
+      {{template "csrf_field" .SendCSRF}}
+      <input type="hidden" name="action" value="send">
+      {{if .Tx}}<input type="hidden" name="tx" value="{{.Tx}}">{{end}}
+      <input type="hidden" name="resend" value="{{.EmailChallenge}}">
+      <button class="btn btn-secondary" data-resend-seconds="{{.ResendWait}}">重发到原邮箱</button>
+      <p class="muted">重发不会延长首次验证的有效期。若已过期，请重新填写邮箱。</p>
+    </form>
+    <details class="panel-muted"><summary class="text-sm font-medium text-brand">重新填写或更换邮箱</summary>
   {{end}}
   <form class="space-y-4{{if .EmailChallenge}} mt-3{{end}}" method="post" action="/account/email">
     {{template "csrf_field" .SendCSRF}}

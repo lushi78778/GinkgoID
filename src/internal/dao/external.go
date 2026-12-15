@@ -78,3 +78,31 @@ func (s *Store) ExternalLinks(ctx context.Context, uid int64) ([]model.ExternalI
 	}
 	return out, rows.Err()
 }
+
+// StartExternal 每个浏览器只保留最近一次授权。新授权原子替换旧回调和待确认信息。
+func (s *Store) StartExternal(ctx context.Context, slot, scope [32]byte, payload []byte, expires int64, uid *int64) error {
+	_, err := s.exec.ExecContext(ctx, `INSERT INTO login_challenges(id_hash,scope_hash,purpose,payload,expires_at,user_id)
+        VALUES(?,?,'external-state',?,?,?)
+        ON CONFLICT(id_hash) DO UPDATE SET scope_hash=excluded.scope_hash,purpose=excluded.purpose,
+        payload=excluded.payload,expires_at=excluded.expires_at,user_id=excluded.user_id`, slot[:], scope[:], payload, expires, uid)
+	return err
+}
+
+// ClaimExternal 在远端换码或发送邮件前先独占该步骤，失败也不可重放。
+func (s *Store) ClaimExternal(ctx context.Context, slot, scope [32]byte, purpose string, now int64) ([]byte, error) {
+	var payload []byte
+	err := s.exec.QueryRowContext(ctx, `UPDATE login_challenges SET purpose='external-pending'
+        WHERE id_hash=? AND scope_hash=? AND purpose=? AND expires_at>? RETURNING payload`, slot[:], scope[:], purpose, now).Scan(&payload)
+	return payload, loginMethodNotFound(err)
+}
+
+// ConfirmExternal 旧请求即使晚返回，也不能覆盖新发起的授权。
+func (s *Store) ConfirmExternal(ctx context.Context, slot, previous, scope [32]byte, payload []byte, uid *int64, now, expires int64) error {
+	r, err := s.exec.ExecContext(ctx, `UPDATE login_challenges SET purpose='external-confirm',scope_hash=?,payload=?,user_id=?,expires_at=?
+        WHERE id_hash=? AND scope_hash=? AND purpose='external-pending' AND expires_at>?`, scope[:], payload, uid, expires, slot[:], previous[:], now)
+	if err != nil {
+		return err
+	}
+	_, err = expectSingleRow(r)
+	return err
+}

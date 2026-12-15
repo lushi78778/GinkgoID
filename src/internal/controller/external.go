@@ -58,7 +58,10 @@ func (h *Handler) externalError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrEmailNotAllowed):
 		message = "该邮箱域名未开放，请使用允许的邮箱。"
 	}
-	h.renderLocalError(w, 400, "external_failed", message)
+	h.renderPage(w, 400, "error.html", cspSameOrigin, map[string]any{
+		"Title": "第三方授权未完成", "ErrorCode": "external_failed", "ErrorMessage": message,
+		"RecoveryURL": "/login", "RecoveryLabel": "重新发起登录", "ExternalRetry": true,
+	})
 }
 
 func (h *Handler) beginExternal(w http.ResponseWriter, r *http.Request, p, tx string, bind bool) {
@@ -78,7 +81,12 @@ func (h *Handler) beginExternal(w http.ResponseWriter, r *http.Request, p, tx st
 }
 
 func (h *Handler) showExternal(w http.ResponseWriter, in service.LoginInput, step service.ExternalStep) {
-	h.renderPage(w, 200, "external.html", cspSameOriginScript, map[string]any{"PasskeyScript": step.Admin, "Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
+	// 登录确认可经 /authorize/resume 返回已登记的 RP，绑定只需回到本站。
+	policy := cspSameOriginScript
+	if step.Tx != "" && !step.Binding {
+		policy = cspCrossRedirectInit
+	}
+	h.renderPage(w, 200, "external.html", policy, map[string]any{"PasskeyScript": step.Admin, "Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
 }
 
 // ExternalCallback 固定平台路径，拒绝参数重复或授权取消。
@@ -86,9 +94,13 @@ func (h *Handler) ExternalCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	q, queryErr := parseSingleQuery(r)
 	in, err := h.externalInput(r, "")
-	if err != nil || r.Method != "GET" || queryErr != nil || q["state"] == "" || q["code"] == "" || q["error"] != "" {
+	if err != nil || r.Method != "GET" || queryErr != nil || q["state"] == "" {
 		h.externalError(w, service.ErrFlowUnavailable)
 		return
+	}
+	// 取消授权也消费本次 state，禁止旧回调随后继续。
+	if q["error"] != "" {
+		q["code"] = ""
 	}
 	step, err := h.cfg.Services.Account.ReceiveExternal(r.Context(), in, r.PathValue("provider"), q["state"], q["code"])
 	if err != nil {

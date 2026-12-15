@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -18,7 +19,33 @@ type ExternalStep struct {
 	Binding, Known, Admin                         bool
 }
 
-func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, f externalFlow) (ExternalStep, error) {
+func (s *AccountService) externalKeys(in LoginInput, provider, handle string) ([32]byte, [32]byte) {
+	scope := s.externalScope(in, provider)
+	return loginChallengeScope("external-browser", in.BrowserCredential), loginChallengeScope(string(scope[:]), handle)
+}
+
+func (s *AccountService) readExternal(ctx context.Context, in LoginInput, p, handle, purpose string, final bool, f *externalFlow) error {
+	if !model.ValidateBase64URL32(handle) || in.BrowserCredential == "" {
+		return ErrFlowUnavailable
+	}
+	slot, scope := s.externalKeys(in, p, handle)
+	var payload []byte
+	var err error
+	if final {
+		payload, err = s.rt.root.TakeLoginChallenge(ctx, slot, scope, purpose, s.rt.nowUnix())
+	} else {
+		payload, err = s.rt.root.ClaimExternal(ctx, slot, scope, purpose, s.rt.nowUnix())
+	}
+	if errors.Is(err, dao.ErrNotFound) {
+		return ErrFlowUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(payload, f)
+}
+
+func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, previous string, f externalFlow) (ExternalStep, error) {
 	step := ExternalStep{Provider: f.Provider, Login: f.Identity.Login, Email: f.Email, Binding: f.Binding, Tx: f.Tx}
 	f.Verifier = ""
 	var uid *int64
@@ -42,7 +69,18 @@ func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, f ext
 		}
 	}
 	f.Known = step.Known
-	handle, err := s.rt.saveLoginChallenge(ctx, s.rt.root, s.externalScope(in, f.Provider), "external-confirm", f, s.rt.nowUnix(), uid)
+	handle, err := s.rt.randBase64URL(32)
+	if err != nil {
+		return step, err
+	}
+	payload, err := json.Marshal(f)
+	if err != nil {
+		return step, err
+	}
+	slot, prev := s.externalKeys(in, f.Provider, previous)
+	_, scope := s.externalKeys(in, f.Provider, handle)
+	now := s.rt.nowUnix()
+	err = s.rt.root.ConfirmExternal(ctx, slot, prev, scope, payload, uid, now, now+loginMethodTTL)
 	step.Handle = handle
 	return step, err
 }
@@ -53,7 +91,7 @@ func (s *AccountService) ReceiveExternal(ctx context.Context, in LoginInput, p, 
 	if s.rt.opts.External[p].ID == "" || in.BrowserCredential == "" {
 		return ExternalStep{}, ErrForbidden
 	}
-	if err := s.rt.consumeLoginChallenge(ctx, s.externalScope(in, p), "external-state", state, &f); err != nil {
+	if err := s.readExternal(ctx, in, p, state, "external-state", false, &f); err != nil {
 		return ExternalStep{}, err
 	}
 	if code == "" || len(code) > 2048 {
@@ -65,19 +103,19 @@ func (s *AccountService) ReceiveExternal(ctx context.Context, in LoginInput, p, 
 	}
 	f.Identity = x
 	f.Email = email
-	return s.issueExternal(ctx, in, f)
+	return s.issueExternal(ctx, in, state, f)
 }
 
 // SendExternalEmail 邮箱挑战与本次待注册身份绑定，不能从常规注册表单移用。
 func (s *AccountService) SendExternalEmail(ctx context.Context, in LoginInput, p, handle, address string) (ExternalStep, error) {
 	var f externalFlow
-	if err := s.rt.consumeLoginChallenge(ctx, s.externalScope(in, p), "external-confirm", handle, &f); err != nil {
+	if err := s.readExternal(ctx, in, p, handle, "external-confirm", false, &f); err != nil {
 		return ExternalStep{}, err
 	}
 	if f.Binding || f.Known || f.Email != "" {
 		return ExternalStep{}, ErrForbidden
 	}
-	step, err := s.issueExternal(ctx, in, f)
+	step, err := s.issueExternal(ctx, in, handle, f)
 	if err != nil || step.Known {
 		return ExternalStep{}, ErrFlowUnavailable
 	}
@@ -97,7 +135,7 @@ func (s *AccountService) FinishExternal(ctx context.Context, in LoginInput, q Ex
 	var f externalFlow
 	var empty SessionResult
 	rt := s.rt
-	if err := rt.consumeLoginChallenge(ctx, s.externalScope(in, q.Provider), "external-confirm", q.Handle, &f); err != nil {
+	if err := s.readExternal(ctx, in, q.Provider, q.Handle, "external-confirm", true, &f); err != nil {
 		return empty, err
 	}
 	if f.Tx != in.Tx || rt.opts.External[f.Provider].ID == "" {

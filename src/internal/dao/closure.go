@@ -67,3 +67,10 @@ func (s *Store) DueClosures(ctx context.Context, now, afterDue, afterID int64) (
 	}
 	return out, rows.Err()
 }
+
+// ClosureCodeExpiry 查询最近一次成功发码的截止时间，重启后也能计算重发间隔。
+func (s *Store) ClosureCodeExpiry(ctx context.Context, id int64) (int64, error) {
+	var expiry int64
+	err := s.exec.QueryRowContext(ctx, "SELECT COALESCE(MAX(expires_at),0) FROM closure_codes WHERE user_id=?", id).Scan(&expiry)
+	return expiry, err
+}

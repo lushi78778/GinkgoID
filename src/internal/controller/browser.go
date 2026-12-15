@@ -208,11 +208,8 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 	genStr := strconv.FormatInt(browser.Generation, 10)
 	parts := loginCSRFParts(tx, bCred, genStr)
 	if !verifyCSRF(form["csrf"], formOrFlowKey, parts...) {
-		legacy, ok := singleCookieValue(r, cookieForm)
-		if tx != "" || !ok || !verifyCSRF(form["csrf"], legacy, parts...) {
-			h.renderFormExpired(w, browserFlowPage("/login", tx), "重新打开登录页")
-			return
-		}
+		h.renderFormExpired(w, browserFlowPage("/login", tx), "重新打开登录页")
+		return
 	}
 	if form["step"] == "external" {
 		h.beginExternal(w, r, form["provider"], tx, false)

@@ -32,6 +32,7 @@ func (s *AccountService) ManagedAccounts(ctx context.Context, a AdminActor, q, s
 			if err != nil {
 				return err
 			}
+			out[0].ClosureDue = u.ClosureDue
 			out[0].Owned, out[0].ClientRevision, e = ownedClientSnapshot(ctx, tx, u.ID)
 			if e != nil {
 				return e
@@ -108,7 +109,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if err != nil {
 			return err
 		}
-		if u.IsAdmin || u.ClosureDue != 0 {
+		if u.IsAdmin {
 			return ErrForbidden
 		}
 		if u.PolicyRevision != revision {
@@ -120,6 +121,43 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 				return nil
 			}
 			return ErrAccountChanged
+		}
+		deletionDigest, deleting := strings.CutPrefix(action, "delete/")
+		if deleting || action == "close" || action == "cancel-closure" {
+			ticket, err := rt.randBase64URL(24)
+			if err != nil {
+				return err
+			}
+			if deleting {
+				_, current, err := ownedClientSnapshot(ctx, tx, u.ID)
+				if err != nil {
+					return err
+				}
+				if current != deletionDigest {
+					return ErrAccountChanged
+				}
+				// 删除会清理两侧可关联审计。仅保留操作人、时间和动作，不保存目标编号和自由文本。
+				if err := tx.AppendAdminEvent(ctx, "delete/"+ticket, model.AdminEvent{Actor: actor.Subject, Target: "已删除账号", Action: "delete", At: now}); err != nil {
+					return err
+				}
+				return s.prepareDeletion(ctx, tx, u, "admin-"+ticket, now, &checkpoint)
+			} else if action == "close" {
+				if u.ClosureDue != 0 {
+					return ErrAccountChanged
+				}
+				if err := checkClosureApps(ctx, tx, u.ID); err != nil {
+					return err
+				}
+			} else if u.ClosureDue <= now {
+				return ErrAccountChanged
+			}
+			if err := tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: actor.Subject, Target: sub, Action: action, Reason: reason, At: now}); err != nil {
+				return err
+			}
+			return rt.applyClosure(ctx, tx, u, "admin-"+ticket, action == "cancel-closure", now, &checkpoint)
+		}
+		if u.ClosureDue != 0 && action != "enable" && action != "disable" && action != "revoke-sessions" && !strings.HasPrefix(action, "disable-with-apps/") {
+			return ErrForbidden
 		}
 		if digest, linked := strings.CutPrefix(action, "disable-with-apps/"); linked {
 			ids, current, err := ownedClientSnapshot(ctx, tx, u.ID)
@@ -139,6 +177,13 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 			}
 		} else {
 			switch action {
+			case "promote":
+				if u.AccountProtected() || u.DisabledAt != nil {
+					return ErrForbidden
+				}
+				if err := s.checkPromotion(ctx, tx, u); err != nil {
+					return err
+				}
 			case "protect":
 				if u.AccountProtected() {
 					return ErrAccountChanged
@@ -198,6 +243,16 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if err := tx.UpdateAccountPolicy(ctx, u, stateAction, reason, now); err != nil {
 			return err
 		}
+		if action == "promote" {
+			if n, err := tx.SetUserAdmin(ctx, u.ID, true); err != nil {
+				return err
+			} else if n != 1 {
+				return ErrAccountChanged
+			}
+			if _, err := tx.ClearUserConsents(ctx, u.ID); err != nil {
+				return err
+			}
+		}
 		// 首期保护变更也撤销会话，确保旧表单即便在解除保护后也无法重放。
 		if action != "enable" && !strings.HasPrefix(action, "revoke-rp/") {
 			if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
@@ -220,7 +275,9 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	if err != nil {
 		return err
 	}
-	s.rt.completePolicyCheckpoint(ctx, checkpoint)
+	jctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	s.rt.completePolicyCheckpoint(jctx, checkpoint)
 	return nil
 }
 
@@ -329,7 +386,7 @@ func (s *AccountService) RevealEmail(ctx context.Context, a AdminActor, sub, rea
 		if err != nil {
 			return err
 		}
-		if actor.Subject != admin.Subject || target.IsAdmin || target.IsDemo || target.ClosureDue != 0 {
+		if actor.Subject != admin.Subject || target.IsAdmin {
 			return ErrForbidden
 		}
 		email, err := tx.UserEmailByUserID(ctx, target.ID)

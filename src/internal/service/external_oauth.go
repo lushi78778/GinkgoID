@@ -85,7 +85,16 @@ func (s *AccountService) BeginExternal(ctx context.Context, in LoginInput, p str
 		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(digest[:]))
 		q.Set("code_challenge_method", "S256")
 	}
-	state, err := rt.saveLoginChallenge(ctx, rt.root, s.externalScope(in, p), "external-state", f, rt.nowUnix(), uid)
+	state, err := rt.randBase64URL(32)
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(f)
+	if err != nil {
+		return "", err
+	}
+	slot, scope := s.externalKeys(in, p, state)
+	err = rt.root.StartExternal(ctx, slot, scope, payload, rt.nowUnix()+loginMethodTTL, uid)
 	if err != nil {
 		return "", err
 	}

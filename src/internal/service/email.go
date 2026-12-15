@@ -290,7 +290,7 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 	var journalEntry *model.PrivacyJournalEntry
 
 	chHash := model.HashCredential(in.Challenge)
-	proof := emailProof{hash: chHash, purpose: model.EmailPurposeBind, key: in.FlowOrFormKey, legacy: in.LegacyFormKey, flow: in.Tx, code: in.Code}
+	proof := emailProof{hash: chHash, purpose: model.EmailPurposeBind, key: in.FlowOrFormKey, flow: in.Tx, code: in.Code}
 	var wrongCode bool
 	var isRebind bool
 
@@ -525,10 +525,10 @@ func (s *EmailVerificationService) emailChallengeWindow(ctx context.Context, han
 	return min(expiresAt, flow.ExpiresAt), flow.TxHash[:], nil
 }
 
-// emailProof 只在当前请求内使用。旧版表单键只适用于没有授权交易的换绑请求。
+// emailProof 只在当前请求内使用。
 type emailProof struct {
-	hash                             [32]byte
-	purpose, key, legacy, flow, code string
+	hash                     [32]byte
+	purpose, key, flow, code string
 }
 
 // 注册预检、注册提交与绑定确认共用用途、浏览器、规则版本和到期检查。
@@ -541,9 +541,8 @@ func (rt *sharedRuntime) readEmailChallenge(ctx context.Context, st *dao.Store, 
 	if err != nil {
 		return model.EmailChallenge{}, err
 	}
-	legacy := p.purpose == model.EmailPurposeBind && p.flow == "" && p.legacy != "" && ch.BrowserHash == model.HashCredential(p.legacy)
 	if ch.Purpose != p.purpose || ch.PolicyVersion != rt.opts.PrivacyPolicyVersion || ch.UsedAt != nil || ch.ExpiresAt <= now ||
-		ch.FailedAttempts >= model.EmailChallengeMaxFailures || (!legacy && ch.BrowserHash != model.HashCredential(p.key)) {
+		ch.FailedAttempts >= model.EmailChallengeMaxFailures || ch.BrowserHash != model.HashCredential(p.key) {
 		return model.EmailChallenge{}, ErrInvalidInput
 	}
 	if p.flow != "" {
@@ -585,4 +584,88 @@ func (rt *sharedRuntime) limitMailSource(ctx context.Context, key string) error 
 }
 func (rt *sharedRuntime) limitMailAddress(ctx context.Context, addr string) error {
 	return rt.checkRateLimit(ctx, "email-addr", rt.emailRateLimitKey(addr), emailSendAddrLimit, emailSendAddrWinSec)
+}
+
+// ResendEmail 只使用已确认过的原目标，重发不能更改邮箱、延长验证窗口或重置错误次数。
+func (s *EmailVerificationService) ResendEmail(ctx context.Context, in SendEmailInput, handle string) error {
+	rt := s.rt
+	if !model.ValidateBase64URL32(handle) || in.FlowOrFormKey == "" || in.Email != "" {
+		return ErrInvalidInput
+	}
+	if rt.opts.SendMail == nil {
+		return ErrMailerUnavailable
+	}
+	if err := rt.limitMailSource(ctx, in.RateLimitKey); err != nil {
+		return err
+	}
+	proof := emailProof{hash: model.HashCredential(handle), key: in.FlowOrFormKey, purpose: in.Purpose, flow: in.Tx}
+	if _, busy := rt.emailResending.LoadOrStore(proof.hash, struct{}{}); busy {
+		return ErrInvalidInput
+	}
+	defer rt.emailResending.Delete(proof.hash)
+	check := func(tx *dao.Store, now int64) (model.EmailChallenge, error) {
+		ch, err := rt.readEmailChallenge(ctx, tx, proof, now)
+		if err != nil {
+			return ch, err
+		}
+		switch in.Purpose {
+		case model.EmailPurposeBind:
+			sess, user, _, err := rt.verifyEditableSession(ctx, tx, in.SessionCredential, in.BrowserCredential, now, true)
+			if err != nil {
+				return ch, err
+			}
+			if ch.UserID == nil || ch.SessionID == nil || *ch.UserID != user.ID || *ch.SessionID != sess.ID {
+				return ch, ErrInvalidInput
+			}
+			var current []byte
+			addr, err := tx.UserEmailByUserID(ctx, user.ID)
+			if err == nil {
+				current = addr.BindingID[:]
+			} else if !errors.Is(err, dao.ErrNotFound) {
+				return ch, err
+			}
+			if !bytes.Equal(current, ch.ExpectedBindingID) {
+				return ch, ErrInvalidInput
+			}
+		case model.EmailPurposeRegister:
+			if !rt.opts.AllowRegistration {
+				return ch, ErrRegistrationClosed
+			}
+		default:
+			return ch, ErrInvalidInput
+		}
+		return ch, nil
+	}
+	now := rt.nowUnix()
+	ch, err := check(rt.root, now)
+	if err != nil {
+		return err
+	}
+	if wait := ch.IssuedAt + 120 - now; wait > 0 {
+		return &RateLimitError{Bucket: "email-resend", RetryAfterSeconds: wait}
+	}
+	if err = rt.limitMailAddress(ctx, ch.Address); err != nil {
+		return err
+	}
+	purpose := "注册账号"
+	if in.Purpose == model.EmailPurposeBind {
+		if err = rt.checkRateLimit(ctx, "email-account", strconv.FormatInt(*ch.UserID, 10), 5, 600); err != nil {
+			return err
+		}
+		purpose = "绑定或更换邮箱"
+	}
+	code, err := rt.randEightDigits()
+	if err != nil {
+		return err
+	}
+	if err = s.sendTriggeredMail(ctx, mailer.Message{To: ch.Address, Subject: "GinkgoID 邮箱验证码", Body: fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n请在首次发码后 10 分钟内完成验证，重发不会延长有效时间。", purpose, code)}); err != nil {
+		return err
+	}
+	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
+		now := rt.nowUnix()
+		if _, err := check(tx, now); err != nil {
+			return err
+		}
+		return tx.ReplaceEmailCode(ctx, ch, rt.computeEmailCodeMAC(proof.hash, in.Purpose, ch.Address, code), now)
+	})
 }

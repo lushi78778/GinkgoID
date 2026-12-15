@@ -10,6 +10,7 @@
     {{if .RecoveryURL}}
     <a class="btn btn-primary" href="{{.RecoveryURL}}">{{.RecoveryLabel}}</a>
     {{end}}
+    {{if .ExternalRetry}}<a class="btn btn-secondary" href="/account#external">返回账户重新绑定</a>{{end}}
     <a class="btn btn-secondary" href="/">返回首页</a>
   </div>
 </section>

@@ -20,10 +20,11 @@
 <section class="panel space-y-3">
   <h2 class="section-title">{{.Username}} · {{.Subject}}</h2>
   <p>{{if .Admin}}管理员{{else if .Demo}}演示账号{{else}}普通账号{{end}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}</p>
+  {{if .Closing}}<p>注销截止时间 {{$.Deadline}}（北京时间）{{if not $.CanCancel}} · 已到期待清理{{end}}</p>{{end}}
   <p>邮箱 {{or .Email "待验证"}}</p>
   <p>动态验证码{{if .TOTP}}已启用{{else}}未启用{{end}} · 通行密钥 {{.Passkeys}} · 剩余恢复码 {{.Recovery}} · 活跃会话 {{.Sessions}}</p>
 </section>
-{{if and .Email (not .Demo) (not .Admin) (not .Closing)}}
+{{if and .Email (not .Admin)}}
 <details class="panel space-y-3"><summary>查看完整邮箱</summary>
   <form method="post" class="space-y-3" action="/admin/users/{{.Subject}}/email">
     <input type="hidden" name="csrf" value="{{$.Reveal}}">
@@ -33,10 +34,10 @@
   </form>
 </details>
 {{end}}
-{{if and (not .Admin) (not .Closing)}}
-<form id="manage" class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
+{{if not .Admin}}
+<form id="manage" data-subject="{{.Subject}}" class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
   <h2 class="section-title">变更用户状态与授权</h2>
-  <p>当前对象为 {{.Username}}（{{.Subject}}），{{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}}，已保护{{end}}。</p>
+  <p>当前对象为 {{.Username}}（{{.Subject}}），{{if .Closing}}注销中，{{end}}{{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}}，已保护{{end}}。</p>
   <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="revision" value="{{.Revision}}">
@@ -45,10 +46,18 @@
   <label class="field">操作<select class="input" name="action" required>
     <option value="">请选择</option>
     {{if .Disabled}}<option value="enable">解禁</option>{{else}}<option value="disable">仅禁用账号</option>{{if .Owned}}<option value="disable-with-apps">禁用并由管理员暂停上述全部应用</option>{{end}}{{end}}
-    {{if not .Demo}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
+    {{if and (not .Demo) (not .Closing)}}{{if .Protected}}<option value="unprotect">解除保护</option>{{else if .Email}}<option value="protect">开启保护</option>{{end}}{{end}}
     {{range .Grants}}<option value="revoke-rp/{{.ClientID}}">撤回授权 · {{.ClientName}}（{{.ClientID}}）</option>{{end}}
     <option value="revoke-sessions">强制全部退出</option>
+    {{if .Closing}}{{if $.CanCancel}}<option value="cancel-closure">撤销注销（限冷静期内）</option>{{end}}{{else}}
+    {{if not .Owned}}<option value="close">发起注销（15 天冷静期）</option>{{end}}
+    {{if and .Email (not .Protected) (not .Disabled)}}<option value="promote">提升为管理员</option>{{end}}
+    {{end}}
+    <option value="delete">立即永久删除账号及名下应用</option>
   </select></label>
+  <p class="muted">注销会退出全部会话并清除授权。{{if .Owned}}发起注销前需先处理名下应用。{{end}}立即删除跳过冷静期，同时删除名下应用，影响其他用户，无法撤销。</p>
+  {{if and .Email (not .Protected) (not .Disabled) (not .Closing)}}<p class="muted">提升前需设置本地密码、解绑第三方登录。提升后原管理员保留权限，新管理员在此仅供查看。</p>{{end}}
+  <label class="field">提升管理员或立即删除时，请输入账号编号 {{.Subject}}<input class="input" name="confirm" autocomplete="off"></label>
   <label class="field">原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
   <label class="field">管理员密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
   <button class="btn btn-primary">确认操作</button>
@@ -99,7 +108,7 @@
 {{range .Rows}}<article class="panel space-y-2">
   <a class="link" href="/admin/users/{{.Subject}}">{{.Username}} · {{.Subject}}</a>
   <p>{{or .Email "邮箱待验证"}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
-  {{if and (not .Admin) (not .Closing)}}<a class="link" href="/admin/users/{{.Subject}}#manage">变更状态与授权</a>{{else}}<span class="muted">{{if .Admin}}管理员账号{{else}}注销中的账号{{end}}仅供查看</span>{{end}}
+  {{if not .Admin}}<a class="link" href="/admin/users/{{.Subject}}#manage">变更状态与授权</a>{{else}}<span class="muted">管理员账号仅供查看</span>{{end}}
 </article>{{else}}<p>没有匹配的账号。</p>{{end}}
 {{end}}
 </div>

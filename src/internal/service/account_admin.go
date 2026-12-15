@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
@@ -232,20 +233,8 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 		if err != nil || toUser.AccountProtected() || toUser.IsAdmin || toUser.DisabledAt != nil {
 			return ErrInvalidInput
 		}
-		if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
+		if err := s.checkPromotion(ctx, tx, toUser); err != nil {
 			return err
-		}
-		// 交接时不继承普通账号的第三方登录关系，新管理员可在交接后重新绑定。
-		links, err := tx.ExternalLinks(ctx, toUser.ID)
-		if err != nil {
-			return err
-		}
-		auth, err := tx.UserAuthByID(ctx, toUser.ID)
-		if err != nil {
-			return err
-		}
-		if len(links) > 0 || string(auth.PasswordHash) == noPassword {
-			return ErrInvalidInput
 		}
 		// 先授予再撤销，避免任何中间态无管理员。
 		if n, err := tx.SetUserAdmin(ctx, toUser.ID, true); err != nil {
@@ -285,7 +274,7 @@ func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, tic
 			return err
 		}
 
-		if target.ClosureID != ticket || ticket != "" && (target.ClosureDue > now || target.IsAdmin || target.IsDemo || target.ProtectedAt != nil) {
+		if target.ClosureID != ticket || ticket != "" && (target.ClosureDue > now || target.IsAdmin || (target.IsDemo || target.ProtectedAt != nil) && !strings.HasPrefix(ticket, "admin-")) {
 			return ErrForbidden
 		}
 		if ticket != "" {
@@ -293,32 +282,7 @@ func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, tic
 				return err
 			}
 		}
-		unVer, unMAC := s.rt.usernameMACActive(target.Username)
-		if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
-			return err
-		}
-		if err := s.rt.deleteUserInTx(ctx, tx, target, now, false); err != nil {
-			return err
-		}
-		if s.rt.opts.Journal == nil {
-			return nil
-		}
-		subVer, subMAC := s.rt.journalSubjectMAC(target.PrivacySubject)
-		entry = model.PrivacyJournalEntry{
-			ActionID:           "user_delete:" + in.RequestID,
-			Action:             "user_delete",
-			Status:             "pending",
-			KeyVersion:         subVer,
-			SubjectMAC:         subMAC,
-			UsernameKeyVersion: unVer,
-			UsernameMAC:        hex.EncodeToString(unMAC[:]),
-			RequestID:          in.RequestID,
-			OccurredAt:         now,
-		}
-		jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		// 提交删除前先持久化准备记录。这样即使进程刚提交数据库就终止，恢复时仍可重放处置。
-		return s.rt.opts.Journal.Append(jctx, entry)
+		return s.prepareDeletion(ctx, tx, target, in.RequestID, now, &entry)
 	}); err != nil {
 		return err
 	}
@@ -376,6 +340,56 @@ func revokeUserCredentialsInTx(ctx context.Context, tx *dao.Store, userID, now i
 	}
 	if err := tx.DeleteLoginChallengesByUserID(ctx, userID); err != nil {
 		return err
+	}
+	return nil
+}
+
+// prepareDeletion 在管理审计或到期复核所在的事务中执行删除并写入恢复日志。
+func (s *AccountService) prepareDeletion(ctx context.Context, tx *dao.Store, target model.User, requestID string, now int64, entry *model.PrivacyJournalEntry) error {
+	unVer, unMAC := s.rt.usernameMACActive(target.Username)
+	if err := tx.ReserveUsername(ctx, unVer, unMAC, now+model.UsernameReserveTTL, now); err != nil {
+		return err
+	}
+	if err := s.rt.deleteUserInTx(ctx, tx, target, now, false); err != nil {
+		return err
+	}
+	if s.rt.opts.Journal == nil {
+		return nil
+	}
+	subVer, subMAC := s.rt.journalSubjectMAC(target.PrivacySubject)
+	*entry = model.PrivacyJournalEntry{
+		ActionID:           "user_delete:" + requestID,
+		Action:             "user_delete",
+		Status:             "pending",
+		KeyVersion:         subVer,
+		SubjectMAC:         subMAC,
+		UsernameKeyVersion: unVer,
+		UsernameMAC:        hex.EncodeToString(unMAC[:]),
+		RequestID:          requestID,
+		OccurredAt:         now,
+	}
+	jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// 提交删除前先持久化准备记录。这样即使进程刚提交数据库就终止，恢复时仍可重放处置。
+	return s.rt.opts.Journal.Append(jctx, *entry)
+}
+
+// 管理页提权与本地交接使用一致的凭据要求。
+func (s *AccountService) checkPromotion(ctx context.Context, tx *dao.Store, toUser model.User) error {
+	if err := s.rt.checkUserEmailForClient(ctx, tx, toUser.ID, nil); err != nil {
+		return err
+	}
+	// 交接时不继承普通账号的第三方登录关系，新管理员可在交接后重新绑定。
+	links, err := tx.ExternalLinks(ctx, toUser.ID)
+	if err != nil {
+		return err
+	}
+	auth, err := tx.UserAuthByID(ctx, toUser.ID)
+	if err != nil {
+		return err
+	}
+	if len(links) > 0 || string(auth.PasswordHash) == noPassword {
+		return ErrInvalidInput
 	}
 	return nil
 }

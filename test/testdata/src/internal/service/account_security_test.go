@@ -484,3 +484,124 @@ func TestDisableWithOwnedClients(t *testing.T) {
 		t.Fatal("解禁后应用未保持暂停", err)
 	}
 }
+
+func TestEmailResendBoundToTargetAndSession(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, true)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	email := env.svcs.Email
+	in := SendEmailInput{Email: "new-target@example.org", Purpose: model.EmailPurposeBind, SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: session, CurrentPassword: "owner-password-123", RateLimitKey: "resend"}
+	v, err := email.SendBindEmail(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := env.lastCode(t)
+	in.Email, in.CurrentPassword = "", ""
+	if err = email.ResendEmail(ctx, in, v.Challenge); !errors.Is(err, ErrRateLimited) {
+		t.Fatal(err)
+	}
+	env.clock.Advance(120 * time.Second)
+	other := in
+	other.Email = "another@example.org"
+	if email.ResendEmail(ctx, other, v.Challenge) == nil {
+		t.Fatal("重发目标可被替换")
+	}
+	other = in
+	other.BrowserCredential = "other"
+	if email.ResendEmail(ctx, other, v.Challenge) == nil {
+		t.Fatal("跨浏览器重发")
+	}
+	if err = email.ResendEmail(ctx, in, v.Challenge); err != nil {
+		t.Fatal(err)
+	}
+	last := env.lastCode(t)
+	ch, err := env.st.EmailChallengeByHash(ctx, model.HashCredential(v.Challenge))
+	if err != nil || ch.ExpiresAt != v.ExpiresAt {
+		t.Fatal("重发改变有效期", err)
+	}
+	confirm := ConfirmBindEmailInput{SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: session, Challenge: v.Challenge, Code: first}
+	if last != first {
+		if _, err = email.ConfirmBindEmail(ctx, confirm); err == nil {
+			t.Fatal("旧码通过")
+		}
+	}
+	confirm.Code = last
+	if _, err = email.ConfirmBindEmail(ctx, confirm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdminAccountLifecycle(t *testing.T) {
+	for _, op := range []string{"promote", "delete", "expiry"} {
+		t.Run(op, func(t *testing.T) {
+			ctx := context.Background()
+			env := newTestEnv(t, false, false)
+			session, browser, _ := env.setupVerifiedAdminAndRP(t)
+			a := env.svcs.Account
+			actor := AdminActor{SessionCredential: session, BrowserCredential: browser}
+			sub, err := a.CreateUser(ctx, CreateUserInput{Username: "visitor", Password: "visitor-password-123"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.execTestSQL(t, "INSERT INTO user_emails(user_id,binding_id,address,domain,verified_at) SELECT id,randomblob(16),'visitor@example.org','example.org',1 FROM users WHERE username='visitor'")
+			manage := func(action string, rev int64) error {
+				return a.ManageAccount(ctx, actor, sub, action, "测试", "owner-password-123", rev)
+			}
+			apply := func(action string, rev int64) {
+				t.Helper()
+				if err := manage(action, rev); err != nil {
+					t.Fatal(action, err)
+				}
+			}
+			switch op {
+			case "promote":
+				apply("promote", 0)
+				u, err := env.st.UserBySubject(ctx, sub)
+				if err != nil || !u.IsAdmin {
+					t.Fatal("提权失败", err)
+				}
+				for _, action := range []string{"disable", "close", "delete/"} {
+					if err := manage(action, 1); !errors.Is(err, ErrForbidden) {
+						t.Fatal("管理员应只读", action, err)
+					}
+				}
+				return
+			case "delete":
+				apply("close", 0)
+				apply("cancel-closure", 1)
+				u, err := env.st.UserBySubject(ctx, sub)
+				if err != nil || u.ClosureDue != 0 {
+					t.Fatal("未撤销注销", err)
+				}
+				for _, tc := range []struct {
+					action string
+					rev    int64
+				}{{"delete/", 1}, {"delete/stale", 2}} {
+					if err := manage(tc.action, tc.rev); !errors.Is(err, ErrAccountChanged) {
+						t.Fatal("未拒绝过期删除", err)
+					}
+				}
+				env.execTestSQL(t, "CREATE TRIGGER reject_delete BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT,'audit'); END")
+				if err := manage("delete/", 2); err == nil {
+					t.Fatal("审计失败仍允许删除")
+				}
+				env.execTestSQL(t, "DROP TRIGGER reject_delete")
+				apply("delete/", 2)
+				events, err := a.AuditLog(ctx, actor, "", "", "delete", "", "")
+				if err != nil || len(events) != 1 || events[0].Target == sub || events[0].Reason != "" {
+					t.Fatal("删除审计错误", err)
+				}
+			case "expiry":
+				apply("protect", 0)
+				apply("close", 1)
+				env.clock.Advance(closureGrace * time.Second)
+				if err := env.svcs.Maintenance.RunCleanup(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := env.st.UserBySubject(ctx, sub); !errors.Is(err, dao.ErrNotFound) {
+				t.Fatal("账号未删除", err)
+			}
+		})
+	}
+}

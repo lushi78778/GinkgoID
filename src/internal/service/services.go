@@ -43,6 +43,7 @@ type sharedRuntime struct {
 	lastCleanup          atomic.Pointer[cleanupReport]
 	mailSent, mailFailed atomic.Uint64
 	startupPending       atomic.Int64
+	emailResending       sync.Map // 每个邮箱挑战只允许一个在途重发。
 	closureSending       sync.Map // 同一主体只允许一次在途注销发信。
 	opts                 Options
 	root                 *dao.Store

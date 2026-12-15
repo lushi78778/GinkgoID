@@ -90,6 +90,22 @@ func TestExternalLifecycle(t *testing.T) {
 	finish := func(step ExternalStep, pw string) (SessionResult, error) {
 		return a.FinishExternal(ctx, in, ExternalConfirmation{Provider: step.Provider, Handle: step.Handle, Age: true, Terms: true, Password: pw})
 	}
+	stale := begin("github", false)
+	newer := begin("gitee", false)
+	if _, err := a.ReceiveExternal(ctx, in, "github", stale, "test-code"); err == nil {
+		t.Fatal("旧平台授权未失效")
+	}
+	if _, err := a.ReceiveExternal(ctx, in, "gitee", newer, ""); err == nil {
+		t.Fatal("接受了取消授权")
+	}
+	if _, err := a.ReceiveExternal(ctx, in, "gitee", newer, "test-code"); err == nil {
+		t.Fatal("取消后可重复回调")
+	}
+	abandoned := next("github", false)
+	begin("gitee", false)
+	if _, err := finish(abandoned, ""); err == nil {
+		t.Fatal("新授权后旧注册仍有效")
+	}
 	flow, err := e.svcs.Authorization.StartAuthorization(ctx, AuthorizationInput{
 		ResponseType: "code", ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback",
 		Scope: "openid profile", State: "app-state", Nonce: "nonce-1", CodeChallengeMethod: "S256",
@@ -190,7 +206,7 @@ func TestExternalLifecycle(t *testing.T) {
 	if _, err := finish(next("gitee", false), ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("到期仍允许登录", err)
 	}
-	stale := begin("gitee", false)
+	stale = begin("gitee", false)
 	e.clock.Advance(6 * time.Minute)
 	if _, err := a.ReceiveExternal(ctx, in, "gitee", stale, "test-code"); err == nil {
 		t.Fatal("过期仍可换码")
@@ -217,7 +233,7 @@ func TestAdminExternalSecondFactor(t *testing.T) {
 	}
 	in := LoginInput{BrowserCredential: b.NewCredential, ExpectedGen: b.Generation, RateLimitKey: "admin-login"}
 	next := func() ExternalConfirmation {
-		step, err := a.issueExternal(ctx, in, externalFlow{Provider: x.Provider, Identity: x})
+		step, err := mockExternalStep(ctx, a, in, externalFlow{Provider: x.Provider, Identity: x})
 		if err != nil || !step.Admin || !step.Known {
 			t.Fatalf("admin step %v", err)
 		}
@@ -286,7 +302,7 @@ func bindAdminExternal(t *testing.T, a *AccountService, admin LoginInput) model.
 		t.Fatal(err)
 	}
 	for _, password := range []string{"", "owner-password-123"} {
-		step, err := a.issueExternal(ctx, admin, externalFlow{Provider: x.Provider, Identity: x, Binding: true})
+		step, err := mockExternalStep(ctx, a, admin, externalFlow{Provider: x.Provider, Identity: x, Binding: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,4 +312,22 @@ func bindAdminExternal(t *testing.T, a *AccountService, admin LoginInput) model.
 		}
 	}
 	return x
+}
+
+func mockExternalStep(ctx context.Context, a *AccountService, in LoginInput, f externalFlow) (ExternalStep, error) {
+	target, err := a.BeginExternal(ctx, in, f.Provider, f.Binding)
+	if err != nil {
+		return ExternalStep{}, err
+	}
+	loc, err := url.Parse(target)
+	if err != nil {
+		return ExternalStep{}, err
+	}
+	state := loc.Query().Get("state")
+	var original externalFlow
+	if err = a.readExternal(ctx, in, f.Provider, state, "external-state", false, &original); err != nil {
+		return ExternalStep{}, err
+	}
+	original.Identity = f.Identity
+	return a.issueExternal(ctx, in, state, original)
 }

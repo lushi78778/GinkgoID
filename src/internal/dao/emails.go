@@ -208,3 +208,15 @@ func (s *Store) DeleteUserEmailChallenges(ctx context.Context, userID int64) err
 	}
 	return nil
 }
+
+// ReplaceEmailCode 只更新原挑战的验证码和发送时间，保留到期时间、错误次数和目标地址。
+func (s *Store) ReplaceEmailCode(ctx context.Context, ch model.EmailChallenge, mac [32]byte, now int64) error {
+	res, err := s.exec.ExecContext(ctx, `UPDATE email_challenges SET code_mac=?,issued_at=?
+        WHERE challenge_hash=? AND code_mac=? AND used_at IS NULL AND expires_at>? AND failed_attempts<?`,
+		mac[:], now, ch.ChallengeHash[:], ch.CodeMAC[:], now, model.EmailChallengeMaxFailures)
+	if err != nil {
+		return err
+	}
+	_, err = expectSingleRow(res)
+	return err
+}

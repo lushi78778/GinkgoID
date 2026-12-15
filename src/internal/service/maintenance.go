@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -335,7 +336,7 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 			return nil
 		}
 		// 未确认的请求不能推断为已同意删除，也不能据此解除冷静期。
-		if entry.Status != "completed" || u.IsAdmin || u.IsDemo || u.ProtectedAt != nil {
+		if entry.Status != "completed" || u.IsAdmin || (u.IsDemo || u.ProtectedAt != nil) && !strings.HasPrefix(entry.RequestID, "admin-") {
 			return errors.New("注销记录与快照冲突，请隔离复核")
 		}
 		id := entry.RequestID

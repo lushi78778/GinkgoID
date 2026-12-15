@@ -91,7 +91,7 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		externalRows = append(externalRows, map[string]any{"Identity": x, "Bound": localTime(x.BoundAt).Text, "Used": localTime(x.LastUsed).Text})
 	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
-	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin, map[string]any{
+	h.renderPage(w, http.StatusOK, "account.html", cspSameOrigin+" https://github.com https://gitee.com", map[string]any{
 		"Links": externalRows, "FirstPassword": first, "BoundProviders": bound, "ExternalCSRF": computeCSRF(sessCred, "POST", "/account/external"),
 		"Events": events, "NextHistory": next,
 		"ExportCSRF": computeCSRF(sessCred, "POST", "/account/export"),
@@ -257,18 +257,18 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱验证码挑战句柄无效")
 			return
 		}
-		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成确认。"
+		notice = "若邮箱可用且未触发限流，请查看收件箱。请在首次发码后 10 分钟内完成确认。"
 	}
 	genStr := strconv.FormatInt(sess.BrowserGeneration, 10)
 	h.renderPage(w, http.StatusOK, "account_email.html", cspSameOrigin, map[string]any{
 		"Title":          "邮箱管理",
 		"Email":          emailView,
 		"Tx":             tx,
-		"EmailChallenge": q["ch"],
-		"Notice":         notice,
-		"SendCSRF":       computeCSRF(key, "POST", "/account/email", "send", tx),
-		"ConfirmCSRF":    computeCSRF(sessCred, "POST", "/account/email", "confirm", tx),
-		"LogoutCSRF":     computeCSRF(bCred, "POST", "/logout", genStr),
+		"EmailChallenge": q["ch"], "ResendWait": h.emailWait(q["sent"]),
+		"Notice":      notice,
+		"SendCSRF":    computeCSRF(key, "POST", "/account/email", "send", tx),
+		"ConfirmCSRF": computeCSRF(sessCred, "POST", "/account/email", "confirm", tx),
+		"LogoutCSRF":  computeCSRF(bCred, "POST", "/logout", genStr),
 	})
 }
 
@@ -289,7 +289,6 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 	}
 	tx := form["tx"]
 	key := sessCred
-	var legacyKey string
 	if tx != "" {
 		flow, ok := h.resolveFlowCookie(r, tx)
 		if !ok {
@@ -297,21 +296,26 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key = flow
-	} else {
-		legacyKey, _ = singleCookieValue(r, cookieForm)
 	}
 
 	switch form["action"] {
 	case "send":
 		parts := []string{"POST", "/account/email", "send", tx}
-		if !verifyCSRF(form["csrf"], key, parts...) &&
-			(legacyKey == "" || !verifyCSRF(form["csrf"], legacyKey, parts...)) {
+		if !verifyCSRF(form["csrf"], key, parts...) {
 			h.renderFormExpired(w, browserFlowPage("/account/email", tx), "重新打开邮箱管理")
 			return
 		}
 		rlKey, err := h.extractRateLimitKey(r)
 		if err != nil {
 			h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
+			return
+		}
+		if handle := form["resend"]; handle != "" {
+			dest := "/account/email?ch=" + url.QueryEscape(handle)
+			if tx != "" {
+				dest += "&tx=" + url.QueryEscape(tx)
+			}
+			h.resendEmail(w, r, service.SendEmailInput{Purpose: model.EmailPurposeBind, FlowOrFormKey: key, Tx: tx, SessionCredential: sessCred, BrowserCredential: bCred, RateLimitKey: rlKey}, handle, dest)
 			return
 		}
 		res, err := h.cfg.Services.Email.SendBindEmail(r.Context(), service.SendEmailInput{
@@ -348,7 +352,7 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			dest += "&tx=" + url.QueryEscape(tx)
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, dest, http.StatusSeeOther)
+		h.emailSent(w, r, dest)
 
 	case "confirm":
 		if !verifyCSRF(form["csrf"], sessCred, "POST", "/account/email", "confirm", tx) {
@@ -359,7 +363,6 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			SessionCredential: sessCred,
 			BrowserCredential: bCred,
 			FlowOrFormKey:     key,
-			LegacyFormKey:     legacyKey,
 			Tx:                tx,
 			Challenge:         form["email_challenge"],
 			Code:              form["email_code"],

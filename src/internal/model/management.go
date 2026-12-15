@@ -2,6 +2,7 @@ package model
 
 // ManagedAccount 仅包含后台展示所需字段，邮箱必须脱敏。
 type ManagedAccount struct {
+	ClosureDue                                                 int64
 	Closing                                                    bool
 	Matches                                                    int
 	Owned                                                      []string

@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+- 用户管理支持提升管理员、发起和撤销注销、立即删除账号与名下应用。管理员账号仅供查看。
+- 修正账户页第三方绑定的跨站跳转。新授权替换同一浏览器内未完成的旧授权，取消后不可复用旧回调。
+- 注销和撤销分两步确认身份与邮箱。重发倒计时为两分钟，重发失败保留原有效码。
+- 调整账户、登录和验证页面的窄屏布局，移除空的邮件 Compose 覆盖文件。
+
 ## [v1.4.0-alpha.3] - 2026-12-15
 
 - 管理员支持绑定与解绑 GitHub、Gitee，保留本地密码。通过第三方登录时必须再验证本站通行密钥或动态验证码。绑定变更记入管理审计并尝试发送邮件。
@@ -269,7 +274,7 @@
 - **Web 与 HTTP 适配层 (`web`, `internal/handler`, `internal/router`)**：
   - `embed.FS` 内嵌 HTML 模板、同源样式与 Web Locks API 浏览器关联初始化脚本。
   - Discovery、JWKS、`/authorize`、`/authorize/resume`、`/token`、`/userinfo`、浏览器交互页、管理后台及严格 JSON（拒绝重复键与未知字段）同源管理 API。
-- **入口 CLI 与发布产物 (`cmd/ginkgoid`, `Dockerfile`, `compose.yaml`, `compose.email.yaml`, `.env.example`, `revive.toml`)**：
+- **入口 CLI 与发布产物 (`cmd/ginkgoid`, `Dockerfile`, `compose.yaml`, `.env.example`, `revive.toml`)**：
   - 支持 `serve`、`admin bootstrap/transfer`、`user create/reset-password/revoke-sessions/disable/revoke-rp/delete`、`maintenance invalidate-credentials`。
   - 非 root 只读容器镜像定义与 SQLite 独立卷挂载配置。
 

@@ -121,3 +121,52 @@
   .step { @apply border-b border-line pb-2 text-sm text-muted; }
   .step[aria-current="step"] { @apply border-brand font-medium text-brand; }
 }
+
+@layer components {
+  .site-header { @apply bg-white; }
+  .site-name { @apply text-brand-dark; }
+  .btn { @apply rounded-lg transition-colors; }
+  .btn:disabled { @apply cursor-not-allowed bg-soft text-muted border-line; }
+  .field input:not([type="hidden"]), .field select, .field textarea { @apply rounded-lg; }
+  .provider-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem; }
+  .provider-row { @apply rounded-lg border border-line px-4 py-3; overflow-wrap: anywhere; }
+  .provider-row details { @apply mt-2 text-sm; }
+  .provider-row summary { @apply text-brand; }
+  .provider-row form { @apply mt-3; }
+  .account-grid { @apply grid grid-cols-1 gap-4 lg:grid-cols-2; }
+  .account-grid > * { @apply min-w-0 col-span-full; overflow-wrap: anywhere; }
+  .account-grid > :is([aria-labelledby="account-security"], #external, [aria-labelledby="account-developer"], [aria-labelledby="account-signout"]) { @apply lg:col-span-1; }
+  .account-grid > .panel, .narrow, [data-page="admin_users"] article.panel {
+    @apply rounded-xl border border-line bg-white p-4 sm:p-6;
+    overflow-wrap: anywhere;
+  }
+  .account-grid > [aria-labelledby="admin-tools"] { @apply bg-soft; }
+  .account-heading nav { @apply text-sm gap-x-5 gap-y-2; }
+  .account-grid [aria-labelledby="admin-tools"] { @apply lg:flex lg:items-center lg:justify-between lg:space-y-0; }
+  .account-grid [aria-labelledby="admin-tools"] nav { @apply grid grid-cols-2 gap-2 sm:flex; }
+  .account-heading .status { @apply text-sm px-3 py-1.5; }
+  .account-grid .details-grid { @apply gap-4; }
+  .account-grid [aria-labelledby="account-info"] .details-grid { @apply lg:grid-cols-3; }
+  .account-grid [aria-labelledby="account-security"] .button-row { @apply grid grid-cols-2 gap-2; }
+  .account-grid [aria-labelledby="account-security"] .button-row > :first-child { @apply col-span-full; }
+  .account-grid > details.panel { @apply self-start; }
+  .account-grid > details.panel:not([open]) { @apply py-4; }
+  .account-grid > details.panel summary { @apply text-brand font-medium; }
+  .event-list { @apply divide-y divide-line text-sm leading-relaxed; }
+  .event-list li { @apply py-2; }
+  .narrow { @apply max-w-xl; }
+  .narrow .step[aria-current="step"] { @apply border-b-2; }
+  .narrow form > button[type="submit"]:only-of-type { @apply w-full; }
+  .narrow input[autocomplete="one-time-code"] { @apply font-mono tracking-widest; }
+  .narrow .panel-muted { @apply rounded-r-lg leading-relaxed; }
+  [data-page="admin_users"] article.panel { @apply sm:py-4; }
+  @media (max-width: 40rem) {
+    .shell { @apply px-4; }
+    .main-content { @apply py-5; }
+    .account-grid .btn { @apply px-3; }
+    .account-heading nav { @apply grid grid-cols-2 gap-2; }
+    .account-grid [aria-labelledby="admin-tools"] .btn { @apply px-1.5; }
+    .account-heading .page-title { @apply text-xl; }
+    .narrow .btn:not([aria-controls]) { @apply w-full; }
+  }
+}

@@ -401,7 +401,6 @@ type ConfirmBindEmailInput struct {
 	SessionCredential string
 	BrowserCredential string
 	FlowOrFormKey     string
-	LegacyFormKey     string
 	Tx                string
 	Challenge         string
 	Code              string

@@ -87,8 +87,8 @@
     </form>
     {{if .Providers}}
     <div class="rule space-y-3">
-      <p class="muted">其他登录方式 · {{if .AllowRegistration}}首次使用可按提示注册，{{else}}当前仅限已绑定账号，{{end}}已有账号请先登录后绑定。</p>
-      <form class="button-row" method="post" action="/login">
+      <p class="muted">{{if .AllowRegistration}}首次使用可按提示注册。{{else}}仅限已绑定账号。{{end}}已有账号请先登录后绑定。</p>
+      <form class="provider-buttons" method="post" action="/login">
         {{template "login_identity" .}}
         <input type="hidden" name="step" value="external">
         {{range .Providers}}<button class="btn btn-secondary" name="provider" value="{{.}}">{{if eq . "github"}}GitHub{{else}}Gitee{{end}} 登录</button>{{end}}

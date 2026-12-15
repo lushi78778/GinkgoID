@@ -367,6 +367,9 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	accountURL := "https://id.example.org/account"
 	recAccount := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	if policy := recAccount.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "form-action 'self' https://github.com https://gitee.com") {
+		t.Fatal("账户页 CSP 拦截了第三方授权", policy)
+	}
 	for _, label := range []string{"管理员工具", "绑定 GitHub", "/admin/users", "/admin/audit", "#external"} {
 		if !strings.Contains(recAccount.Body.String(), label) {
 			t.Fatalf("缺少管理员入口 %s", label)
@@ -424,9 +427,22 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 				t.Fatal("用户状态入口不正确")
 			}
 			target := doReq(httptest.NewRequest("GET", "https://id.example.org/admin/users/"+managed[1], nil), jar)
-			for _, field := range []string{`id="manage"`, `value="disable"`, `value="revoke-sessions"`, `name="reason"`} {
+			for _, field := range []string{`id="manage"`, `value="disable"`, `value="revoke-sessions"`, "value=\"close\"", "value=\"delete\"", "name=\"confirm\"", `name="reason"`} {
 				if !strings.Contains(target.Body.String(), field) {
 					t.Fatalf("缺少管理字段 %s", field)
+				}
+			}
+			_, part, _ := strings.Cut(target.Body.String(), "id=\"manage\"")
+			for _, action := range []string{"delete", "promote"} {
+				form := url.Values{"action": {action}, "confirm": {"wrong"}, "reason": {"测试"}}
+				for _, key := range []string{"csrf", "revision", "clients"} {
+					form.Set(key, extractInputValue(t, part, key))
+				}
+				req := httptest.NewRequest("POST", "https://id.example.org/admin/users/"+managed[1]+"/manage", strings.NewReader(form.Encode()))
+				req.Header.Set("Origin", "https://id.example.org")
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if res := doReq(req, jar); res.Code != 400 {
+					t.Fatalf("未拒绝错误确认 %s %d", action, res.Code)
 				}
 			}
 			match := regexp.MustCompile(`href="/admin/users/([0-9]+)"`).FindStringSubmatch(rec.Body.String())

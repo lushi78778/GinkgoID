@@ -36,7 +36,6 @@ const releaseVersion = "v1.4.0-alpha.3"
 const (
 	cookieSession        = "__Host-ginkgo_session"
 	cookieBrowser        = "__Host-ginkgo_browser"
-	cookieForm           = "__Host-ginkgo_form"
 	cookieFlowPrefix     = "__Host-ginkgo_flow_"
 	cookieRegisterPrefix = "__Host-ginkgo_register_"
 

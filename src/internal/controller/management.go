@@ -34,7 +34,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 		type auditRow struct{ Actor, Target, Action, Reason, Time string }
 		var rows []auditRow
 		for _, event := range events {
-			label := map[string]string{"review-auth": "查阅认证事件", "disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
+			label := map[string]string{"promote": "提升为管理员", "delete": "永久删除账号", "close": "发起注销", "cancel-closure": "撤销注销", "review-auth": "查阅认证事件", "disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
 			if label == "" {
 				label = event.Action
 			}
@@ -71,6 +71,10 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data["Detail"] = rows[0]
+			if rows[0].Closing {
+				data["Deadline"] = time.Unix(rows[0].ClosureDue, 0).In(time.FixedZone("UTC+8", 28800)).Format("2006-01-02 15:04:05")
+				data["CanCancel"] = rows[0].ClosureDue > h.clock().Unix()
+			}
 			data["Reveal"] = computeCSRF(a.SessionCredential, "POST", "/admin/users/"+sub+"/email")
 			path := "/admin/users/" + sub + "/manage"
 			data["CSRF"] = computeCSRF(a.SessionCredential, "POST", path, strconv.FormatInt(rows[0].Revision, 10), rows[0].ClientRevision)
@@ -118,14 +122,25 @@ func (h *Handler) AdminManageAccount(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, 403, "csrf_failed", "请刷新详情后重试")
 		return
 	}
-	if f["action"] == "disable-with-apps" {
+	deleting := f["action"] == "delete"
+	if (deleting || f["action"] == "promote") && strings.TrimSpace(f["confirm"]) != sub {
+		h.renderLocalError(w, 400, "invalid_request", "请完整输入目标账号编号后再确认")
+		return
+	}
+	if deleting || f["action"] == "disable-with-apps" {
 		f["action"] += "/" + f["clients"]
-	} else if strings.HasPrefix(f["action"], "disable-with-apps/") {
+	} else if strings.HasPrefix(f["action"], "disable-with-apps/") || strings.HasPrefix(f["action"], "delete/") {
 		h.writeAdminError(w, service.ErrInvalidInput, false)
 		return
 	}
 	err = h.cfg.Services.Account.ManageAccount(r.Context(), a, sub, f["action"], f["reason"], f["password"], rev)
 	switch {
+	case err == nil && deleting:
+		http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	case errors.Is(err, service.ErrApplicationState):
+		h.renderLocalError(w, 409, "conflict", "请先处理待审申请和名下应用，再发起注销")
+	case errors.Is(err, service.ErrInvalidInput) && f["action"] == "promote":
+		h.renderLocalError(w, 400, "invalid_request", "请先确认已有本地密码、已验证邮箱并解绑第三方登录")
 	case err == nil:
 		http.Redirect(w, r, "/admin/users/"+sub, http.StatusSeeOther)
 	case errors.Is(err, service.ErrAccountChanged):

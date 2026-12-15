@@ -9,6 +9,22 @@
     } catch (_) {}
   }
 
+  // 页面进入后台时计时器可能暂停，恢复显示后按实际经过的时间计算。
+  for (const button of document.querySelectorAll("[data-resend-seconds]")) {
+    const label = button.textContent;
+    const deadline = Date.now() + Number(button.dataset.resendSeconds) * 1000;
+    let timer;
+    function tick() {
+      window.clearTimeout(timer);
+      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      button.disabled = left > 0;
+      button.textContent = left ? Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " 后可重发" : label;
+      if (left) timer = window.setTimeout(tick, 1000);
+    }
+    window.addEventListener("pageshow", tick);
+    tick();
+  }
+
   for (const control of document.querySelectorAll("[data-password-control]")) {
     const field = control.querySelector("input");
     const toggle = control.querySelector("button");
@@ -76,7 +92,20 @@
         return;
       }
     }
-    const message = event.submitter?.dataset.confirm || form.dataset.confirm;
+    let message = event.submitter?.dataset.confirm || form.dataset.confirm;
+    if (form.id === "manage" && form.dataset.subject) {
+      const choice = form.elements.namedItem("action");
+      const field = form.elements.namedItem("confirm");
+      if (["delete", "promote"].includes(choice.value) && field.value.trim() !== form.dataset.subject) {
+        event.preventDefault();
+        field.setCustomValidity("请完整输入目标账号编号");
+        field.reportValidity();
+        field.setCustomValidity("");
+        return;
+      }
+      message = "确认对账号 " + form.dataset.subject + " 执行「" + choice.selectedOptions[0].textContent + "」？";
+      if (choice.value === "delete") message += "此操作无法撤销。";
+    }
     if (message && !window.confirm(message)) {
       event.preventDefault();
       return;

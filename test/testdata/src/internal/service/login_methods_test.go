@@ -333,7 +333,7 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := LoginInput{BrowserCredential: isolated.NewCredential, ExpectedGen: isolated.Generation, RateLimitKey: "external-passkey"}
-	confirm, err := accounts.issueExternal(ctx, ext, externalFlow{Provider: x.Provider, Identity: x})
+	confirm, err := mockExternalStep(ctx, accounts, ext, externalFlow{Provider: x.Provider, Identity: x})
 	if err != nil || !confirm.Admin {
 		t.Fatal("缺少管理员确认", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -60,12 +61,12 @@ func (h *Handler) RegisterGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if model.ValidateBase64URL32(challenge) {
-		notice = "若该邮箱可用，验证码已发送，请在 10 分钟内完成填写。"
+		notice = "若邮箱可用且未触发限流，请查看收件箱。请在首次发码后 10 分钟内完成填写。"
 	} else {
 		challenge = ""
 	}
 	h.renderPage(w, http.StatusOK, "register.html", cspSameOrigin, map[string]any{
-		"Title": "注册", "Tx": tx, "FormID": formID, "EmailChallenge": challenge, "Notice": notice,
+		"ResendWait": h.emailWait(q["sent"]), "Title": "注册", "Tx": tx, "FormID": formID, "EmailChallenge": challenge, "Notice": notice,
 		"EmailCSRF": computeCSRF(key, registrationCSRFParts("/register/email", tx, formID, "")...),
 		"CSRF":      computeCSRF(key, registrationCSRFParts("/register", tx, formID, challenge)...),
 	})
@@ -85,7 +86,7 @@ func (h *Handler) registrationKey(r *http.Request, tx, formID string) (string, b
 		if tx != "" {
 			return h.resolveFlowCookie(r, tx)
 		}
-		return singleCookieValue(r, cookieForm)
+		return "", false
 	}
 	if tx != "" || !model.ValidateBase64URL32(formID) {
 		return "", false
@@ -149,6 +150,10 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "无法识别来源地址")
 		return
 	}
+	if handle := form["resend"]; handle != "" {
+		h.resendEmail(w, r, service.SendEmailInput{Purpose: model.EmailPurposeRegister, FlowOrFormKey: key, Tx: tx, RateLimitKey: rlKey}, handle, registrationPage(tx, formID, handle))
+		return
+	}
 	res, err := h.cfg.Services.Email.SendRegistrationEmail(r.Context(), service.SendEmailInput{
 		Email:         form["email"],
 		Purpose:       model.EmailPurposeRegister,
@@ -172,14 +177,10 @@ func (h *Handler) RegisterEmailPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tx == "" {
-		name := cookieForm
-		if formID != "" {
-			name = cookieRegisterPrefix + formID
-		}
-		h.setHostCookie(w, name, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
+		h.setHostCookie(w, cookieRegisterPrefix+formID, key, h.clock().UTC().Unix()+model.EmailChallengeTTL)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, registrationPage(tx, formID, res.Challenge), http.StatusSeeOther)
+	h.emailSent(w, r, registrationPage(tx, formID, res.Challenge))
 }
 
 // RegisterPost 处理 POST /register 完成账户创建并 303 到登录页。
@@ -240,4 +241,31 @@ func (h *Handler) RegisterPost(w http.ResponseWriter, r *http.Request) {
 		dest += "?tx=" + url.QueryEscape(tx)
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// sent 只用于刷新后还原倒计时，服务端独立按数据库的发送时间限流。
+func (h *Handler) emailWait(sent string) int64 {
+	when, err := strconv.ParseInt(sent, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return min(120, max(0, when+120-h.clock().Unix()))
+}
+
+func (h *Handler) emailSent(w http.ResponseWriter, r *http.Request, dest string) {
+	http.Redirect(w, r, dest+"&sent="+strconv.FormatInt(h.clock().Unix(), 10), http.StatusSeeOther)
+}
+
+func (h *Handler) resendEmail(w http.ResponseWriter, r *http.Request, in service.SendEmailInput, handle, dest string) {
+	if !model.ValidateBase64URL32(handle) {
+		h.renderLocalError(w, 400, "invalid_request", "验证码请求无效")
+		return
+	}
+	err := h.cfg.Services.Email.ResendEmail(r.Context(), in, handle)
+	// 已占用邮箱使用占位句柄，对外不区分邮箱是否存在或已注册。
+	if err != nil && !errors.Is(err, service.ErrInvalidInput) && !errors.Is(err, service.ErrRateLimited) {
+		h.renderPage(w, 409, "error.html", cspSameOrigin, map[string]any{"Title": "重发失败", "ErrorMessage": "重发未完成。仍有效的原验证码可继续使用。", "RecoveryURL": dest, "RecoveryLabel": "返回验证页"})
+		return
+	}
+	h.emailSent(w, r, dest)
 }
