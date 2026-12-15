@@ -1,37 +1,39 @@
 {{/* 展示账号概况、登录活动与活跃授权。撤回授权由表单传递目标客户端和对应操作的 CSRF 信息。 */}}{{define "content"}}
 <div class="account-grid">
-  <header class="account-heading space-y-3">
-    <div class="row-between"><h1 class="page-title">我的账户</h1><span class="status status-green">{{.Username}} · {{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}}</span></div>
-    <nav class="button-row" aria-label="账户页面导航">
-      <a class="link" href="#account-security">账号安全</a>
-      <a class="link" href="#external">第三方登录</a>
-      <a class="link" href="#account-consents">已授权站点</a>
-      <a class="link" href="#account-activity">登录记录</a>
+  <header class="account-heading">
+    <div class="profile">
+      <svg viewBox="0 0 64 64" width="68" height="68" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="#e4efe9"/><circle cx="32" cy="24" r="11" fill="currentColor"/><path fill="currentColor" d="M10 54a23 20 0 0 1 44 0A32 32 0 0 1 10 54"/></svg>
+      <div><h1 class="page-title">{{.Username}}</h1>
+      <p class="muted">{{if .Demo}}演示账号{{else if .IsAdmin}}管理员{{else}}普通用户{{end}} · {{.Subject}}</p></div>
+    </div>
+    <nav class="account-links" aria-label="账户页面导航">
+      <a href="#account-security">账号安全</a>
+      <a href="#external">第三方登录</a>
+      <a href="#account-info">账户信息</a>
+      <a href="#account-consents">已授权站点</a>
+      <a href="#account-activity">登录记录</a>
+      <a href="#account-signout">退出与注销</a>
     </nav>
+    {{if .IsAdmin}}
+    <nav class="admin-links" aria-label="管理员工具">
+      <h2 class="muted">管理员工具</h2>
+      <a href="/admin/users">用户管理</a>
+      <a href="/admin/auth-events">登录与安全活动</a>
+      <a href="/admin/audit">操作审计</a>
+      <a href="/admin/clients">RP 管理</a>
+    </nav>
+    {{end}}
   </header>
-
-  {{if .IsAdmin}}
-  <section class="panel space-y-3" aria-labelledby="admin-tools">
-    <h2 class="section-title" id="admin-tools">管理员工具</h2>
-
-    <nav class="button-row" aria-label="管理员工具">
-      <a class="btn btn-primary" href="/admin/users">用户管理</a>
-      <a class="btn btn-secondary" href="/admin/auth-events">登录与安全活动</a>
-      <a class="btn btn-secondary" href="/admin/audit">操作审计</a>
-      <a class="btn btn-secondary" href="/admin/clients">RP 管理</a>
-    </nav>
-  </section>
-  {{end}}
-
+  <div class="settings">
   <section class="panel space-y-3" aria-labelledby="account-security">
     <h2 class="section-title" id="account-security">账号安全</h2>
     {{if .Protected}}<p role="status">{{if .Demo}}演示账号仅供体验，无法修改资料或安全设置。{{else}}管理员已开启账号保护，如需修改请联系管理员。{{end}}</p>{{else}}
-    <div class="button-row">
-      {{if .FirstPassword}}<a class="btn btn-primary" href="#external">设置本地密码</a>{{else}}<a class="btn btn-primary" href="/account/password">修改密码</a>{{end}}
-      <a class="btn btn-secondary" href="/account/login-methods#totp">动态验证码</a>
-      <a class="btn btn-secondary" href="/account/login-methods#passkeys">通行密钥</a>
-      <a class="btn btn-secondary" href="/account/login-methods#recovery-codes-settings">恢复码</a>
-      <a class="btn btn-secondary" href="/account/email">管理邮箱</a>
+    <div class="settings-list">
+      {{if .FirstPassword}}<a href="#external">设置本地密码</a>{{else}}<a href="/account/password">修改密码</a>{{end}}
+      <a href="/account/login-methods#totp">动态验证码</a>
+      <a href="/account/login-methods#passkeys">通行密钥</a>
+      <a href="/account/login-methods#recovery-codes-settings">恢复码</a>
+      <a href="/account/email">管理邮箱</a>
     </div>{{end}}
   </section>
 
@@ -65,10 +67,10 @@
     {{end}}
     {{if not .FirstPassword}}{{range .Providers}}{{if not (index $.BoundProviders .)}}
     <form class="provider-row row-between" method="post" action="/account/external">
-      <div><strong>{{if eq . "github"}}GitHub{{else}}Gitee{{end}}</strong><p class="muted">未绑定</p></div>
+      <span>{{if eq . "github"}}GitHub{{else}}Gitee{{end}}</span>
       {{template "csrf_field" $.ExternalCSRF}}
       <input type="hidden" name="provider" value="{{.}}">
-      <button class="btn btn-secondary" name="action" value="bind">绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>
+      <button class="link" name="action" value="bind" aria-label="绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}">绑定</button>
     </form>
     {{end}}{{end}}{{end}}
     {{end}}
@@ -120,7 +122,7 @@
   </section>
 
   <section class="panel space-y-3" aria-labelledby="account-activity">
-    <h2 class="section-title" id="account-activity">登录与安全活动（北京时间）</h2>
+    <h2 class="section-title" id="account-activity">登录与安全活动 <small class="muted">北京时间</small></h2>
     {{if .Demo}}<p>演示账号不展示登录记录。</p>{{else}}
     <dl class="details-grid">
         <div>
@@ -164,5 +166,6 @@
     {{if and (not .Protected) (not .IsAdmin)}}<a class="link" href="/account/closure">申请注销账号</a>{{end}}
     <p class="muted">如需协助办理注销账号或查阅个人数据，请使用<a class="link" href="/privacy">个人信息处理规则</a>公布的联系渠道。</p>
   </section>
+  </div>
 </div>
 {{end}}

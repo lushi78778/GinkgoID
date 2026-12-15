@@ -3,6 +3,26 @@
 (function () {
   "use strict";
 
+  // 无脚本时保留完整说明，服务端始终校验高风险操作的目标编号。
+  const manage = document.querySelector("form#manage[data-subject]");
+  if (manage) {
+    const choice = manage.elements.namedItem("action");
+    const updateAction = () => {
+      for (const note of manage.querySelectorAll("[data-action-note]")) {
+        note.hidden = !note.dataset.actionNote.split(" ").includes(choice.value);
+      }
+      const submit = manage.querySelector('button[type="submit"], button:not([type])');
+      submit.classList.toggle("destructive", choice.value === "delete");
+      submit.textContent = choice.value === "delete" ? "永久删除" : "确认操作";
+    };
+    choice.addEventListener("change", () => {
+      manage.elements.namedItem("confirm").value = "";
+      updateAction();
+    });
+    window.addEventListener("pageshow", updateAction);
+    updateAction();
+  }
+
   if (document.body.hasAttribute("data-browser-ready")) {
     try {
       window.sessionStorage.removeItem("ginkgoid-browser-init-tried");

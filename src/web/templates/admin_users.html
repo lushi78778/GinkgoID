@@ -1,5 +1,5 @@
 {{define "content"}}
-<div class="space-y-6">
+<div class="management space-y-6{{if .Detail}} detail{{end}}">
 <header class="space-y-3">
   <h1 class="page-title">{{if .Audit}}操作审计{{else if .Detail}}账号详情{{else}}用户管理{{end}}</h1>
   <nav class="button-row"><a class="link" href="/admin/users">用户列表</a><a class="link" href="/admin/auth-events">登录与安全活动</a><a class="link" href="/admin/audit">操作审计</a><a class="link" href="/admin/clients">RP 管理</a></nav>
@@ -22,7 +22,12 @@
   <p>{{if .Admin}}管理员{{else if .Demo}}演示账号{{else}}普通账号{{end}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}</p>
   {{if .Closing}}<p>注销截止时间 {{$.Deadline}}（北京时间）{{if not $.CanCancel}} · 已到期待清理{{end}}</p>{{end}}
   <p>邮箱 {{or .Email "待验证"}}</p>
-  <p>动态验证码{{if .TOTP}}已启用{{else}}未启用{{end}} · 通行密钥 {{.Passkeys}} · 剩余恢复码 {{.Recovery}} · 活跃会话 {{.Sessions}}</p>
+  <dl class="details-grid grid-cols-2">
+    <div><dt>动态验证码</dt><dd>{{if .TOTP}}已启用{{else}}未启用{{end}}</dd></div>
+    <div><dt>通行密钥</dt><dd>{{.Passkeys}}</dd></div>
+    <div><dt>剩余恢复码</dt><dd>{{.Recovery}}</dd></div>
+    <div><dt>活跃会话</dt><dd>{{.Sessions}}</dd></div>
+  </dl>
 </section>
 {{if and .Email (not .Admin)}}
 <details class="panel space-y-3"><summary>查看完整邮箱</summary>
@@ -38,7 +43,7 @@
 <form id="manage" data-subject="{{.Subject}}" class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
   <h2 class="section-title">变更用户状态与授权</h2>
   <p>当前对象为 {{.Username}}（{{.Subject}}），{{if .Closing}}注销中，{{end}}{{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}}，已保护{{end}}。</p>
-  <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
+  <p data-action-note="disable disable-with-apps enable protect unprotect revoke-sessions" class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="revision" value="{{.Revision}}">
   <input type="hidden" name="clients" value="{{.ClientRevision}}">
@@ -55,29 +60,35 @@
     {{end}}
     <option value="delete">立即永久删除账号及名下应用</option>
   </select></label>
-  <p class="muted">注销会退出全部会话并清除授权。{{if .Owned}}发起注销前需先处理名下应用。{{end}}立即删除跳过冷静期，同时删除名下应用，影响其他用户，无法撤销。</p>
-  {{if and .Email (not .Protected) (not .Disabled) (not .Closing)}}<p class="muted">提升前需设置本地密码、解绑第三方登录。提升后原管理员保留权限，新管理员在此仅供查看。</p>{{end}}
-  <label class="field">提升管理员或立即删除时，请输入账号编号 {{.Subject}}<input class="input" name="confirm" autocomplete="off"></label>
+  <p data-action-note="close cancel-closure delete" class="muted">注销会退出全部会话并清除授权。{{if .Owned}}发起注销前需先处理名下应用。{{end}}立即删除跳过冷静期，同时删除名下应用，影响其他用户，无法撤销。</p>
+  {{if and .Email (not .Protected) (not .Disabled) (not .Closing)}}<p data-action-note="promote" class="muted">提升前需设置本地密码、解绑第三方登录。提升后原管理员保留权限，新管理员在此仅供查看。</p>{{end}}
+  <label class="field" data-action-note="promote delete">提升管理员或立即删除时，请输入账号编号 {{.Subject}}<input class="input" name="confirm" autocomplete="off"></label>
   <label class="field">原因（必填，请勿填写密码等敏感信息）<input class="input" name="reason" required maxlength="75"></label>
   <label class="field">管理员密码（5 分钟内通过通行密钥登录可留空）<input class="input" type="password" name="password" autocomplete="current-password"></label>
   <button class="btn btn-primary">确认操作</button>
 </form>
 {{end}}{{end}}
 {{else}}
-{{with .Overview}}<section class="panel space-y-2">
-  <h2 class="section-title">运行概览</h2>
-  <p>全部账号 {{.Total}} · 已禁用 {{.Disabled}} · 有效会话 {{.Sessions}} · 待审开发者 {{.Pending}}</p>
+{{with .Overview}}
+<dl class="metrics">
+  <div><dt>全部账号</dt><dd>{{.Total}}</dd></div>
+  <div><dt>已禁用</dt><dd>{{.Disabled}}</dd></div>
+  <div><dt>有效会话</dt><dd>{{.Sessions}}</dd></div>
+  <div><dt>待审开发者</dt><dd>{{.Pending}}</dd></div>
+</dl>
+<details class="muted space-y-2"{{if or .Failed .Overdue .StartupPending}} open{{end}}>
+  <summary>运行概览</summary>
   <p>程序 {{$.ReleaseVersion}} · 数据库版本 {{.Schema}} · 主库逻辑大小 {{.DBKiB}} KiB</p>
   <p>最近清理 {{if .Ran}}{{.Ago}} 秒前结束，{{if .Failed}}有失败，请查看服务日志{{else}}成功{{end}}{{else}}尚无结果{{end}} · 启动时待重放日志 {{.StartupPending}} 条</p>
   <p>本次运行发信调用成功 {{.MailSent}} 次、失败 {{.MailFailed}} 次（含兜底） · 丢弃的认证失败记录 {{.Dropped}} 条</p>
   <p>注销中 {{.Closing}} · 已到期未清理 {{.Overdue}} · 最长逾期 {{.Delay}} 秒</p>
   <p class="muted">今日新增 {{.Created}} · 今日登录 {{.Active}}（北京时间，按账号去重）</p>
-</section>{{end}}
-<form class="panel space-y-3" method="post" action="/admin/users/search">
+</details>{{end}}
+<form class="directory-search" method="post" action="/admin/users/search">
   <input type="hidden" name="csrf" value="{{.Search}}">
-  <label class="field">账号编号、用户名或完整邮箱<input class="input" name="q" value="{{.Query}}" maxlength="320"></label>
-  <label class="field">状态<select class="input" name="state">
-    <option value="">全部</option>
+  <label class="field"><span class="sr-only">搜索用户</span><input placeholder="账号编号、用户名或完整邮箱" class="input" name="q" value="{{.Query}}" maxlength="320"></label>
+  <label class="field"><span class="sr-only">状态</span><select class="input" name="state">
+    <option value="">全部状态</option>
     <option value="active" {{if eq .State "active"}}selected{{end}}>已启用</option>
     <option value="disabled" {{if eq .State "disabled"}}selected{{end}}>已禁用</option>
     <option value="protected" {{if eq .State "protected"}}selected{{end}}>已保护</option>
@@ -94,8 +105,17 @@
     {{if .Next}}<button class="btn btn-secondary" name="page" value="{{.Next}}">下一页</button>{{end}}
   </div>
 </form>
-<details class="panel space-y-3">
-  <summary>导出当前查询结果（预计 {{.Matches}} 条）</summary>
+<div class="directory">
+{{range .Rows}}<article class="user-row">
+  <div><a class="user-name" href="/admin/users/{{.Subject}}">{{.Username}}</a>
+    <p class="muted">{{.Subject}} · {{or .Email "邮箱待验证"}}</p>
+  </div>
+  <span class="muted">{{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</span>
+  {{if not .Admin}}<a class="link" href="/admin/users/{{.Subject}}#manage">变更状态与授权</a>{{else}}<span class="muted">管理员账号仅供查看</span>{{end}}
+</article>{{else}}<p class="muted">没有匹配的账号。</p>{{end}}
+</div>
+<details class="muted space-y-3">
+  <summary>导出查询结果（{{.Matches}} 条）</summary>
   <form class="space-y-3" method="post" action="/admin/users/export">
     <p>导出上次提交查询的全部匹配账号，最多 500 条。包含脱敏邮箱、账号状态和登录时间。</p>
     <input type="hidden" name="csrf" value="{{.ExportCSRF}}">
@@ -105,11 +125,6 @@
     <button class="btn btn-secondary">下载 CSV</button>
   </form>
 </details>
-{{range .Rows}}<article class="panel space-y-2">
-  <a class="link" href="/admin/users/{{.Subject}}">{{.Username}} · {{.Subject}}</a>
-  <p>{{or .Email "邮箱待验证"}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
-  {{if not .Admin}}<a class="link" href="/admin/users/{{.Subject}}#manage">变更状态与授权</a>{{else}}<span class="muted">管理员账号仅供查看</span>{{end}}
-</article>{{else}}<p>没有匹配的账号。</p>{{end}}
 {{end}}
 </div>
 {{end}}

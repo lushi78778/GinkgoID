@@ -10,8 +10,9 @@
 {{define "content"}}
 <section class="narrow space-y-5" aria-labelledby="login-title">
   <header class="space-y-2">
+    <img class="brand-mark" src="/static/logo.png?v={{(index .Assets "logo.png").Version}}" alt="" width="72" height="72">
     <h1 id="login-title" class="page-title">{{if .Username}}选择登录方式{{else}}登录 GinkgoID{{end}}</h1>
-    <p class="muted">{{if .Username}}正在登录 {{.Username}}{{else}}请输入用户名以继续。{{end}}</p>
+    {{if .Username}}<p class="muted">{{.Username}}</p>{{end}}
   </header>
   {{if .Error}}<div class="error-box" role="alert">{{.Error}}</div>{{end}}
   {{if .PasswordChanged}}<p class="notice" role="status">密码已修改，请用新密码登录。</p>{{end}}
@@ -80,20 +81,20 @@
     <form class="space-y-4" method="post" action="/login">
       {{template "login_identity" .}}
       <input type="hidden" name="step" value="identify">
-      <label class="field">用户名
-        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+      <label class="field"><span class="sr-only">用户名</span>
+        <input placeholder="用户名" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
       </label>
       <button type="submit" class="btn btn-primary">继续</button>
     </form>
     {{if .Providers}}
-    <div class="rule space-y-3">
-      <p class="muted">{{if .AllowRegistration}}首次使用可按提示注册。{{else}}仅限已绑定账号。{{end}}已有账号请先登录后绑定。</p>
+    <div class="other-login">
+      <p class="divider">或</p>
       <form class="provider-buttons" method="post" action="/login">
         {{template "login_identity" .}}
         <input type="hidden" name="step" value="external">
-        {{range .Providers}}<button class="btn btn-secondary" name="provider" value="{{.}}">{{if eq . "github"}}GitHub{{else}}Gitee{{end}} 登录</button>{{end}}
+        {{range .Providers}}<button class="btn btn-secondary" name="provider" value="{{.}}">{{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>{{end}}
       </form>
-      <p class="muted">继续将前往第三方平台授权读取账号标识、用户名和可用的邮箱信息。<a class="link" href="/privacy">了解详情</a></p>
+      <p class="muted">{{if .AllowRegistration}}首次授权可注册，已有账号请先登录后绑定。{{else}}仅限已绑定账号。{{end}}<br>授权将读取账号标识、用户名及可用邮箱。<a class="link" href="/privacy">详情</a></p>
     </div>
     {{end}}
     {{if .AllowRegistration}}

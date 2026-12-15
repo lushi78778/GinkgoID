@@ -1,5 +1,6 @@
 {{/* 提供账户与站点入口，按 Handler 提供的状态渲染可用导航。 */}}{{define "content"}}
 <section class="narrow space-y-5" aria-labelledby="home-title">
+  <img class="brand-mark" src="/static/logo.png?v={{(index .Assets "logo.png").Version}}" alt="" width="72" height="72">
   <h1 id="home-title" class="page-title">GinkgoID</h1>
   <p class="muted">使用同一个账号登录已接入的网站。</p>
   <div class="button-row">
