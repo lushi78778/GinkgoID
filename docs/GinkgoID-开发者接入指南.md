@@ -1,8 +1,14 @@
 # 开发者接入指南
 
-GinkgoID 是面向服务器端站点的 OpenID Connect 身份提供方（OP），采用 **Authorization Code Flow + PKCE（S256）+ `client_secret_basic`**。接入网站（RP）负责在后端发起授权、校验身份凭据并建立本站会话，正文中的回调示例使用 `app.example.org`，接入时请替换为实际登记的 HTTPS 回调地址。
+读完本指南，你可以让服务端网站通过 GinkgoID 登录，校验用户身份，建立本站会话，并在用户退出或授权到期后停止访问。示例中身份提供方称为 OP，你的网站称为 RP。请将 `app.example.org` 替换为实际站点域名。
 
-> **接入前提**：RP 必须具备可安全保存 Client Secret 的服务端后端，且所有回调与授权页均使用 HTTPS。浏览器端纯单页应用（SPA）或无法保密密钥的原生客户端不在本服务接入范围内。
+## 接入前先确定三件事
+
+1. **谁保管密钥。** RP 后端负责保存 Client Secret、换码和验签。浏览器只负责跳转。纯前端应用和无法保密的原生客户端不适用。
+2. **用什么识别账号。** 以 `(iss, sub)` 作为唯一键，按字符串保存，保留前导零。用户名可修改。GitHub 或 Gitee 由 OP 处理，RP 无需再向这些平台申请凭据。
+3. **需要哪些权限。** 先用 `openid` 打通一次登录。需要用户名时增加 `profile`。只有后台确实需要持续访问时再评估离线授权。
+
+第一轮联调使用 HTTPS、授权码模式、S256 PKCE 和 `client_secret_basic`。先完成登记，再按下文顺序验证发现文档、授权、换码和身份校验。
 
 ## 1. 登记与启用站点
 
@@ -16,6 +22,10 @@ GinkgoID 是面向服务器端站点的 OpenID Connect 身份提供方（OP）�
 > **域名与回调约束**：每份申请仅对应一个精确域名（根域与子域分别申请）。授权与换码请求中的 `redirect_uri` 必须与登记值**逐字符一致**（含协议、端口、路径、尾斜杠与固定查询参数），且不得预置 `code`、`state`、`iss`、`error`、`error_description`、`error_uri` 等响应参数。启用后开发者可自助修改已登记回调的路径；变更域名需重新申请。
 
 ## 2. 登录与授权时序
+
+在后端为每次尝试分别生成独立的 `state`、`nonce` 和 `code_verifier`。可各取 32 个安全随机字节，用不带填充的 Base64URL 编码。以 `state` 区分多个标签页，关联浏览器会话、过期时间、回调地址和本站返回路径。只接受本站允许的返回路径。
+
+收到回调先检查状态和签发方。拒绝授权时也要结束本次尝试。失败后让用户重新发起登录，避免重放已经使用过的授权码。
 
 下面的时序图展示了从用户点击登录到 RP 建立本地会话的完整链路：
 
@@ -242,3 +252,17 @@ token=EXAMPLE_REFRESH_TOKEN&token_type_hint=refresh_token
 3. **日志脱敏**：RP 访问日志与错误日志仅记录内部请求号与错误类别，严禁记录回调查询串（`code` / `state`）、`Authorization` 头或令牌正文。
 
 协议参考：[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) · [OIDC Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig) · [PKCE (RFC 7636)](https://www.rfc-editor.org/rfc/rfc7636) · [Authorization Server Issuer Identification (RFC 9207)](https://www.rfc-editor.org/rfc/rfc9207) · [OAuth 2.0 Token Revocation (RFC 7009)](https://www.rfc-editor.org/rfc/rfc7009)
+
+## 9. 交付前做一次故障演练
+
+| 操作 | RP 应有表现 |
+| --- | --- |
+| 同一浏览器开两个标签分别登录 | 两次请求独立完成，返回各自页面 |
+| 用户在授权页取消 | 保留原业务页面，显示可重新登录的提示 |
+| 重复打开已经完成的回调 | 不再次换码或建立新会话 |
+| 验签后发现 nonce 不符 | 丢弃结果，不写入本地用户表 |
+| 在 OP 更改用户名后重新登录 | 更新显示名称，仍进入原业务账号 |
+| 从第三方登录改为本地密码登录同一账号 | 识别到相同主体，无重复注册 |
+| 两个后台任务同时要求刷新 | 按授权串行刷新，原子保存新的令牌，避免复用旧值 |
+
+排障时记录时间、请求阶段、HTTP 状态和错误名。回调完整地址、Authorization 头、令牌和密钥都应从工单和访问日志中排除。

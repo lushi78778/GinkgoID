@@ -1,7 +1,11 @@
-<p>GinkgoID 是面向服务器端站点的 OpenID Connect 身份提供方（OP），采用 <strong>Authorization Code Flow + PKCE（S256）+ <code>client_secret_basic</code></strong>。接入网站（RP）负责在后端发起授权、校验身份凭据并建立本站会话，正文中的回调示例使用 <code>app.example.org</code>，接入时请替换为实际登记的 HTTPS 回调地址。</p>
-<blockquote>
-<p><strong>接入前提</strong>：RP 必须具备可安全保存 Client Secret 的服务端后端，且所有回调与授权页均使用 HTTPS。浏览器端纯单页应用（SPA）或无法保密密钥的原生客户端不在本服务接入范围内。</p>
-</blockquote>
+<p>读完本指南，你可以让服务端网站通过 GinkgoID 登录，校验用户身份，建立本站会话，并在用户退出或授权到期后停止访问。示例中身份提供方称为 OP，你的网站称为 RP。请将 <code>app.example.org</code> 替换为实际站点域名。</p>
+<h2 id="heading">接入前先确定三件事</h2>
+<ol>
+<li><strong>谁保管密钥。</strong> RP 后端负责保存 Client Secret、换码和验签。浏览器只负责跳转。纯前端应用和无法保密的原生客户端不适用。</li>
+<li><strong>用什么识别账号。</strong> 以 <code>(iss, sub)</code> 作为唯一键，按字符串保存，保留前导零。用户名可修改。GitHub 或 Gitee 由 OP 处理，RP 无需再向这些平台申请凭据。</li>
+<li><strong>需要哪些权限。</strong> 先用 <code>openid</code> 打通一次登录。需要用户名时增加 <code>profile</code>。只有后台确实需要持续访问时再评估离线授权。</li>
+</ol>
+<p>第一轮联调使用 HTTPS、授权码模式、S256 PKCE 和 <code>client_secret_basic</code>。先完成登记，再按下文顺序验证发现文档、授权、换码和身份校验。</p>
 <h2 id="1-">1. 登记与启用站点</h2>
 <ol>
 <li>
@@ -22,6 +26,8 @@
 <p><strong>域名与回调约束</strong>：每份申请仅对应一个精确域名（根域与子域分别申请）。授权与换码请求中的 <code>redirect_uri</code> 必须与登记值<strong>逐字符一致</strong>（含协议、端口、路径、尾斜杠与固定查询参数），且不得预置 <code>code</code>、<code>state</code>、<code>iss</code>、<code>error</code>、<code>error_description</code>、<code>error_uri</code> 等响应参数。启用后开发者可自助修改已登记回调的路径；变更域名需重新申请。</p>
 </blockquote>
 <h2 id="2-">2. 登录与授权时序</h2>
+<p>在后端为每次尝试分别生成独立的 <code>state</code>、<code>nonce</code> 和 <code>code_verifier</code>。可各取 32 个安全随机字节，用不带填充的 Base64URL 编码。以 <code>state</code> 区分多个标签页，关联浏览器会话、过期时间、回调地址和本站返回路径。只接受本站允许的返回路径。</p>
+<p>收到回调先检查状态和签发方。拒绝授权时也要结束本次尝试。失败后让用户重新发起登录，避免重放已经使用过的授权码。</p>
 <p>下面的时序图展示了从用户点击登录到 RP 建立本地会话的完整链路：</p>
 <figure class="diagram-card"><div class="diagram-scroll"><svg class="diagram-svg" viewBox="0 0 852 988" width="852" height="988" role="img" aria-label="OIDC 交互时序图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="seq-arrow-solid-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#235341"/></marker><marker id="seq-arrow-dashed-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#525a55"/></marker></defs><rect x="0" y="0" width="852" height="988" rx="8" fill="#ffffff"/><rect x="26" y="278" width="800" height="128" rx="6" fill="#f5f7f5" fill-opacity="0.72" stroke="#cbd5d0" stroke-width="1"/><rect x="26" y="278" width="42" height="20" rx="4" fill="#235341"/><text x="47" y="292" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">ALT</text><text x="76" y="292" fill="#202522" font-size="12" font-weight="500" font-family="system-ui, sans-serif">[无有效 OP 会话或需要重认证 / 同意]</text><line x1="114" y1="58" x2="114" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="354" y1="58" x2="354" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="594" y1="58" x2="594" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><rect x="36" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">浏览器</text><rect x="36" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">浏览器</text><rect x="276" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="276" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="516" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><rect x="516" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><line x1="114" y1="104" x2="350" y2="104" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="182" y="80" width="105" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="94" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">1. GET /login</text><path d="M 354 142 L 398 142 L 398 164 L 358 164" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="143" width="330" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="157" fill="#202522" font-size="12" font-family="system-ui, sans-serif">2. 生成 state、nonce、code_verifier 并绑定浏览器</text><line x1="354" y1="208" x2="118" y2="208" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="64" y="184" width="341" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="198" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">3. 303 重定向至 /authorize（携带 S256 challenge）</text><line x1="114" y1="254" x2="590" y2="254" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="288" y="230" width="133" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="244" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">4. GET /authorize</text><line x1="594" y1="332" x2="118" y2="332" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="261" y="308" width="187" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="322" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">5. 303 /login 或 /consent</text><line x1="114" y1="378" x2="590" y2="378" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="184" y="354" width="341" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="368" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">6. 完成认证（密码 / 动态验证码 / 通行密钥）并确认授权</text><line x1="594" y1="438" x2="118" y2="438" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="197" y="414" width="315" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="428" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">7. 303 /callback?code=...&amp;state=...&amp;iss=...</text><line x1="114" y1="484" x2="350" y2="484" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="171" y="460" width="126" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="474" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">8. GET /callback</text><path d="M 354 522 L 398 522 L 398 544 L 358 544" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="523" width="304" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="537" fill="#202522" font-size="12" font-family="system-ui, sans-serif">9. 校验并一次性消费 state，核对 iss 与配置一致</text><line x1="354" y1="588" x2="590" y2="588" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="287" y="564" width="374" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="578" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">10. POST /token（Basic Auth + code + code_verifier）</text><line x1="594" y1="634" x2="358" y2="634" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="333" y="610" width="283" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="624" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">11. 200 JSON（id_token + access_token）</text><path d="M 354 672 L 398 672 L 398 694 L 358 694" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="673" width="408" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="687" fill="#202522" font-size="12" font-family="system-ui, sans-serif">12. 通过 JWKS 验签 ID Token（RS256/iss/aud/exp/iat/nonce）</text><line x1="354" y1="738" x2="590" y2="738" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="329" y="714" width="290" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="728" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">13. GET /userinfo（Bearer access_token）</text><line x1="594" y1="784" x2="358" y2="784" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="315" y="760" width="319" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="774" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">14. 200 JSON（sub 及可选 preferred_username）</text><path d="M 354 822 L 398 822 L 398 844 L 358 844" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="823" width="385" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="837" fill="#202522" font-size="12" font-family="system-ui, sans-serif">15. 校验 UserInfo.sub == IDToken.sub，按 iss+sub 建会话</text><line x1="354" y1="888" x2="118" y2="888" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="100" y="864" width="269" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="878" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">16. Set-Cookie + 303 跳转至站内干净页面</text></svg></div></figure>
 <ul>
@@ -320,3 +326,43 @@ token=EXAMPLE_REFRESH_TOKEN&amp;token_type_hint=refresh_token
 <li><strong>日志脱敏</strong>：RP 访问日志与错误日志仅记录内部请求号与错误类别，严禁记录回调查询串（<code>code</code> / <code>state</code>）、<code>Authorization</code> 头或令牌正文。</li>
 </ol>
 <p>协议参考：<a href="https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth">OpenID Connect Core 1.0</a> · <a href="https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig">OIDC Discovery 1.0</a> · <a href="https://www.rfc-editor.org/rfc/rfc7636">PKCE (RFC 7636)</a> · <a href="https://www.rfc-editor.org/rfc/rfc9207">Authorization Server Issuer Identification (RFC 9207)</a> · <a href="https://www.rfc-editor.org/rfc/rfc7009">OAuth 2.0 Token Revocation (RFC 7009)</a></p>
+<h2 id="9-">9. 交付前做一次故障演练</h2>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>RP 应有表现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同一浏览器开两个标签分别登录</td>
+<td>两次请求独立完成，返回各自页面</td>
+</tr>
+<tr>
+<td>用户在授权页取消</td>
+<td>保留原业务页面，显示可重新登录的提示</td>
+</tr>
+<tr>
+<td>重复打开已经完成的回调</td>
+<td>不再次换码或建立新会话</td>
+</tr>
+<tr>
+<td>验签后发现 nonce 不符</td>
+<td>丢弃结果，不写入本地用户表</td>
+</tr>
+<tr>
+<td>在 OP 更改用户名后重新登录</td>
+<td>更新显示名称，仍进入原业务账号</td>
+</tr>
+<tr>
+<td>从第三方登录改为本地密码登录同一账号</td>
+<td>识别到相同主体，无重复注册</td>
+</tr>
+<tr>
+<td>两个后台任务同时要求刷新</td>
+<td>按授权串行刷新，原子保存新的令牌，避免复用旧值</td>
+</tr>
+</tbody>
+</table>
+<p>排障时记录时间、请求阶段、HTTP 状态和错误名。回调完整地址、Authorization 头、令牌和密钥都应从工单和访问日志中排除。</p>
