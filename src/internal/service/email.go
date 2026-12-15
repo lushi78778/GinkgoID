@@ -92,14 +92,6 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	if err != nil {
 		return SendEmailResult{}, err
 	}
-	if occupied {
-		// 已占用邮箱发送安全提醒并返回同格式占位句柄，避免通过响应内容直接区分邮箱是否已注册。
-		if err := s.sendSecurityNotice(ctx, addr); err != nil {
-			return SendEmailResult{}, err
-		}
-		return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
-	}
-
 	code, err := s.rt.randEightDigits()
 	if err != nil {
 		return SendEmailResult{}, err
@@ -108,7 +100,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 	browserHash := model.HashCredential(in.FlowOrFormKey)
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeRegister, addr, code)
 
-	if err := s.sendVerificationCode(ctx, addr, code, "注册账号"); err != nil {
+	if err := s.sendChallenge(ctx, occupied, addr, code, "注册账号"); err != nil {
 		return SendEmailResult{}, err
 	}
 
@@ -121,7 +113,7 @@ func (s *EmailVerificationService) SendRegistrationEmail(ctx context.Context, in
 			return err
 		}
 		return tx.InsertEmailChallenge(ctx, model.EmailChallenge{
-			ChallengeHash: chHash,
+			Placeholder: occupied, ChallengeHash: chHash,
 			BrowserHash:   browserHash,
 			Address:       addr,
 			Domain:        domain,
@@ -175,16 +167,15 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if err != nil {
 		return SendEmailResult{}, err
 	}
+	if err := s.rt.checkRateLimit(ctx, "email-account", strconv.FormatInt(user.ID, 10), 5, 600); err != nil {
+		return SendEmailResult{}, err
+	}
 	if err := s.rt.comparePassword(ctx, authUser.PasswordHash, in.CurrentPassword); err != nil {
 		return SendEmailResult{}, err
 	}
 
 	expiresAt, flowTxHash, err := s.emailChallengeWindow(ctx, in.Tx, in.FlowOrFormKey, now)
 	if err != nil {
-		return SendEmailResult{}, err
-	}
-
-	if err := s.rt.checkRateLimit(ctx, "email-account", strconv.FormatInt(user.ID, 10), 5, 600); err != nil {
 		return SendEmailResult{}, err
 	}
 
@@ -208,13 +199,6 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	if err != nil {
 		return SendEmailResult{}, err
 	}
-	if occupied {
-		if err := s.sendSecurityNotice(ctx, addr); err != nil {
-			return SendEmailResult{}, err
-		}
-		return SendEmailResult{Challenge: handle, ExpiresAt: expiresAt}, nil
-	}
-
 	code, err := s.rt.randEightDigits()
 	if err != nil {
 		return SendEmailResult{}, err
@@ -223,7 +207,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 	browserHash := model.HashCredential(in.FlowOrFormKey)
 	codeMAC := s.rt.computeEmailCodeMAC(chHash, model.EmailPurposeBind, addr, code)
 
-	if err := s.sendVerificationCode(ctx, addr, code, "绑定或更换邮箱"); err != nil {
+	if err := s.sendChallenge(ctx, occupied, addr, code, "绑定或更换邮箱"); err != nil {
 		return SendEmailResult{}, err
 	}
 
@@ -246,7 +230,7 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 		uID := user.ID
 		sID := sess.ID
 		return tx.InsertEmailChallenge(ctx, model.EmailChallenge{
-			ChallengeHash:     chHash,
+			Placeholder: occupied, ChallengeHash: chHash,
 			BrowserHash:       browserHash,
 			Address:           addr,
 			Domain:            domain,
@@ -269,10 +253,30 @@ func (s *EmailVerificationService) SendBindEmail(ctx context.Context, in SendEma
 // ConfirmBindEmail 原子消费邮箱验证码挑战并完成首次绑定或换绑处置，返回是否为换绑（换绑清除授权 tx）。
 func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in ConfirmBindEmailInput) (rebound bool, eventErr error) {
 	var subject string
-	source := ""
-	defer s.rt.recordOperationFailure(ctx, &subject, "email", source, &eventErr)
+	source := s.rt.authSource(in.RateLimitKey)
 	if !model.ValidateBase64URL32(in.Challenge) || len(in.Code) != 8 || in.FlowOrFormKey == "" {
 		return false, ErrInvalidInput
+	}
+	// 无会话或无效挑战先走只读路径，不为伪造请求争用写锁。写入时仍复核全部绑定。
+	now := s.rt.nowUnix()
+	sess, user, _, err := s.rt.verifyEditableSession(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, now, true)
+	if err != nil {
+		return false, err
+	}
+	pre, err := s.rt.readEmailChallenge(ctx, s.rt.root, emailProof{hash: model.HashCredential(in.Challenge), purpose: model.EmailPurposeBind, key: in.FlowOrFormKey, flow: in.Tx, code: in.Code}, now)
+	if err != nil {
+		return false, err
+	}
+	if pre.UserID == nil || pre.SessionID == nil || *pre.UserID != user.ID || *pre.SessionID != sess.ID {
+		return false, ErrInvalidInput
+	}
+	subject = user.Subject
+	defer s.rt.recordOperationFailure(ctx, &subject, "email", source, &eventErr)
+	if err := s.rt.checkRateLimit(ctx, "bind-confirm-source", in.RateLimitKey, 30, 600); err != nil {
+		return false, err
+	}
+	if err := s.rt.checkRateLimit(ctx, "bind-confirm-account", s.rt.accountRateKey(user.Subject), 10, 600); err != nil {
+		return false, err
 	}
 	newBindingID, err := s.rt.randBytes16()
 	if err != nil {
@@ -564,7 +568,7 @@ func (rt *sharedRuntime) readEmailChallenge(ctx context.Context, st *dao.Store, 
 
 func (rt *sharedRuntime) emailCodeMatches(ch model.EmailChallenge, p emailProof) bool {
 	expected := rt.computeEmailCodeMAC(p.hash, p.purpose, ch.Address, p.code)
-	return subtle.ConstantTimeCompare(expected[:], ch.CodeMAC[:]) == 1
+	return subtle.ConstantTimeCompare(expected[:], ch.CodeMAC[:]) == 1 && !ch.Placeholder
 }
 
 // 错码计数必须提交成功，外层才向调用方返回校验失败。
@@ -658,7 +662,12 @@ func (s *EmailVerificationService) ResendEmail(ctx context.Context, in SendEmail
 	if err != nil {
 		return err
 	}
-	if err = s.sendTriggeredMail(ctx, mailer.Message{To: ch.Address, Subject: "GinkgoID 邮箱验证码", Body: fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n请在首次发码后 10 分钟内完成验证，重发不会延长有效时间。", purpose, code)}); err != nil {
+	if ch.Placeholder {
+		err = s.sendSecurityNotice(ctx, ch.Address)
+	} else {
+		err = s.sendTriggeredMail(ctx, mailer.Message{To: ch.Address, Subject: "GinkgoID 邮箱验证码", Body: fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n请在首次发码后 10 分钟内完成验证，重发不会延长有效时间。", purpose, code)})
+	}
+	if err != nil {
 		return err
 	}
 	return rt.root.WithTx(ctx, func(tx *dao.Store) error {
@@ -668,4 +677,12 @@ func (s *EmailVerificationService) ResendEmail(ctx context.Context, in SendEmail
 		}
 		return tx.ReplaceEmailCode(ctx, ch, rt.computeEmailCodeMAC(proof.hash, in.Purpose, ch.Address, code), now)
 	})
+}
+
+// 已占用地址也记录相同生命周期的挑战，首次与重发只发送提醒，永不允许核销。
+func (s *EmailVerificationService) sendChallenge(ctx context.Context, placeholder bool, address, code, purpose string) error {
+	if placeholder {
+		return s.sendSecurityNotice(ctx, address)
+	}
+	return s.sendVerificationCode(ctx, address, code, purpose)
 }

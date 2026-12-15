@@ -347,6 +347,7 @@ type UserEmail struct {
 
 // EmailChallenge 表示注册或账户绑定的短期邮箱验证码挑战。
 type EmailChallenge struct {
+	Placeholder       bool
 	ChallengeHash     [32]byte
 	BrowserHash       [32]byte
 	Address           string

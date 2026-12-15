@@ -391,11 +391,11 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 			ageOK := flow.MaxAge == nil || (now-existingSess.AuthTime) <= *flow.MaxAge
 			if ageOK {
 				res = SessionResult{
-					SessionID:         existingSess.ID,
-					UserID:            fresh.ID,
-					Subject:           fresh.Subject,
-					Username:          fresh.Username,
-					IsAdmin:           fresh.IsAdmin,
+					SessionID: existingSess.ID,
+					UserID:    fresh.ID,
+					Subject:   fresh.Subject,
+					Username:  fresh.Username,
+					IsAdmin:   fresh.IsAdmin, IsDemo: fresh.IsDemo, Protected: fresh.AccountProtected(),
 					SetupOnly:         false,
 					AuthTime:          existingSess.AuthTime,
 					ExpiresAt:         existingSess.ExpiresAt,
@@ -478,11 +478,11 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 		}
 
 		res = SessionResult{
-			SessionID:         sessID,
-			UserID:            fresh.ID,
-			Subject:           fresh.Subject,
-			Username:          fresh.Username,
-			IsAdmin:           fresh.IsAdmin,
+			SessionID: sessID,
+			UserID:    fresh.ID,
+			Subject:   fresh.Subject,
+			Username:  fresh.Username,
+			IsAdmin:   fresh.IsAdmin, IsDemo: fresh.IsDemo, Protected: fresh.AccountProtected(),
 			SetupOnly:         setupOnly,
 			AuthTime:          now,
 			ExpiresAt:         expiresAt,
@@ -517,7 +517,7 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 }
 
 // ChangeUsername 校验当前密码后在单写事务内修改唯一用户名，保留 sub、会话与既有授权。
-func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameInput) error {
+func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameInput) (eventErr error) {
 	if err := s.rt.checkRateLimit(ctx, "login", in.RateLimitKey, s.rt.opts.LoginLimit, s.rt.opts.LoginWindowSec); err != nil {
 		return err
 	}
@@ -535,6 +535,12 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		return ErrUnauthenticated
 	}
 	if err != nil {
+		return err
+	}
+	subject := authUser.Subject
+	source := s.rt.authSource(in.RateLimitKey)
+	defer s.rt.recordOperationFailure(ctx, &subject, "change-username", source, &eventErr)
+	if err := s.rt.checkRateLimit(ctx, "username-confirm", s.rt.accountRateKey(subject), 5, 600); err != nil {
 		return err
 	}
 	if err := s.rt.comparePassword(ctx, authUser.PasswordHash, in.CurrentPassword); err != nil {
@@ -577,6 +583,6 @@ func (s *AccountService) ChangeUsername(ctx context.Context, in ChangeUsernameIn
 		if n != 1 {
 			return ErrConsentChanged
 		}
-		return nil
+		return tx.SaveLoginEvent(ctx, fresh.Subject, "change-username", "ok", source, txNow)
 	})
 }

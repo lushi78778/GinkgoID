@@ -72,7 +72,7 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{
+	if _, err := env.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{RateLimitKey: "192.0.2.1",
 		SessionCredential: setupSess.NewCredential, BrowserCredential: aliceBrowser.NewCredential,
 		FlowOrFormKey: setupSess.NewCredential, Challenge: bindCh.Challenge, Code: env.lastCode(t),
 	}); err != nil {

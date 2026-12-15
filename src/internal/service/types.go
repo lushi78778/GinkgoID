@@ -398,6 +398,7 @@ type SendEmailResult struct {
 
 // ConfirmBindEmailInput 表示账户页提交邮箱验证码完成首次绑定或换绑的参数。
 type ConfirmBindEmailInput struct {
+	RateLimitKey      string
 	SessionCredential string
 	BrowserCredential string
 	FlowOrFormKey     string

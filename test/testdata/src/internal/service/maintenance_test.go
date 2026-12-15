@@ -51,7 +51,7 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := env.lastCode(t)
-	in := ConfirmBindEmailInput{
+	in := ConfirmBindEmailInput{RateLimitKey: "192.0.2.1",
 		SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: formKey,
 		Challenge: challenge.Challenge, Code: "00000000",
 	}

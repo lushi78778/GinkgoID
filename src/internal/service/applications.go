@@ -350,6 +350,9 @@ func (s *ApplicationService) manageCredentials(ctx context.Context, in Applicati
 			action = "pause"
 		}
 		if action == "update_paths" {
+			if c.DisabledAt != nil {
+				return ErrClientDisabled
+			}
 			if err := s.updateRedirectPaths(ctx, tx, &c, in.RedirectPaths, now); err != nil {
 				return err
 			}

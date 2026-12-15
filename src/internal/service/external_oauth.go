@@ -174,7 +174,7 @@ func (s *AccountService) exchange(ctx context.Context, f externalFlow, code stri
 	if call("https://api.github.com/user/emails", nil, token.Access, &emails) == nil {
 		for _, e := range emails {
 			addr, domain, err := model.NormalizeEmail(e.Email)
-			if e.Primary && e.Verified && err == nil && s.rt.isDomainAllowedGlobal(domain) && !strings.HasSuffix(domain, "noreply.github.com") {
+			if e.Primary && e.Verified && err == nil && s.rt.isDomainAllowedGlobal(domain) && domain != "noreply.github.com" && !strings.HasSuffix(domain, ".noreply.github.com") {
 				return x, addr, nil
 			}
 		}

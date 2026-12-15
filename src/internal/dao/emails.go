@@ -111,11 +111,11 @@ func (s *Store) InsertEmailChallenge(ctx context.Context, ch model.EmailChalleng
 	const q = `INSERT INTO email_challenges(
 		challenge_hash, browser_hash, address, domain, purpose, policy_version,
 		user_id, session_id, expected_binding_id, flow_tx_hash, code_mac,
-		failed_attempts, issued_at, expires_at
+		placeholder, failed_attempts, issued_at, expires_at
 	) VALUES (
 		:challenge_hash, :browser_hash, :address, :domain, :purpose, :policy_version,
 		:user_id, :session_id, :expected_binding_id, :flow_tx_hash, :code_mac,
-		0, :issued_at, :expires_at
+		:placeholder,0, :issued_at, :expires_at
 	)`
 	res, err := s.exec.ExecContext(ctx, q,
 		sql.Named("challenge_hash", ch.ChallengeHash[:]),
@@ -128,7 +128,7 @@ func (s *Store) InsertEmailChallenge(ctx context.Context, ch model.EmailChalleng
 		sql.Named("session_id", nullableInt64(ch.SessionID)),
 		sql.Named("expected_binding_id", nullableBytes(ch.ExpectedBindingID)),
 		sql.Named("flow_tx_hash", nullableBytes(ch.FlowTxHash)),
-		sql.Named("code_mac", ch.CodeMAC[:]),
+		sql.Named("code_mac", ch.CodeMAC[:]), sql.Named("placeholder", boolToInt(ch.Placeholder)),
 		sql.Named("issued_at", ch.IssuedAt),
 		sql.Named("expires_at", ch.ExpiresAt),
 	)
@@ -146,7 +146,7 @@ func (s *Store) InsertEmailChallenge(ctx context.Context, ch model.EmailChalleng
 func (s *Store) EmailChallengeByHash(ctx context.Context, hash [32]byte) (model.EmailChallenge, error) {
 	const q = `SELECT browser_hash, address, domain, purpose, policy_version,
 		user_id, session_id, expected_binding_id, flow_tx_hash, code_mac,
-		failed_attempts, issued_at, expires_at, used_at
+		placeholder, failed_attempts, issued_at, expires_at, used_at
 		FROM email_challenges WHERE challenge_hash = :hash`
 	var ch model.EmailChallenge
 	var browserHashBytes, codeMACBytes []byte
@@ -154,7 +154,7 @@ func (s *Store) EmailChallengeByHash(ctx context.Context, hash [32]byte) (model.
 	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&browserHashBytes, &ch.Address, &ch.Domain, &ch.Purpose, &ch.PolicyVersion,
 		&userID, &sessionID, &ch.ExpectedBindingID, &ch.FlowTxHash, &codeMACBytes,
-		&ch.FailedAttempts, &ch.IssuedAt, &ch.ExpiresAt, &usedAt,
+		&ch.Placeholder, &ch.FailedAttempts, &ch.IssuedAt, &ch.ExpiresAt, &usedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.EmailChallenge{}, ErrNotFound
@@ -185,7 +185,7 @@ func (s *Store) IncrementEmailChallengeFailure(ctx context.Context, hash [32]byt
 // ConsumeEmailChallenge 原子标记未过期且未达错误上限的邮箱挑战为已使用，返回受影响行数。
 func (s *Store) ConsumeEmailChallenge(ctx context.Context, hash [32]byte, now int64) (int64, error) {
 	const q = `UPDATE email_challenges SET used_at = :now
-		WHERE challenge_hash = :hash AND used_at IS NULL AND expires_at > :now AND failed_attempts < 5`
+		WHERE challenge_hash = :hash AND placeholder=0 AND used_at IS NULL AND expires_at > :now AND failed_attempts < 5`
 	res, err := s.exec.ExecContext(ctx, q, sql.Named("now", now), sql.Named("hash", hash[:]))
 	if err != nil {
 		return 0, fmt.Errorf("消费邮箱挑战: %w", err)

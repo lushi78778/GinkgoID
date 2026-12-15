@@ -101,7 +101,8 @@ func TestSecretPageBoundary(t *testing.T) {
 	now := time.Unix(100, 0)
 	h.clock = func() time.Time { return now }
 	for _, expired := range []bool{false, true} {
-		handle, err := h.storeOnceSecret(1, "client", "synthetic-secret")
+		handle, err := h.reserveSecret(1, 1)
+		h.publishSecret(handle, "client", "synthetic-secret")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,5 +154,28 @@ func TestPublicAssets(t *testing.T) {
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), typ) || w.Body.Len() == 0 || len(h.assets[name].Version) != 16 {
 			t.Errorf("资源响应异常 %s", name)
 		}
+	}
+}
+
+func TestSecretReservationIsolation(t *testing.T) {
+	h := Handler{clock: time.Now, onceSecrets: map[string]onceSecretEntry{}}
+	first, err := h.reserveSecret(1, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.publishSecret(first, "a", "value")
+	for _, session := range []int64{1, 2, 2} {
+		if _, err := h.reserveSecret(session, 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.reserveSecret(3, 7); err == nil {
+		t.Fatal("跨会话绕过用户配额")
+	}
+	if _, err := h.reserveSecret(4, 8); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := h.consumeOnceSecret(first, 1, "a"); !ok || value != "value" {
+		t.Fatal("其他会话驱逐了凭据")
 	}
 }

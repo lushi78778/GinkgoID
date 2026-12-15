@@ -152,16 +152,22 @@ func (h *Handler) AdminClientDetailPost(w http.ResponseWriter, r *http.Request) 
 		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id), http.StatusSeeOther)
 
 	case "rotate_secret":
+		var once string
+		{
+			handle, reserveErr := h.reserveSecret(sess.SessionID, sess.UserID)
+			if reserveErr != nil {
+				h.renderLocalError(w, 503, "temporarily_unavailable", "请先领取已生成的凭据或稍后重试")
+				return
+			}
+			once = handle
+			defer h.releaseReservation(once)
+		}
 		created, err := h.cfg.Services.Client.RotateClientSecret(r.Context(), actor, id)
 		if err != nil {
 			h.writeAdminError(w, err, false)
 			return
 		}
-		once, err := h.storeOnceSecret(sess.SessionID, created.Client.ClientID, created.ClientSecret)
-		if err != nil {
-			h.renderLocalError(w, http.StatusInternalServerError, "server_error", "缓存一次性凭据失败")
-			return
-		}
+		h.publishSecret(once, created.Client.ClientID, created.ClientSecret)
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id)+"/secret?once="+url.QueryEscape(once), http.StatusSeeOther)
 

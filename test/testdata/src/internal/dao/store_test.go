@@ -396,7 +396,7 @@ func TestAccountPolicyMigration(t *testing.T) {
 func TestExternalMigrationAndRecovery(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
-	if _, err := st.exec.ExecContext(ctx, `DROP TABLE external_identities;PRAGMA user_version=133;
+	if _, err := st.exec.ExecContext(ctx, `ALTER TABLE email_challenges DROP COLUMN placeholder;DROP TABLE external_identities;PRAGMA user_version=133;
  INSERT INTO users(subject,username,password_hash,terms_version,terms_accepted_at,created_at)
  VALUES ('066001','sample',X'01','v1',1,1),('066002','second',X'02','v1',1,1)`); err != nil {
 		t.Fatal(err)
@@ -405,7 +405,7 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 134 {
+	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 135 {
 		t.Fatal(version, err)
 	}
 	a, err := st.UserBySubject(ctx, "066001")

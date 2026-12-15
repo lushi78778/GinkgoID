@@ -119,6 +119,9 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 		SMTPFrom:             get("GINKGOID_SMTP_FROM", ""),
 	}
 
+	if strings.TrimSpace(cfg.ListenAddr) == "" {
+		return Config{}, errors.New("监听地址不能为空")
+	}
 	if cfg.Issuer != "" || requireServe {
 		if err := ValidateIssuer(cfg.Issuer); err != nil {
 			return Config{}, fmt.Errorf("GINKGOID_ISSUER: %w", err)
@@ -350,7 +353,7 @@ func ValidateIssuer(raw string) error {
 	if u.User != nil {
 		return errors.New("issuer 不能包含 userinfo")
 	}
-	if u.Host == "" || u.Hostname() == "" {
+	if u.Host == "" || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
 		return errors.New("issuer 缺少主机名")
 	}
 	if u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(raw, "?#") {
@@ -464,6 +467,12 @@ func parseCIDRList(raw string) ([]netip.Prefix, error) {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {
 			return nil, fmt.Errorf("无效 CIDR %q: %w", p, err)
+		}
+		if prefix.Addr().Is4In6() {
+			if prefix.Bits() < 96 {
+				return nil, errors.New("映射 IPv4 网络前缀过短")
+			}
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
 		out = append(out, prefix.Masked())
 	}

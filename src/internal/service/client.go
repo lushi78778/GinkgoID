@@ -364,6 +364,9 @@ func (rt *sharedRuntime) transitionClient(ctx context.Context, tx *dao.Store, c 
 		c.DisabledAt = nil
 		c.PausedByAdmin = false
 	case "delete":
+		if c.PausedByAdmin && !admin {
+			return ErrForbidden
+		}
 		c.DisabledAt = &now
 		c.DeletedAt = &now
 		c.SecretHash = [32]byte{}

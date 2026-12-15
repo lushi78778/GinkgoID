@@ -3,12 +3,13 @@ package controller
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
-	"time"
 )
 
-func (h *Handler) storeOnceSecret(sessionID int64, clientID, secret string) (string, error) {
+// 先占位再变更密钥。未完成的占位由调用方释放，不驱逐其他用户的待读凭据。
+func (h *Handler) reserveSecret(sessionID, userID int64) (string, error) {
 	var b [24]byte
 	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
 		return "", err
@@ -19,29 +20,49 @@ func (h *Handler) storeOnceSecret(sessionID int64, clientID, secret string) (str
 	h.onceMu.Lock()
 	defer h.onceMu.Unlock()
 	for k, v := range h.onceSecrets {
-		if !now.Before(v.expiresAt) {
+		if !v.expiresAt.IsZero() && !now.Before(v.expiresAt) {
 			delete(h.onceSecrets, k)
 		}
 	}
-	// 超过 64 条上限时淘汰最早过期的条目，保证有界内存。
-	for len(h.onceSecrets) >= maxOnceEntries {
-		var oldestKey string
-		var oldestTime time.Time
-		for k, v := range h.onceSecrets {
-			if oldestKey == "" || v.expiresAt.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = v.expiresAt
-			}
+	var sessions, users int
+	for _, v := range h.onceSecrets {
+		if v.sessionID == sessionID {
+			sessions++
 		}
-		delete(h.onceSecrets, oldestKey)
+		if v.userID == userID {
+			users++
+		}
 	}
-	h.onceSecrets[handle] = onceSecretEntry{
-		sessionID:    sessionID,
-		clientID:     clientID,
-		clientSecret: secret,
-		expiresAt:    now.Add(onceSecretTTL),
+	if sessions >= 2 || users >= 4 || len(h.onceSecrets) >= maxOnceEntries {
+		return "", errSecretCapacity
 	}
+	h.onceSecrets[handle] = onceSecretEntry{sessionID: sessionID, userID: userID}
 	return handle, nil
+}
+
+var errSecretCapacity = errors.New("一次性凭据待领取数量已达上限")
+
+func (h *Handler) releaseReservation(handle string) {
+	h.onceMu.Lock()
+	defer h.onceMu.Unlock()
+	if e, ok := h.onceSecrets[handle]; ok && e.expiresAt.IsZero() {
+		delete(h.onceSecrets, handle)
+	}
+}
+
+func (h *Handler) publishSecret(handle, clientID, secret string) {
+	h.onceMu.Lock()
+	defer h.onceMu.Unlock()
+	e := h.onceSecrets[handle]
+	for k, old := range h.onceSecrets {
+		if old.clientID == clientID && old.userID == e.userID && k != handle {
+			delete(h.onceSecrets, k)
+		}
+	}
+	e.clientID = clientID
+	e.clientSecret = secret
+	e.expiresAt = h.clock().UTC().Add(onceSecretTTL)
+	h.onceSecrets[handle] = e
 }
 
 func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID string) (string, bool) {
@@ -49,7 +70,7 @@ func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID str
 	h.onceMu.Lock()
 	defer h.onceMu.Unlock()
 	entry, ok := h.onceSecrets[handle]
-	if !ok {
+	if !ok || entry.expiresAt.IsZero() {
 		return "", false
 	}
 	if !now.Before(entry.expiresAt) {

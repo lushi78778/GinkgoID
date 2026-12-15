@@ -76,7 +76,7 @@ func New(cfg Config) (*SMTPMailer, error) {
 	if cfg.Username == "" || cfg.Password == "" || cfg.From == "" {
 		return nil, errors.New("SMTP 用户名、密码与发件人不能为空")
 	}
-	if hasHeaderBreak(cfg.From) {
+	if !validMailbox(cfg.From) {
 		return nil, errors.New("SMTP 发件人地址包含非法换行")
 	}
 	timeout := cfg.Timeout
@@ -106,7 +106,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if msg.To == "" || msg.Subject == "" || hasHeaderBreak(msg.To) || hasHeaderBreak(msg.Subject) {
+	if !validMailbox(msg.To) || msg.Subject == "" || hasHeaderBreak(msg.Subject) {
 		return ErrInvalidMessage
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, m.timeout)
@@ -131,7 +131,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		if tlsCfg.ServerName == "" {
 			tlsCfg.ServerName = m.host
 		}
-		if tlsCfg.MinVersion == 0 {
+		if tlsCfg.MinVersion < tls.VersionTLS12 {
 			tlsCfg.MinVersion = tls.VersionTLS12
 		}
 	}
@@ -178,6 +178,8 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("设置 SMTP 超时: %w", err)
 	}
 
+	stop := context.AfterFunc(sendCtx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	client, err := smtp.NewClient(conn, m.host)
 	if err != nil {
 		return fmt.Errorf("初始化 SMTP 客户端: %w", err)
@@ -259,4 +261,18 @@ func normalizeCRLF(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// 只接受裸邮箱地址，拒绝显示名、地址列表及 SMTP 命令分隔符。
+func validMailbox(addr string) bool {
+	local, domain, ok := strings.Cut(addr, "@")
+	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
+		return false
+	}
+	for _, r := range addr {
+		if r <= 32 || r >= 127 || strings.ContainsRune(`<>,;:"()[]\`, r) {
+			return false
+		}
+	}
+	return true
 }

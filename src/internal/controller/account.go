@@ -62,9 +62,13 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 	var events []loginRow
 	var next string
 	if !sess.IsDemo {
-		q := r.URL.Query()
-		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-		id, _ := strconv.ParseInt(q.Get("event"), 10, 64)
+		q, err := parseSingleQuery(r)
+		if err != nil {
+			h.renderLocalError(w, 400, "invalid_request", "查询参数无效")
+			return
+		}
+		before, _ := strconv.ParseInt(q["before"], 10, 64)
+		id, _ := strconv.ParseInt(q["event"], 10, 64)
 		history, err := h.cfg.Services.Account.LoginHistory(r.Context(), sessCred, bCred, before, id)
 		if err != nil {
 			h.renderLocalError(w, 500, "server_error", "读取登录记录失败")
@@ -359,7 +363,12 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			h.renderFormExpired(w, browserFlowPage("/account/email", tx), "重新打开邮箱管理")
 			return
 		}
-		isRebind, err := h.cfg.Services.Email.ConfirmBindEmail(r.Context(), service.ConfirmBindEmailInput{
+		rlKey, err := h.extractRateLimitKey(r)
+		if err != nil {
+			h.renderLocalError(w, 400, "invalid_request", "无法识别请求来源")
+			return
+		}
+		isRebind, err := h.cfg.Services.Email.ConfirmBindEmail(r.Context(), service.ConfirmBindEmailInput{RateLimitKey: rlKey,
 			SessionCredential: sessCred,
 			BrowserCredential: bCred,
 			FlowOrFormKey:     key,
@@ -376,6 +385,9 @@ func (h *Handler) AccountEmailPost(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, service.ErrInvalidInput), errors.Is(err, service.ErrEmailNotAllowed), errors.Is(err, service.ErrFlowUnavailable):
 				h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "邮箱验证码或挑战无效")
 			default:
+				if h.writeRateLimitOrBusy(w, err, false, "/account/email") {
+					return
+				}
 				h.logger.Error("确认绑定邮箱失败", "err", err)
 				h.renderLocalError(w, http.StatusInternalServerError, "server_error", "暂时无法确认邮箱绑定")
 			}
@@ -399,5 +411,5 @@ func (h *Handler) protectedAccountError(w http.ResponseWriter) {
 	h.renderLocalError(w, http.StatusForbidden, "forbidden", "当前账号受保护，无法进行此操作。")
 }
 
-var authMethods = map[string]string{"github": "GitHub 登录", "gitee": "Gitee 登录", "bind-github": "绑定 GitHub", "bind-gitee": "绑定 Gitee", "unbind-github": "解绑 GitHub", "unbind-gitee": "解绑 Gitee", "password": "密码", "totp": "动态验证码", "passkey": "通行密钥", "unknown": "未知方式", "recovery": "恢复码重置密码", "email": "邮箱核验", "registration": "注册核验", "change-password": "修改密码", "closure": "注销操作核验", "closure-request": "申请注销", "closure-cancel": "撤销注销", "silent": "复用会话授权", "authorize": "继续授权", "consent": "授权决定"}
+var authMethods = map[string]string{"github": "GitHub 登录", "gitee": "Gitee 登录", "bind-github": "绑定 GitHub", "bind-gitee": "绑定 Gitee", "unbind-github": "解绑 GitHub", "unbind-gitee": "解绑 Gitee", "password": "密码", "totp": "动态验证码", "passkey": "通行密钥", "unknown": "未知方式", "recovery": "恢复码重置密码", "email": "邮箱核验", "registration": "注册核验", "change-username": "修改用户名", "change-password": "修改密码", "closure": "注销操作核验", "closure-request": "申请注销", "closure-cancel": "撤销注销", "silent": "复用会话授权", "authorize": "继续授权", "consent": "授权决定"}
 var authResults = map[string]string{"new": "登录成功", "reuse": "登录成功（沿用会话）", "setup": "仅补全邮箱", "invalid": "验证失败", "limited": "请求过多", "expired": "请求无效或已过期", "denied": "策略拒绝", "system": "服务异常", "frozen": "通行密钥已冻结", "restricted": "进入注销冷静期页面", "ok": "完成"}

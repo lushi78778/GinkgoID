@@ -76,6 +76,7 @@ type Config struct {
 }
 
 type onceSecretEntry struct {
+	userID       int64
 	sessionID    int64
 	clientID     string
 	clientSecret string

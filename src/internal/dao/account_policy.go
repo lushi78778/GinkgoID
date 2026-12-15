@@ -52,7 +52,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		if _, err := s.exec.ExecContext(ctx, accountPolicySchema); err != nil {
 			return fmt.Errorf("升级账号策略: %w", err)
 		}
-	case 130, 131, 132, 133, 134:
+	case 130, 131, 132, 133, 134, 135:
 	default:
 		return fmt.Errorf("不支持的数据库版本 %d", version)
 	}
@@ -94,6 +94,15 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		}
 	}
 	_, err = s.exec.ExecContext(ctx, `SELECT provider,remote_id,user_id,login,bound_at,last_used FROM external_identities LIMIT 0`)
+	if err != nil {
+		return err
+	}
+	if version < 135 {
+		if _, err = s.exec.ExecContext(ctx, `ALTER TABLE email_challenges ADD COLUMN placeholder INTEGER NOT NULL DEFAULT 0 CHECK(placeholder IN(0,1)); PRAGMA user_version=135;`); err != nil {
+			return err
+		}
+	}
+	_, err = s.exec.ExecContext(ctx, "SELECT placeholder FROM email_challenges LIMIT 0")
 	return err
 }
 

@@ -155,7 +155,7 @@ func (e *testEnv) setupVerifiedAdminAndRP(t *testing.T) (adminSess, browserCred 
 	if err != nil {
 		t.Fatalf("SendBindEmail 失败: %v", err)
 	}
-	if _, err := e.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{
+	if _, err := e.svcs.Email.ConfirmBindEmail(ctx, ConfirmBindEmailInput{RateLimitKey: "192.0.2.1",
 		SessionCredential: setupRes.NewCredential, BrowserCredential: b.NewCredential,
 		FlowOrFormKey: formCookie, Challenge: sendRes.Challenge, Code: e.lastCode(t),
 	}); err != nil {

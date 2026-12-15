@@ -72,7 +72,15 @@ func parseURLEncodedForm(w http.ResponseWriter, r *http.Request) (map[string]str
 func (h *Handler) browserForm(w http.ResponseWriter, r *http.Request) (map[string]string, bool) {
 	form, err := parseURLEncodedForm(w, r)
 	if err != nil {
-		h.renderLocalError(w, http.StatusBadRequest, "invalid_request", "表单格式非法")
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			status = http.StatusRequestEntityTooLarge
+		case errors.Is(err, errUnsupportedMediaType):
+			status = http.StatusUnsupportedMediaType
+		}
+		h.renderLocalError(w, status, "invalid_request", "表单格式非法")
 		return nil, false
 	}
 	return form, true

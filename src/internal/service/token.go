@@ -111,7 +111,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			if ok, err := s.verifyOfflineConsentInTx(ctx, tx, grant, now); err != nil {
 				return err
 			} else if !ok {
-				return errors.New("离线授权码缺少有效离线同意证据")
+				return ErrInvalidGrant
 			}
 			if err := tx.InsertRefreshToken(ctx, model.RefreshToken{
 				TokenHash:      model.HashCredential(rawRefresh),

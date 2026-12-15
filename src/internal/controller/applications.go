@@ -148,6 +148,16 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/account/apps", http.StatusSeeOther)
 		return
 	}
+	var once string
+	if form["action"] == "claim" || form["action"] == "rotate" {
+		handle, reserveErr := h.reserveSecret(sess.SessionID, sess.UserID)
+		if reserveErr != nil {
+			h.renderLocalError(w, 503, "temporarily_unavailable", "请先领取已生成的凭据或稍后重试")
+			return
+		}
+		once = handle
+		defer h.releaseReservation(once)
+	}
 	created, err := h.cfg.Services.Application.ManageCredentials(r.Context(), service.ApplicationAction{
 		SessionCredential: session, BrowserCredential: browser, ApplicationID: id,
 		Action: form["action"], RedirectPaths: splitLines(form["redirect_paths"]),
@@ -161,11 +171,7 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	clientID := created.Client.ClientID
-	once, err := h.storeOnceSecret(sess.SessionID, clientID, created.ClientSecret)
-	if err != nil {
-		h.writeApplicationError(w, err)
-		return
-	}
+	h.publishSecret(once, clientID, created.ClientSecret)
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/account/apps/credentials/"+url.PathEscape(clientID)+"?once="+url.QueryEscape(once), http.StatusSeeOther)
 }

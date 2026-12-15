@@ -201,6 +201,6 @@ func (h *Handler) ExternalManage(w http.ResponseWriter, r *http.Request) {
 		h.externalError(w, err)
 		return
 	}
-	clearHostCookie(w, cookieSession)
+	clearSessionCookies(w)
 	http.Redirect(w, r, "/login", 303)
 }

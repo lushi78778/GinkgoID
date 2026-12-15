@@ -185,7 +185,8 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser, 
 		if err != nil {
 			return err
 		}
-		if rt.closureMAC(session, browser, fresh, addr, code) != mac {
+		expected := rt.closureMAC(session, browser, fresh, addr, code)
+		if !hmac.Equal(expected[:], mac[:]) {
 			return ErrForbidden
 		}
 		auth, err := tx.UserAuthByID(ctx, u.ID)

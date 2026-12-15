@@ -163,6 +163,9 @@ func (s *AuthorizationService) StartAuthorization(ctx context.Context, in Author
 	// 已满足全部认证、邮箱与在线同意且无需离线确认时，直接单事务签发授权码。
 	if !needLogin && !needEmail && !needConsent {
 		code, browserExp, err := s.issueDirectCode(ctx, in, client.ID, onlineScope, maxAge)
+		if errors.Is(err, ErrForbidden) {
+			return redirectErrorStep(in.RedirectURI, in.State, "access_denied", "当前账号不允许访问该应用"), nil
+		}
 		if errors.Is(err, errAuthorizationReauthRequired) || errors.Is(err, ErrUnauthenticated) {
 			if prompts["none"] {
 				return redirectErrorStep(in.RedirectURI, in.State, "login_required", "需要用户重新认证"), nil
@@ -359,7 +362,7 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 		return AuthorizationStep{}, err
 	}
 	var browserExp int64
-	var emailDenied bool
+	var policyDenied bool
 	err = s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		txNow := s.rt.nowUnix()
 		// 只读预检之后，应用可能暂停、会话可能退出、策略也可能改变。
@@ -389,6 +392,10 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 			return errAuthorizationReauthRequired
 		}
 		if err := checkDemoGrant(ctx, tx, txUser, txClient.ID, flow.Scope); err != nil {
+			if errors.Is(err, ErrForbidden) {
+				policyDenied = true
+				return finishPendingFlow(ctx, tx, flow.ID, txNow)
+			}
 			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, txUser.ID, txClient.AllowedEmailDomains); err != nil {
@@ -397,7 +404,7 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 					return err
 				}
 				// 返回 nil 才能提交已结束的流程。事务成功后由外层把拒绝结果送回 RP。
-				emailDenied = true
+				policyDenied = true
 				return nil
 			}
 			return err
@@ -448,8 +455,8 @@ func (s *AuthorizationService) AdvanceAuthorization(ctx context.Context, in Flow
 	if err != nil {
 		return AuthorizationStep{}, err
 	}
-	if emailDenied {
-		step := redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "邮箱域不满足目标站点准入策略")
+	if policyDenied {
+		step := redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "账号不满足目标站点准入策略")
 		step.ClearFlowCookie = true
 		return step, nil
 	}

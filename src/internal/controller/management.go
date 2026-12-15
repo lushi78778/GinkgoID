@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,9 @@ import (
 
 // AdminUsers 处理列表、正文检索、详情与审计页面，查询邮箱不进入 URL。
 func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !h.requireFormOrigin(w, r) {
+		return
+	}
 	a, _, ok := h.requireAdmin(w, r, false)
 	if !ok {
 		return
@@ -48,9 +52,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 		sub := r.PathValue("sub")
 		q, state, page := "", "", 1
 		if r.Method == http.MethodPost {
-			if !h.requireFormOrigin(w, r) {
-				return
-			}
+
 			form, ok := h.applicationForm(w, r, a.SessionCredential, "/admin/users/search")
 			if !ok {
 				return
@@ -142,7 +144,7 @@ func (h *Handler) AdminManageAccount(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, service.ErrInvalidInput) && f["action"] == "promote":
 		h.renderLocalError(w, 400, "invalid_request", "请先确认已有本地密码、已验证邮箱并解绑第三方登录")
 	case err == nil:
-		http.Redirect(w, r, "/admin/users/"+sub, http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/users/"+url.PathEscape(sub), http.StatusSeeOther)
 	case errors.Is(err, service.ErrAccountChanged):
 		h.renderLocalError(w, 409, "conflict", "账号状态已变化，请刷新详情")
 	case errors.Is(err, service.ErrInvalidCredentials):
@@ -166,6 +168,10 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	admin := path == "/admin/users/export"
+	recovery := "/account"
+	if admin {
+		recovery = "/admin/users"
+	}
 	form, ok := h.applicationForm(w, r, session, path)
 	if !ok {
 		return
@@ -183,7 +189,7 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 			h.renderLocalError(w, 400, "invalid_request", "登录明细超过 5000 条，请缩小日期范围分段下载，单日仍超限请联系管理员")
 		case errors.Is(err, service.ErrExportLimit):
 			h.renderLocalError(w, 400, "invalid_request", err.Error()+"，请缩小查询范围")
-		case h.writeRateLimitOrBusy(w, err, false, "/account"):
+		case h.writeRateLimitOrBusy(w, err, false, recovery):
 		default:
 			h.writeAdminError(w, err, false)
 		}
@@ -237,6 +243,9 @@ func (h *Handler) RevealAccountEmail(w http.ResponseWriter, r *http.Request) {
 
 // AdminAuthEvents 仅通过带 CSRF 的表单查询，筛选条件和确认密码不进入 URL。
 func (h *Handler) AdminAuthEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !h.requireFormOrigin(w, r) {
+		return
+	}
 	a, _, ok := h.requireAdmin(w, r, false)
 	if !ok {
 		return
@@ -244,9 +253,7 @@ func (h *Handler) AdminAuthEvents(w http.ResponseWriter, r *http.Request) {
 	const path = "/admin/auth-events"
 	data := map[string]any{"Filter": model.AuthFilter{}, "Title": "登录与安全活动", "CSRF": computeCSRF(a.SessionCredential, "POST", path), "Dropped": service.DroppedLoginEvents(), "Methods": authMethods, "Results": authResults}
 	if r.Method == http.MethodPost {
-		if !h.requireFormOrigin(w, r) {
-			return
-		}
+
 		form, ok := h.applicationForm(w, r, a.SessionCredential, path)
 		if !ok {
 			return

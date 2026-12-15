@@ -519,7 +519,7 @@ func TestEmailResendBoundToTargetAndSession(t *testing.T) {
 	if err != nil || ch.ExpiresAt != v.ExpiresAt {
 		t.Fatal("重发改变有效期", err)
 	}
-	confirm := ConfirmBindEmailInput{SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: session, Challenge: v.Challenge, Code: first}
+	confirm := ConfirmBindEmailInput{RateLimitKey: "192.0.2.1", SessionCredential: session, BrowserCredential: browser, FlowOrFormKey: session, Challenge: v.Challenge, Code: first}
 	if last != first {
 		if _, err = email.ConfirmBindEmail(ctx, confirm); err == nil {
 			t.Fatal("旧码通过")
@@ -649,5 +649,40 @@ func TestAdminTransferCheckpoint(t *testing.T) {
 	}
 	if err := services.Maintenance.RestoreBackup(ctx); err == nil || !strings.Contains(err.Error(), "管理员交接") {
 		t.Fatal("旧快照未拦截", err)
+	}
+}
+
+func TestOccupiedChallengeNeverRedeemable(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, true)
+	e.setupVerifiedAdminAndRP(t)
+	u, err := e.st.UserByUsername(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, err := e.st.UserEmailByUserID(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := SendEmailInput{Email: email.Address, Purpose: model.EmailPurposeRegister, FlowOrFormKey: "form", RateLimitKey: "192.0.2.30"}
+	v, err := e.svcs.Email.SendRegistrationEmail(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Email = ""
+	if err = e.svcs.Email.ResendEmail(ctx, in, v.Challenge); !errors.Is(err, ErrRateLimited) {
+		t.Fatal("重发冷却不一致", err)
+	}
+	e.clock.Advance(121 * time.Second)
+	if err = e.svcs.Email.ResendEmail(ctx, in, v.Challenge); err != nil {
+		t.Fatal(err)
+	}
+	hash := model.HashCredential(v.Challenge)
+	ch, err := e.st.EmailChallengeByHash(ctx, hash)
+	if err != nil || !ch.Placeholder {
+		t.Fatal("重发后占位标记丢失", err)
+	}
+	if n, err := e.st.ConsumeEmailChallenge(ctx, hash, e.svcs.Account.rt.nowUnix()); err != nil || n != 0 {
+		t.Fatal("占位挑战可核销", err)
 	}
 }

@@ -238,7 +238,7 @@ func ValidateRedirectURI(raw string) error {
 	}
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
-		if c < 0x20 || c == 0x7f || c == '\\' || c == '*' {
+		if c <= 0x20 || c >= 0x7f || c == '\\' || c == '*' {
 			return errors.New("回调 URI 包含禁止字符")
 		}
 	}

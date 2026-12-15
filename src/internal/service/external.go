@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -417,6 +418,18 @@ func (s *AccountService) SetFirstPassword(ctx context.Context, in LoginInput, ha
 	if err := rt.consumeLoginChallenge(ctx, scope, "first-password", handle, &mac); err != nil {
 		return err
 	}
+	_, pre, _, err := rt.verifyEditableSession(ctx, rt.root, in.CurrentSession, in.BrowserCredential, rt.nowUnix(), false)
+	if err != nil || pre.IsAdmin {
+		return ErrForbidden
+	}
+	addr, err := rt.root.UserEmailByUserID(ctx, pre.ID)
+	if err != nil {
+		return err
+	}
+	expected := rt.computeEmailCodeMAC(scope, "first-password", addr.Address, code)
+	if !hmac.Equal(expected[:], mac[:]) {
+		return ErrInvalidCredentials
+	}
 	hash, err := rt.hashPassword(ctx, password, true)
 	if err != nil {
 		return err
@@ -432,7 +445,7 @@ func (s *AccountService) SetFirstPassword(ctx context.Context, in LoginInput, ha
 			return ErrForbidden
 		}
 		email, err := tx.UserEmailByUserID(ctx, u.ID)
-		if err != nil || rt.computeEmailCodeMAC(scope, "first-password", email.Address, code) != mac {
+		if err != nil || u.Subject != pre.Subject || email.BindingID != addr.BindingID || email.Address != addr.Address {
 			return ErrInvalidCredentials
 		}
 		if _, err = tx.UpdateUserPassword(ctx, u.ID, hash); err != nil {

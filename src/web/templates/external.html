@@ -43,7 +43,7 @@
       <button class="btn btn-primary">确认绑定</button>
     {{else if not (or .Email .Challenge)}}
       <p>未获得可直接使用的已验证邮箱，请先验证邮箱。已有账号请登录后绑定。</p>
-      <p class="muted">邮箱用于账号验证和安全通知。{{$.PrivacyMailDelivery}} <a class="link" href="/privacy" target="_blank" rel="noreferrer">个人信息处理规则</a></p>
+      <p class="muted">邮箱用于账号验证和安全通知。{{$.PrivacyMailDelivery}} <a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a></p>
       <label class="field">邮箱<input name="email" type="email" autocomplete="email" required></label>
       <button class="btn btn-primary" name="action" value="send">发送验证码</button>
     {{else}}
@@ -53,7 +53,7 @@
       {{end}}
       <p class="muted">自动分配用户名，之后可修改。留空密码时仅能通过此平台登录，需在账户页通过邮箱设置密码后才能管理登录方式和办理敏感操作。</p>
       <label class="field">本地密码（可选，至少 12 个字符，最多 72 字节）<input type="password" name="password" autocomplete="new-password" minlength="12"></label>
-      <label class="check"><input type="checkbox" name="terms" required><span>我已阅读并同意<a class="link" href="/terms" target="_blank" rel="noreferrer">账号服务协议</a>和<a class="link" href="/privacy" target="_blank" rel="noreferrer">个人信息处理规则</a>。</span></label>
+      <label class="check"><input type="checkbox" name="terms" required><span>我已阅读并同意<a class="link" href="/terms" target="_blank" rel="noopener noreferrer">账号服务协议</a>和<a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a>。</span></label>
       <label class="check"><input type="checkbox" name="age" required>我确认已年满 14 周岁。</label>
       <button class="btn btn-primary">创建账号并登录</button>
     {{end}}
