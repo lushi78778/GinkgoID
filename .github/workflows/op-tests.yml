@@ -33,5 +33,5 @@ jobs:
       - name: 运行 OP 竞态测试并检查实际执行了用例
         shell: bash
         run: |
-          go run ./test op -race -count=1 -json | tee "$RUNNER_TEMP/ginkgoid-tests.jsonl"
+          make -s test-race TEST_FLAGS=-json | tee "$RUNNER_TEMP/ginkgoid-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and .Test != null)' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
