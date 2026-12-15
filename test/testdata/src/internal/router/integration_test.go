@@ -96,7 +96,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	var lastMail mailer.Message
 	dnsRecords := map[string][]string{}
 	svcs, err := service.NewServices(ctx, st, service.Options{
-		External:          map[string]config.ExternalClient{"github": {ID: "mock-client", Secret: "mock-secret"}},
+		External:          map[string]config.ExternalClient{"github": {ID: "mock-client", Secret: "mock-secret"}, "gitee": {ID: "mock-ge", Secret: "mock-secret"}},
 		ExternalTransport: routerOAuthTransport{},
 		LookupTXT: func(_ context.Context, name string) ([]string, error) {
 			return dnsRecords[name], nil
@@ -272,7 +272,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 
 	settings := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/account/login-methods", nil), jar)
-	if settings.Code != http.StatusOK || strings.Contains(settings.Body.String(), `value="totp-begin"`) || !strings.Contains(settings.Body.String(), "添加通行密钥") ||
+	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), `value="totp-begin"`) || !strings.Contains(settings.Body.String(), "添加通行密钥") ||
 		!strings.Contains(settings.Body.String(), "生成恢复码") {
 		t.Fatalf("登录方式设置页未正确渲染: %d", settings.Code)
 	}
@@ -284,10 +284,10 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		return doReq(req, jar)
 	}
 	settingsCSRF := extractInputValue(t, settings.Body.String(), "csrf")
-	// 管理员账号禁止启用无密码动态验证码。
+	// 管理员可设置第三方登录的二次验证。
 	adminSetup := postSettings(url.Values{"csrf": {settingsCSRF}, "action": {"totp-begin"}, "current_password": {"owner-password-123"}})
-	if adminSetup.Code != http.StatusForbidden {
-		t.Fatalf("管理员启用动态验证码应被拒绝，实际状态码: %d", adminSetup.Code)
+	if adminSetup.Code != http.StatusOK || !strings.Contains(adminSetup.Body.String(), `value="totp-finish"`) {
+		t.Fatalf("管理员应能设置二次验证，实际状态码: %d", adminSetup.Code)
 	}
 
 	// 普通账号可以正常展示动态验证码二维码并在输错验证码时保留设置流程。
@@ -367,12 +367,20 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 
 	accountURL := "https://id.example.org/account"
 	recAccount := doReq(httptest.NewRequest(http.MethodGet, accountURL, nil), jar)
+	for _, label := range []string{"管理员工具", "绑定 GitHub", "/admin/users", "/admin/audit", "#external"} {
+		if !strings.Contains(recAccount.Body.String(), label) {
+			t.Fatalf("缺少管理员入口 %s", label)
+		}
+	}
 	if body := recAccount.Body.String(); recAccount.Code != http.StatusOK ||
 		!strings.Contains(body, `id="account-subject">066001</code>`) || !strings.Contains(body, "198.51.100.10") ||
 		strings.Contains(body, "203.0.113.55") || !strings.Contains(body, "暂无记录") {
 		t.Fatalf("首次正式登录应显示用户 ID、直连 IP 和上次登录空状态: code=%d", recAccount.Code)
 	}
 
+	t.Run("管理员绑定与回调二次验证", func(t *testing.T) {
+		testAdminExternalHTTP(t, doReq, jar, recAccount.Body.String())
+	})
 	now = now.Add(time.Minute)
 	remoteAddr = "192.0.2.8:12345"
 	for _, password := range []string{"wrong-password", "owner-password-123"} {
@@ -411,6 +419,16 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			t.Fatalf("管理入口 %s: %d", path, rec.Code)
 		}
 		if path == "/admin/users" {
+			managed := regexp.MustCompile(`href="/admin/users/([0-9]+)#manage"`).FindStringSubmatch(rec.Body.String())
+			if len(managed) != 2 || managed[1] == "066001" {
+				t.Fatal("用户状态入口不正确")
+			}
+			target := doReq(httptest.NewRequest("GET", "https://id.example.org/admin/users/"+managed[1], nil), jar)
+			for _, field := range []string{`id="manage"`, `value="disable"`, `value="revoke-sessions"`, `name="reason"`} {
+				if !strings.Contains(target.Body.String(), field) {
+					t.Fatalf("缺少管理字段 %s", field)
+				}
+			}
 			match := regexp.MustCompile(`href="/admin/users/([0-9]+)"`).FindStringSubmatch(rec.Body.String())
 			if len(match) != 2 {
 				t.Fatal("缺少账号详情链接")
@@ -930,6 +948,8 @@ type routerOAuthTransport struct{}
 
 func (routerOAuthTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	data := map[string]string{
+		"https://gitee.com/oauth/token":               `{"access_token":"fixture"}`,
+		"https://gitee.com/api/v5/user":               `{"id":53,"login":"external_admin"}`,
 		"https://github.com/login/oauth/access_token": `{"access_token":"mock"}`,
 		"https://api.github.com/user":                 `{"id":52,"login":"oauth_tester"}`,
 		"https://api.github.com/user/emails":          `[{"primary":true,"verified":true,"email":"oauth-test@example.org"}]`,
@@ -967,7 +987,71 @@ func testExternalHTTP(t *testing.T, do func(*http.Request, cookieJar) *httptest.
 		t.Fatal("确认注册失败", result.Code)
 	}
 	account := do(httptest.NewRequest("GET", origin+"/account", nil), isolated)
+	if strings.Contains(account.Body.String(), "管理员工具") {
+		t.Fatal("普通用户看到了管理入口")
+	}
+	if do(httptest.NewRequest("GET", origin+"/admin/users", nil), isolated).Code == 200 {
+		t.Fatal("普通用户能进入管理页面")
+	}
 	if account.Code != 200 || !strings.Contains(account.Body.String(), "oauth_tester") || !strings.Contains(account.Body.String(), "设置本地密码") {
 		t.Fatal("未展示绑定", account.Code)
+	}
+}
+
+func testAdminExternalHTTP(t *testing.T, do func(*http.Request, cookieJar) *httptest.ResponseRecorder, admin cookieJar, page string) {
+	const origin = "https://id.example.org"
+	post := func(path string, v url.Values, jar cookieJar) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", origin+path, strings.NewReader(v.Encode()))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return do(req, jar)
+	}
+	callback := func(start *httptest.ResponseRecorder, jar cookieJar) string {
+		loc, err := url.Parse(start.Header().Get("Location"))
+		if err != nil || start.Code != 303 || loc.Host != "gitee.com" {
+			t.Fatal("跳转失败", start.Code)
+		}
+		res := do(httptest.NewRequest("GET", origin+"/auth/gitee/callback?code=test&state="+url.QueryEscape(loc.Query().Get("state")), nil), jar)
+		if res.Code != 200 {
+			t.Fatal("回调不应直接建会话", res.Code)
+		}
+		return res.Body.String()
+	}
+	_, form, _ := strings.Cut(page, `action="/account/external"`)
+	confirm := callback(post("/account/external", url.Values{"csrf": {extractInputValue(t, form, "csrf")}, "action": {"bind"}, "provider": {"gitee"}}, admin), admin)
+	v := url.Values{"password": {"owner-password-123"}}
+	for _, k := range []string{"csrf", "provider", "handle"} {
+		v.Set(k, extractInputValue(t, confirm, k))
+	}
+	if res := post("/auth/confirm", v, admin); res.Code != 303 || res.Header().Get("Location") != "/account#external" {
+		t.Fatal("绑定失败", res.Code)
+	}
+	isolated := cookieJar{}
+	init := httptest.NewRequest("POST", origin+"/browser/init", nil)
+	init.Header.Set("Origin", origin)
+	init.Header.Set("X-Ginkgo-Browser-Init", "1")
+	if do(init, isolated).Code != 204 {
+		t.Fatal("浏览器初始化失败")
+	}
+	login := do(httptest.NewRequest("GET", origin+"/login", nil), isolated)
+	verify := callback(post("/login", url.Values{"step": {"external"}, "provider": {"gitee"}, "csrf": {extractInputValue(t, login.Body.String(), "csrf")}}, isolated), isolated)
+	for _, label := range []string{"管理员二次验证", "passkeys.js", `value="totp"`, `value="passkey"`} {
+		if !strings.Contains(verify, label) {
+			t.Fatal("缺少验证控件", label)
+		}
+	}
+	q := url.Values{"method": {"passkey-begin"}}
+	for _, k := range []string{"csrf", "provider", "handle"} {
+		q.Set(k, extractInputValue(t, verify, k))
+	}
+	if res := post("/auth/confirm", q, isolated); res.Code != 200 || !strings.Contains(res.Body.String(), "publicKey") {
+		t.Fatal("无法签发设备挑战", res.Code)
+	}
+	q.Del("method")
+	if post("/auth/confirm", q, isolated).Code != 400 {
+		t.Fatal("管理员跳过了二次验证")
+	}
+	if do(httptest.NewRequest("GET", origin+"/admin/users", nil), isolated).Code == 200 {
+		t.Fatal("未完成验证却能管理账号")
 	}
 }

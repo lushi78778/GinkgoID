@@ -5,10 +5,24 @@
     <p class="muted">{{.Username}}</p>
     <nav class="button-row" aria-label="账户页面导航">
       <a class="link" href="#account-security">账号安全</a>
+      <a class="link" href="#external">第三方登录</a>
       <a class="link" href="#account-consents">已授权站点</a>
       <a class="link" href="#account-activity">登录记录</a>
     </nav>
   </header>
+
+  {{if .IsAdmin}}
+  <section class="panel space-y-3" aria-labelledby="admin-tools">
+    <h2 class="section-title" id="admin-tools">管理员工具</h2>
+    <p class="muted">在用户管理中查询账号、变更启用或保护状态、强制退出或撤回站点授权。</p>
+    <nav class="button-row" aria-label="管理员工具">
+      <a class="btn btn-primary" href="/admin/users">用户管理</a>
+      <a class="btn btn-secondary" href="/admin/auth-events">登录与安全活动</a>
+      <a class="btn btn-secondary" href="/admin/audit">操作审计</a>
+      <a class="btn btn-secondary" href="/admin/clients">RP 管理</a>
+    </nav>
+  </section>
+  {{end}}
 
   <section class="panel space-y-3" aria-labelledby="account-security">
     <h2 class="section-title" id="account-security">账号安全</h2>
@@ -40,9 +54,13 @@
     </dl>
   </section>
 
-  {{if and (not .Protected) (not .IsAdmin) (or .Providers .Links .FirstPassword)}}
   <section class="panel space-y-3" id="external">
     <h2 class="section-title">第三方登录</h2>
+    {{if .Demo}}<p>演示账号不能绑定第三方账号。</p>
+    {{else if .Protected}}<p>账号保护期间无法使用或变更第三方登录。</p>
+    {{else if not (or .Providers .Links .FirstPassword)}}<p>本站尚未启用第三方登录。</p>
+    {{else}}
+    {{if .IsAdmin}}<p>请保留本地密码。管理员通过第三方登录后，还要使用本站的通行密钥或动态验证码验证身份。若尚未设置，请先<a class="link" href="/account/login-methods">设置登录方式</a>。</p>{{end}}
     {{if .FirstPassword}}
       <p>请先设置本地密码，以便管理绑定、下载数据和办理注销。</p>
       <form method="post" action="/account/external">{{template "csrf_field" .ExternalCSRF}}<button class="btn btn-primary" name="action" value="send">向绑定邮箱发送设置密码验证码</button></form>
@@ -68,8 +86,8 @@
       <button class="btn btn-secondary" name="action" value="bind">绑定 {{if eq . "github"}}GitHub{{else}}Gitee{{end}}</button>
     </form>
     {{end}}{{end}}{{end}}
+    {{end}}
   </section>
-  {{end}}
   <section class="panel space-y-3" aria-labelledby="account-consents">
     <h2 class="section-title" id="account-consents">已授权站点</h2>
     {{if .Consents}}
@@ -128,7 +146,6 @@
     <div class="button-row">
       {{if not .Demo}}<a class="link" href="/account/apps">接入申请</a>{{end}}
       <a class="link" href="/developers">接入文档</a>
-      {{if .IsAdmin}}<a class="link" href="/admin/users">用户管理</a> <a class="link" href="/admin/clients">RP 管理</a>{{end}}
     </div>
   </section>
 

@@ -34,8 +34,9 @@
 </details>
 {{end}}
 {{if and (not .Admin) (not .Closing)}}
-<form class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
-  <h2 class="section-title">账号处置</h2>
+<form id="manage" class="panel space-y-4" method="post" action="/admin/users/{{.Subject}}/manage" data-confirm="确认对该账号执行所选操作？">
+  <h2 class="section-title">变更用户状态与授权</h2>
+  <p>当前对象为 {{.Username}}（{{.Subject}}），{{if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}}，已保护{{end}}。</p>
   <p class="muted">禁用、变更保护和强制退出都会结束全部 OP 会话并撤销派生凭据。解禁不会恢复旧会话。接入站点的本地会话可能继续有效。</p>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="revision" value="{{.Revision}}">
@@ -98,6 +99,7 @@
 {{range .Rows}}<article class="panel space-y-2">
   <a class="link" href="/admin/users/{{.Subject}}">{{.Username}} · {{.Subject}}</a>
   <p>{{or .Email "邮箱待验证"}} · {{if .Closing}}注销中{{else if .Disabled}}已禁用{{else}}已启用{{end}}{{if .Protected}} · 已保护{{end}}{{if .Demo}} · 演示账号{{end}}{{if .Admin}} · 管理员{{end}}</p>
+  {{if and (not .Admin) (not .Closing)}}<a class="link" href="/admin/users/{{.Subject}}#manage">变更状态与授权</a>{{else}}<span class="muted">{{if .Admin}}管理员账号{{else}}注销中的账号{{end}}仅供查看</span>{{end}}
 </article>{{else}}<p>没有匹配的账号。</p>{{end}}
 {{end}}
 </div>
