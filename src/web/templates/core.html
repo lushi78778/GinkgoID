@@ -49,6 +49,12 @@
 <p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
 <label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
 <button class="btn btn-secondary">移除通行密钥</button></form>{{end}}
+{{if .CanChangeEmail}}<details class="panel"><summary>更换邮箱</summary>
+<form method="post" action="/account/email/send" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
+<label class="field">新邮箱<input name="email" type="email" autocomplete="email" required></label>
+<p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，所有设备需重新登录。</p>
+<button class="btn btn-primary">发送换绑验证码</button></form></details>{{end}}
 <details class="panel"><summary>修改密码</summary>
 <form method="post" action="/account/password" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
@@ -60,6 +66,14 @@
 {{range $name,$bound:=.Providers}}{{if $bound}}
 <form method="post" action="/auth/{{$name}}/unbind/remove"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}"><label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label><button class="btn btn-secondary">解除绑定</button></form>
 {{else}}<form method="post" action="/auth/{{$name}}/bind/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}"><button class="btn btn-secondary">绑定 {{$name}}</button></form>{{end}}{{end}}</section>{{end}}
+{{else if eq .Screen "email-change"}}
+<h1 class="page-title">验证新邮箱</h1><p>{{.Email}}</p>
+<form method="post" action="/account/email" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/account/email"}}"><input type="hidden" name="email" value="{{.Email}}">
+<label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>
+<label class="field">本站密码<input type="password" name="current" autocomplete="current-password" required></label>
+<button class="btn btn-primary">确认换绑并重新登录</button></form>
+<a class="link" href="/account">返回账号页重发或更换地址</a>
 {{else if eq .Screen "security-error"}}<p><a class="link" href="/account">返回账号安全设置</a></p>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>

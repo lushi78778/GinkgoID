@@ -46,6 +46,8 @@ type handler struct {
 }
 
 type page struct {
+	CanChangeEmail                        bool
+	emailHandle                           string
 	Passkeys                              []identity.PasskeySummary
 	Providers                             map[string]bool
 	Provider, Mode, Next, Submit, Resend  string
@@ -142,13 +144,16 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		browser = identity.NewBrowserToken()
 		put(w, browserCookie, browser, 90*86400)
 	}
-	p := page{Providers: make(map[string]bool), Submit: "/register", Resend: "/register", Registration: a.cfg.AllowRegistration}
+	p := page{CanChangeEmail: a.send != nil, emailHandle: read(r, emailCookie), Providers: make(map[string]bool), Submit: "/register", Resend: "/register", Registration: a.cfg.AllowRegistration}
 	for name := range a.providers {
 		p.Providers[name] = false
 	}
 	p.CSRF = func(route string) string {
 		if strings.HasPrefix(route, "/auth/") && (strings.HasSuffix(route, "/confirm") || strings.HasSuffix(route, "/send")) {
 			route += ":" + read(r, flowCookie)
+		}
+		if route == "/account/email" {
+			route += ":" + p.emailHandle
 		}
 		if route == "/login" {
 			route += ":" + p.Name
@@ -377,6 +382,8 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		put(w, sessionCookie, "", -1)
 		redirect(w, r, "/login")
 		return nil
+	case "/account/email/send", "/account/email":
+		return a.changeEmail(w, r, p, browser, token, source)
 	case "/account/password", "/account/passkey/remove":
 		if path == "/account/password" {
 			if f("next") != f("repeat") {
@@ -401,7 +408,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err := identity.LogoutBrowser(ctx, a.st, browser); err != nil {
 			return err
 		}
-		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie, stateCookie, flowCookie} {
+		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie, emailCookie, stateCookie, flowCookie} {
 			put(w, name, "", -1)
 		}
 		redirect(w, r, "/login")

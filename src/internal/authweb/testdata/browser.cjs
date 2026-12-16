@@ -50,11 +50,16 @@ function otp(secret) {
   await page.check('form[action="/account/passkey/remove"] [name=confirm]');
   await click('移除通行密钥');await wait('/login');await login();await wait('/account');
   assert.strictEqual(await page.locator('form[action="/account/passkey/remove"]').count(),0);
-  await page.locator('summary').click();
+  await page.getByText('修改密码',{exact:true}).click();
   await fill('current',password);password='updated-local-only-password';
   await fill('next',password);await fill('repeat',password);await fits();
   await click('保存新密码');await wait('/login');await login();await wait('/account');
   console.log('Chromium: passkey removal and password replacement OK');
+  await page.getByText('更换邮箱',{exact:true}).click();
+  await fill('email','new-browser@example.org');await click('发送换绑验证码');
+  await fill('code',(await lines.next()).value);await fill('current',password);
+  await click('确认换绑并重新登录');await wait('/login');await login();await wait('/account');
+  console.log('Chromium: email replacement OK');
   await click('设置动态验证码');await fits();
   const secret=await page.locator('#secret').textContent();
   const saved=await page.locator('li code').first().textContent();

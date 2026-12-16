@@ -65,7 +65,12 @@ func (p SetupProof) verify(ctx context.Context, st *storage.Store, token, addres
 	if err != nil {
 		return hash, err
 	}
-	if !validCodeFormat(p.Code) {
+	return verifyAddressCode(ctx, st, k, p.Challenge, p.Code, addressKey, now)
+}
+
+func verifyAddressCode(ctx context.Context, st *storage.Store, k []byte, handle, code, addressKey string, now int64) ([32]byte, error) {
+	hash := digestKey(handle)
+	if !validCodeFormat(code) {
 		return hash, ErrInvalidCode
 	}
 	ch, err := loadRegistrationChallenge(ctx, st, hash)
@@ -75,7 +80,7 @@ func (p SetupProof) verify(ctx context.Context, st *storage.Store, token, addres
 	if ch.consumedAt != nil || ch.expiresAt <= now || ch.failedAttempts >= EmailChallengeMaxFailures || addressKey != ch.addressKey {
 		return hash, ErrInvalidCode
 	}
-	expected := emailCodeMAC(k, hash, "register", ch.address, p.Code)
+	expected := emailCodeMAC(k, hash, "register", ch.address, code)
 	if !hmac.Equal(expected[:], ch.codeMAC[:]) || ch.placeholder {
 		if err := recordChallengeFailure(ctx, st, hash, now); err != nil {
 			return hash, err

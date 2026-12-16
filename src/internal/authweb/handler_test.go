@@ -385,3 +385,47 @@ func TestExternalBrowser(t *testing.T) {
 		get("/account", 303)
 	})
 }
+
+func TestChangeEmailWeb(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		const origin = "https://id.example.org"
+		var code string
+		fail := false
+		app := testApp(t, d, origin, func(_ context.Context, msg mailer.Message) error {
+			if fail {
+				return mailer.ErrBusy
+			}
+			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
+			return nil
+		})
+		jar, get, post, _ := browserRequests(t, app, origin)
+		v := url.Values{"email": {"before@example.org"}}
+		confirm := post(get("/register", 200), "/register/send", v, 200).Body.String()
+		const pw = "example-password-123"
+		v.Set("username", "sample")
+		v.Set("password", pw)
+		v.Set("code", code)
+		v.Set("terms", "on")
+		v.Set("privacy", "on")
+		post(confirm, "/register", v, 303)
+		login := post(get("/login", 200), "/identify", v, 200).Body.String()
+		post(login, "/login", v, 303)
+		account := get("/account", 200)
+		address := url.Values{"email": {"after@example.org"}}
+		start := func(status int) string { return post(account, "/account/email/send", address, status).Body.String() }
+		old := start(200)
+		page := start(200)
+		post(old, "/account/email", url.Values{}, 403)
+		fail = true
+		start(503)
+		data := url.Values{"email": {"after@example.org"}, "code": {code}, "current": {"wrong"}}
+		post(page, "/account/email", data, 400)
+		data.Set("current", pw)
+		post(page, "/account/email", data, 303)
+		if jar[emailCookie] != nil || jar[sessionCookie] != nil {
+			t.Fatal("换绑成功后仍保留凭据")
+		}
+		post(page, "/account/email", data, 403)
+		get("/account", 303)
+	})
+}
