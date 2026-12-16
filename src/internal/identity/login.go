@@ -1,0 +1,122 @@
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"strings"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+// LoginResult 仅供响应层写入对应 Cookie。首验凭据不具备业务会话权限。
+type LoginResult struct {
+	Token     string `json:"-"`
+	FirstOnly bool
+	ExpiresAt int64
+}
+
+func (LoginResult) String() string   { return "<redacted>" }
+func (LoginResult) GoString() string { return "<redacted>" }
+
+// NewBrowserToken 由服务端为当前浏览器生成独立随机绑定值。
+func NewBrowserToken() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+// LoginPassword 先独立提交尝试预算，再在写锁之外计算 Argon2id。
+func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, password, source, browser string, now int64) (LoginResult, error) {
+	if _, ok := decodeToken32(browser); !ok || strings.TrimSpace(source) == "" {
+		return LoginResult{}, ErrInvalidInput
+	}
+	name, err := model.NormalizeUsername(raw)
+	if err != nil {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	err = st.WithTx(ctx, func(tx *storage.Store) error {
+		if err := reserveBudget(ctx, tx, "password-source", digestKey(source), 30, 900, now); err != nil {
+			return err
+		}
+		return reserveBudget(ctx, tx, "password-account", digestKey(name), 10, 900, now)
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	var id, version int64
+	var encoded string
+	err = st.QueryRow(ctx, `SELECT u.id,u.security_version,p.encoded_hash FROM users u JOIN user_passwords p ON p.user_id=u.id WHERE u.username_key=?`, name).Scan(&id, &version, &encoded)
+	if err != nil && !storage.IsNoRows(err) {
+		return LoginResult{}, storage.Classify(err)
+	}
+	ok, err := h.Verify(ctx, encoded, password)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if !ok {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	var result LoginResult
+	err = st.WithTx(ctx, func(tx *storage.Store) error {
+		// 验证期间的改密、停用及权限变更均使这次首验失效。
+		if err := tx.LockUser(ctx, id); err != nil {
+			return err
+		}
+		var required, admin bool
+		err := tx.QueryRow(ctx, `SELECT p.require_mfa, EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+ FROM users u JOIN account_policies p ON p.user_id=u.id JOIN user_emails e ON e.user_id=u.id
+ WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?`, id, version, name).Scan(&required, &admin)
+		if storage.IsNoRows(err) {
+			return ErrInvalidCredentials
+		}
+		if err != nil {
+			return storage.Classify(err)
+		}
+		purpose, ttl := "session", int64(30*86400)
+		if required || admin {
+			purpose, ttl = "first", 600
+		}
+		result = LoginResult{Token: NewBrowserToken(), FirstOnly: required || admin, ExpiresAt: now + ttl}
+		tokenHash, browserHash := digestKey(result.Token), digestKey(browser)
+		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,?,?,?)`, tokenHash[:], browserHash[:], id, version, purpose, now, result.ExpiresAt)
+		return err
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return result, nil
+}
+
+// SessionUser 只接受正式会话。写操作仍需在业务事务内复核当前权限。
+func SessionUser(ctx context.Context, st *storage.Store, token, browser string, now int64) (int64, error) {
+	if _, ok := decodeToken32(token); !ok {
+		return 0, ErrInvalidCredentials
+	}
+	if _, ok := decodeToken32(browser); !ok {
+		return 0, ErrInvalidCredentials
+	}
+	th, bh := digestKey(token), digestKey(browser)
+	var id int64
+	err := st.QueryRow(ctx, `SELECT u.id FROM login_credentials c JOIN users u ON u.id=c.user_id
+ WHERE c.token_hash=? AND c.browser_hash=? AND c.purpose='session' AND c.issued_at<=? AND c.expires_at>?
+ AND u.status='active' AND u.security_version=c.security_version`, th[:], bh[:], now, now).Scan(&id)
+	if storage.IsNoRows(err) {
+		return 0, ErrInvalidCredentials
+	}
+	if err != nil {
+		return 0, storage.Classify(err)
+	}
+	return id, nil
+}
+
+// LogoutBrowser 一次清除当前浏览器历次登录及未完成首验，保留其他浏览器。
+func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error {
+	if _, ok := decodeToken32(browser); !ok {
+		return ErrInvalidInput
+	}
+	bh := digestKey(browser)
+	_, err := st.Exec(ctx, "DELETE FROM login_credentials WHERE browser_hash=?", bh[:])
+	return err
+}
