@@ -45,6 +45,7 @@ func (Enrollment) String() string   { return "<redacted>" }
 func (Enrollment) GoString() string { return "<redacted>" }
 
 type factorProof struct {
+	method              string
 	id, version, issued int64
 	token, browser      [32]byte
 	admin, first        bool
@@ -55,11 +56,11 @@ func proof(ctx context.Context, s *storage.Store, token, browser string, now int
 	if len(token) != 43 || len(browser) != 43 {
 		return p, ErrInvalidCredentials
 	}
-	err := s.QueryRow(ctx, `SELECT c.user_id,c.security_version,c.issued_at,c.purpose='first',
+	err := s.QueryRow(ctx, `SELECT c.user_id,c.security_version,c.issued_at,c.auth_method,c.purpose='first',
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
  FROM login_credentials c JOIN users u ON u.id=c.user_id
  WHERE c.token_hash=? AND c.browser_hash=? AND c.issued_at<=? AND c.expires_at>?
- AND u.status='active' AND c.security_version=u.security_version`, p.token[:], p.browser[:], now, now).Scan(&p.id, &p.version, &p.issued, &p.first, &p.admin)
+ AND u.status='active' AND c.security_version=u.security_version`, p.token[:], p.browser[:], now, now).Scan(&p.id, &p.version, &p.issued, &p.method, &p.first, &p.admin)
 	if storage.IsNoRows(err) {
 		return p, ErrInvalidCredentials
 	}
@@ -91,7 +92,7 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, now
 }
 
 func (p factorProof) canEnroll(ctx context.Context, s *storage.Store, now int64) error {
-	if now-p.issued >= 300 {
+	if p.method == "external" || now-p.issued >= 300 {
 		return ErrInvalidCredentials
 	}
 	var recovery []byte
@@ -295,7 +296,7 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 	}
 	var out LoginResult
 	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
-		if !p.first || p.admin {
+		if !p.first || p.admin || p.method == "external" {
 			return ErrForbidden
 		}
 		// 恢复凭据只能用于重新登记，不能再核销其他恢复码来延长有效期。

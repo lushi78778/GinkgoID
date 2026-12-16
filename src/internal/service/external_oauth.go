@@ -6,22 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/dao"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/upstream"
 )
-
-type oauthEndpoints struct{ authorize, token, user, scope string }
-
-var upstreams = map[string]oauthEndpoints{
-	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user user:email"},
-	"gitee":  {"https://gitee.com/oauth/authorize", "https://gitee.com/oauth/token", "https://gitee.com/api/v5/user", "user_info"},
-}
 
 // ExternalProviders 仅公开已配置的平台名。
 func (s *AccountService) ExternalProviders() []string {
@@ -57,7 +48,7 @@ func (s *AccountService) externalScope(in LoginInput, p string) [32]byte {
 // BeginExternal 签发短期一次性 state，客户端仅能选择固定上游。
 func (s *AccountService) BeginExternal(ctx context.Context, in LoginInput, p string, bind bool) (string, error) {
 	rt := s.rt
-	ep, ok := upstreams[p]
+	endpoint, scopeName, ok := upstream.Authorization(p, true)
 	c := rt.opts.External[p]
 	if !ok || c.ID == "" || in.BrowserCredential == "" {
 		return "", ErrForbidden
@@ -74,7 +65,7 @@ func (s *AccountService) BeginExternal(ctx context.Context, in LoginInput, p str
 		uid = &u.ID
 	}
 	f := externalFlow{Provider: p, Tx: in.Tx, Binding: bind}
-	q := url.Values{"client_id": {c.ID}, "redirect_uri": {s.callback(p)}, "scope": {ep.scope}, "response_type": {"code"}}
+	q := url.Values{"client_id": {c.ID}, "redirect_uri": {s.callback(p)}, "scope": {scopeName}, "response_type": {"code"}}
 	if p == "github" {
 		v, err := rt.randBase64URL(32)
 		if err != nil {
@@ -99,84 +90,33 @@ func (s *AccountService) BeginExternal(ctx context.Context, in LoginInput, p str
 		return "", err
 	}
 	q.Set("state", state)
-	return ep.authorize + "?" + q.Encode(), nil
+	return endpoint + "?" + q.Encode(), nil
 }
 
 // 访问令牌仅在本次请求中使用；不跟随跳转，不把上游正文和凭据写入错误。
 func (s *AccountService) exchange(ctx context.Context, f externalFlow, code string) (model.ExternalIdentity, string, error) {
-	var x model.ExternalIdentity
-	ep := upstreams[f.Provider]
 	c := s.rt.opts.External[f.Provider]
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	client := http.Client{Transport: s.rt.opts.ExternalTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	call := func(endpoint string, form url.Values, bearer string, dst any) error {
-		method := "GET"
-		var body io.Reader
-		if form != nil {
-			method = "POST"
-			body = strings.NewReader(form.Encode())
+	var lookup func(model.ExternalIdentity) (bool, error)
+	if !f.Binding && s.rt.opts.AllowRegistration {
+		lookup = func(x model.ExternalIdentity) (bool, error) {
+			_, err := s.rt.root.ExternalOwner(ctx, x.Provider, x.ID)
+			if errors.Is(err, dao.ErrNotFound) {
+				return true, nil
+			}
+			return false, err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-		if err != nil {
-			return ErrFlowUnavailable
-		}
-		if form != nil {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		}
-		if bearer != "" {
-			req.Header.Set("Authorization", "Bearer "+bearer)
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "GinkgoID")
-		resp, err := client.Do(req)
-		if err != nil {
-			return ErrFlowUnavailable
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return ErrFlowUnavailable
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 262145))
-		if err != nil || len(data) > 262144 || json.Unmarshal(data, dst) != nil {
-			return ErrFlowUnavailable
-		}
-		return nil
 	}
-	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {c.ID}, "client_secret": {c.Secret}, "redirect_uri": {s.callback(f.Provider)}, "code": {code}}
-	if f.Verifier != "" {
-		form.Set("code_verifier", f.Verifier)
-	}
-	var token struct {
-		Access string `json:"access_token"`
-	}
-	if call(ep.token, form, "", &token) != nil || token.Access == "" {
+	x, emails, err := upstream.Exchange(ctx, s.rt.opts.ExternalTransport, f.Provider, c.ID, c.Secret, s.callback(f.Provider), code, f.Verifier, lookup)
+	if errors.Is(err, upstream.ErrUnavailable) {
 		return x, "", ErrFlowUnavailable
 	}
-	var profile struct {
-		ID    int64
-		Login string
-	}
-	if call(ep.user, nil, token.Access, &profile) != nil || profile.ID <= 0 || profile.Login == "" || len(profile.Login) > 128 {
-		return x, "", ErrFlowUnavailable
-	}
-	x = model.ExternalIdentity{Provider: f.Provider, ID: profile.ID, Login: profile.Login}
-	if f.Binding || f.Provider != "github" || !s.rt.opts.AllowRegistration {
-		return x, "", nil
-	}
-	if _, err := s.rt.root.ExternalOwner(ctx, x.Provider, x.ID); !errors.Is(err, dao.ErrNotFound) {
+	if err != nil {
 		return x, "", err
 	}
-	var emails []struct {
-		Primary, Verified bool
-		Email             string
-	}
-	if call("https://api.github.com/user/emails", nil, token.Access, &emails) == nil {
-		for _, e := range emails {
-			addr, domain, err := model.NormalizeEmail(e.Email)
-			if e.Primary && e.Verified && err == nil && s.rt.isDomainAllowedGlobal(domain) && domain != "noreply.github.com" && !strings.HasSuffix(domain, ".noreply.github.com") {
-				return x, addr, nil
-			}
+	for _, email := range emails {
+		addr, domain, err := model.NormalizeEmail(email)
+		if err == nil && s.rt.isDomainAllowedGlobal(domain) && domain != "noreply.github.com" && !strings.HasSuffix(domain, ".noreply.github.com") {
+			return x, addr, nil
 		}
 	}
 	return x, "", nil

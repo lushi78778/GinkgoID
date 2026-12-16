@@ -103,7 +103,7 @@ func registrationUser(ctx context.Context, st *storage.Store, token, browser str
 	if err != nil {
 		return u, err
 	}
-	if p.first || now-p.issued >= 300 {
+	if p.method == "external" || p.first || now-p.issued >= 300 {
 		return u, ErrForbidden
 	}
 	u.id = p.id
@@ -183,7 +183,7 @@ func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string
 	}
 	hash := sha256.Sum256(key.ID)
 	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
-		if p.first || p.id != u.id || now-p.issued >= 300 {
+		if p.method == "external" || p.first || p.id != u.id || now-p.issued >= 300 {
 			return ErrForbidden
 		}
 		if err := editable(ctx, tx, p.id); err != nil {
@@ -328,7 +328,7 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, now int64) error {
 	hash := sha256.Sum256(id)
 	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
-		if p.first || now-p.issued >= 300 {
+		if p.method == "external" || p.first || now-p.issued >= 300 {
 			return ErrForbidden
 		}
 		if err := editable(ctx, tx, p.id); err != nil {

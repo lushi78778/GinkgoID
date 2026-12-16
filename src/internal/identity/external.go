@@ -1,0 +1,308 @@
+package identity
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+	"github.com/lushi78778/GinkgoID/src/internal/upstream"
+)
+
+// External 每个已配置平台各装配一个实例。回调地址仅从站点记录派生。
+type External struct {
+	st                             *storage.Store
+	hasher                         *Hasher
+	provider, id, secret, callback string
+	transport                      http.RoundTripper
+	now                            func() int64
+}
+
+func (*External) String() string   { return "<redacted>" }
+func (*External) GoString() string { return "<redacted>" }
+
+// NewExternal 禁止由请求指定远端地址。
+func NewExternal(ctx context.Context, st *storage.Store, h *Hasher, provider, id, secret string) (*External, error) {
+	if _, _, ok := upstream.Authorization(provider, false); !ok || id == "" || secret == "" || h == nil {
+		return nil, ErrInvalidInput
+	}
+	var issuer string
+	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&issuer); err != nil {
+		return nil, storage.Classify(err)
+	}
+	return &External{st: st, hasher: h, provider: provider, id: id, secret: secret, callback: issuer + "/auth/" + provider + "/callback", now: func() int64 { return time.Now().Unix() }}, nil
+}
+
+// ExternalContext 登录时 BindingSession 为空；绑定时必须携带发起时的正式会话。
+type ExternalContext struct {
+	Browser        string `json:"-"`
+	BindingSession string `json:"-"`
+}
+
+func (ExternalContext) String() string   { return "<redacted>" }
+func (ExternalContext) GoString() string { return "<redacted>" }
+
+func (e *External) scope(in ExternalContext) [32]byte {
+	b, _ := json.Marshal([]string{e.provider, e.id, e.callback, in.Browser, in.BindingSession})
+	return sha256.Sum256(b)
+}
+
+// GitHub 使用 S256。验证串由平台密钥和一次性 state 派生，不在数据库额外保存。
+func (e *External) verifier(state string) string {
+	if e.provider != "github" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(e.secret))
+	mac.Write([]byte("ginkgoid-pkce-v1:" + state))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (e *External) bindingProof(ctx context.Context, st *storage.Store, in ExternalContext, now int64) (factorProof, error) {
+	p, err := proof(ctx, st, in.BindingSession, in.Browser, now)
+	if err != nil {
+		return p, err
+	}
+	if p.first || p.method != "verified" || now-p.issued >= 300 {
+		return p, ErrForbidden
+	}
+	if err := editable(ctx, st, p.id); err != nil {
+		return p, err
+	}
+	policy, err := PolicyOf(ctx, st, p.id)
+	if err != nil {
+		return p, err
+	}
+	if !policy.CanBindExternal {
+		return p, ErrForbidden
+	}
+	var password bool
+	if err := st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?)", p.id).Scan(&password); err != nil {
+		return p, storage.Classify(err)
+	}
+	if !password {
+		return p, ErrForbidden
+	}
+	return p, nil
+}
+
+// Begin 发起前检查绑定资格，重启同一流程会替换旧挑战。
+func (e *External) Begin(ctx context.Context, in ExternalContext, source string) (string, error) {
+	if _, ok := decodeToken32(in.Browser); !ok || strings.TrimSpace(source) == "" {
+		return "", ErrInvalidInput
+	}
+	now := e.now()
+	var p factorProof
+	if in.BindingSession != "" {
+		var err error
+		p, err = e.bindingProof(ctx, e.st, in, now)
+		if err != nil {
+			return "", err
+		}
+		var exists bool
+		if err := e.st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM external_links WHERE user_id=? AND provider=?)", p.id, e.provider).Scan(&exists); err != nil {
+			return "", storage.Classify(err)
+		}
+		if exists {
+			return "", ErrForbidden
+		}
+	}
+	state := NewBrowserToken()
+	scope, bh, sh := e.scope(in), digestKey(in.Browser), digestKey(state)
+	err := e.st.WithTx(ctx, func(tx *storage.Store) error {
+		if err := reserveBudget(ctx, tx, "external-start", digestKey(source), 30, 900, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM external_flows WHERE scope_hash=?", scope[:]); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO external_flows(scope_hash,browser_hash,handle_hash,stage,user_id,security_version,upstream_id,expires_at) VALUES(?,?,?,'state',?,?,0,?)`, scope[:], bh[:], sh[:], p.id, p.version, now+600)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	endpoint, permissions, _ := upstream.Authorization(e.provider, false)
+	q := url.Values{"client_id": {e.id}, "response_type": {"code"}, "redirect_uri": {e.callback}, "state": {state}, "scope": {permissions}}
+	if v := e.verifier(state); v != "" {
+		digest := digestKey(v)
+		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(digest[:]))
+		q.Set("code_challenge_method", "S256")
+	}
+	return endpoint + "?" + q.Encode(), nil
+}
+
+func requireOne(n int64, err error) error {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// Callback 先抢占一次性 state，再在写事务外换码。退出或重新发起后，旧回调不能恢复确认记录。
+func (e *External) Callback(ctx context.Context, in ExternalContext, state, code string) (string, error) {
+	if _, ok := decodeToken32(state); !ok || code == "" || len(code) > 4096 {
+		return "", ErrInvalidCredentials
+	}
+	scope, sh := e.scope(in), digestKey(state)
+	res, err := e.st.Exec(ctx, `UPDATE external_flows SET stage='exchanging' WHERE scope_hash=? AND handle_hash=? AND stage='state' AND expires_at>?`, scope[:], sh[:], e.now())
+	if err != nil {
+		return "", err
+	}
+	if err := requireOne(res.RowsAffected()); err != nil {
+		return "", err
+	}
+	x, _, err := upstream.Exchange(ctx, e.transport, e.provider, e.id, e.secret, e.callback, code, e.verifier(state), nil)
+	if err != nil {
+		return "", err
+	}
+	var id, version int64
+	if in.BindingSession != "" {
+		p, err := e.bindingProof(ctx, e.st, in, e.now())
+		if err != nil {
+			return "", err
+		}
+		id, version = p.id, p.version
+	} else {
+		err := e.st.QueryRow(ctx, `SELECT u.id,u.security_version FROM external_links l JOIN users u ON u.id=l.user_id WHERE l.provider=? AND l.upstream_id=? AND u.status='active'`, e.provider, x.ID).Scan(&id, &version)
+		if storage.IsNoRows(err) {
+			return "", ErrInvalidCredentials
+		}
+		if err != nil {
+			return "", storage.Classify(err)
+		}
+	}
+	handle := NewBrowserToken()
+	hh := digestKey(handle)
+	res, err = e.st.Exec(ctx, `UPDATE external_flows SET stage='confirm',handle_hash=?,user_id=?,security_version=?,upstream_id=? WHERE scope_hash=? AND handle_hash=? AND stage='exchanging' AND expires_at>?`, hh[:], id, version, x.ID, scope[:], sh[:], e.now())
+	if err != nil {
+		return "", err
+	}
+	if err := requireOne(res.RowsAffected()); err != nil {
+		return "", err
+	}
+	return handle, nil
+}
+
+// Confirm 对绑定要求额外密码确认。错误密码只提交预算，不消耗父流程。
+// 已绑定登录按当前策略签发首验或普通会话，不能用第三方首验登记或重置本地因素。
+func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, password string) (LoginResult, error) {
+	if _, ok := decodeToken32(handle); !ok {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	scope, hh := e.scope(in), digestKey(handle)
+	var id, version, upID int64
+	err := e.st.QueryRow(ctx, `SELECT user_id,security_version,upstream_id FROM external_flows WHERE scope_hash=? AND handle_hash=? AND stage='confirm' AND expires_at>?`, scope[:], hh[:], e.now()).Scan(&id, &version, &upID)
+	if storage.IsNoRows(err) {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return LoginResult{}, storage.Classify(err)
+	}
+	if in.BindingSession != "" {
+		err = e.st.WithTx(ctx, func(tx *storage.Store) error {
+			return reserveBudget(ctx, tx, "external-password", digestKey(in.BindingSession), 5, 600, e.now())
+		})
+		if err != nil {
+			return LoginResult{}, err
+		}
+		ok, err := CheckPassword(ctx, e.st, e.hasher, id, password)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if !ok {
+			return LoginResult{}, ErrInvalidCredentials
+		}
+	}
+	var out LoginResult
+	err = e.st.WithTx(ctx, func(tx *storage.Store) error {
+		if err := tx.LockUser(ctx, id); err != nil {
+			return err
+		}
+		now := e.now()
+		res, err := tx.Exec(ctx, `DELETE FROM external_flows WHERE scope_hash=? AND handle_hash=? AND stage='confirm' AND expires_at>?`, scope[:], hh[:], now)
+		if err != nil {
+			return err
+		}
+		if err := requireOne(res.RowsAffected()); err != nil {
+			return err
+		}
+		if in.BindingSession != "" {
+			p, err := e.bindingProof(ctx, tx, in, now)
+			if err != nil {
+				return err
+			}
+			if p.id != id || p.version != version {
+				return ErrInvalidCredentials
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO external_links(provider,upstream_id,user_id,bound_at) VALUES(?,?,?,?)", e.provider, upID, id, now); err != nil {
+				return err
+			}
+			return bumpSecurityVersion(ctx, tx, id)
+		}
+		var required, registered, active bool
+		err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')),
+ EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id),
+ EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id AND t.recovery_hash IS NULL)
+ FROM users u JOIN external_links l ON l.user_id=u.id JOIN account_policies a ON a.user_id=u.id JOIN user_emails m ON m.user_id=u.id
+ WHERE l.provider=? AND l.upstream_id=? AND u.id=? AND u.status='active' AND u.security_version=?`, e.provider, upID, id, version).Scan(&required, &registered, &active)
+		if storage.IsNoRows(err) {
+			return ErrInvalidCredentials
+		}
+		if err != nil {
+			return storage.Classify(err)
+		}
+		if (required || registered) && !active {
+			return ErrForbidden
+		}
+		purpose, ttl := "session", int64(30*86400)
+		if active {
+			purpose, ttl = "first", 600
+		}
+		out = LoginResult{Token: NewBrowserToken(), FirstOnly: active, ExpiresAt: now + ttl}
+		th, bh := digestKey(out.Token), digestKey(in.Browser)
+		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at,auth_method) VALUES(?,?,?,?,?,?,?,'external')`, th[:], bh[:], id, version, purpose, now, out.ExpiresAt)
+		return err
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
+}
+
+// Unbind 只允许最近强认证的本人操作，保留本地密码和策略要求的动态码。
+func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
+	return withProof(ctx, e.st, in.BindingSession, in.Browser, e.now(), func(tx *storage.Store, pre factorProof) error {
+		p, err := e.bindingProof(ctx, tx, in, e.now())
+		if err != nil {
+			return err
+		}
+		if p.id != pre.id {
+			return ErrForbidden
+		}
+		var required, active bool
+		err = tx.QueryRow(ctx, `SELECT require_mfa,EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL) FROM account_policies WHERE user_id=?`, p.id, p.id).Scan(&required, &active)
+		if err != nil {
+			return storage.Classify(err)
+		}
+		if (p.admin || required) && !active {
+			return ErrForbidden
+		}
+		res, err := tx.Exec(ctx, "DELETE FROM external_links WHERE user_id=? AND provider=?", p.id, e.provider)
+		if err != nil {
+			return err
+		}
+		if err := requireOne(res.RowsAffected()); err != nil {
+			return err
+		}
+		return bumpSecurityVersion(ctx, tx, p.id)
+	})
+}

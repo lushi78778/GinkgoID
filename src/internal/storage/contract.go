@@ -23,6 +23,20 @@ type tableSpec struct {
 
 var logicalContract = []tableSpec{
 	{
+		Name:        "external_links",
+		Columns:     []columnSpec{{"provider", true}, {"upstream_id", true}, {"user_id", true}, {"bound_at", true}},
+		UniqueKeys:  [][]string{{"provider", "upstream_id"}, {"user_id", "provider"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
+		Name: "external_flows",
+		Columns: []columnSpec{
+			{"scope_hash", true}, {"browser_hash", true}, {"handle_hash", true}, {"stage", true},
+			{"user_id", true}, {"security_version", true}, {"upstream_id", true}, {"expires_at", true},
+		},
+		UniqueKeys: [][]string{{"scope_hash"}},
+	},
+	{
 		Name: "login_passkeys",
 		Columns: []columnSpec{
 			{"key_hash", true}, {"user_id", true}, {"credential", true}, {"created_at", true}, {"frozen_at", false},
@@ -56,7 +70,7 @@ var logicalContract = []tableSpec{
 		Name: "login_credentials",
 		Columns: []columnSpec{
 			{"token_hash", true}, {"browser_hash", true}, {"user_id", true},
-			{"security_version", true}, {"purpose", true}, {"issued_at", true}, {"expires_at", true},
+			{"security_version", true}, {"purpose", true}, {"issued_at", true}, {"expires_at", true}, {"auth_method", true},
 		},
 		UniqueKeys:  [][]string{{"token_hash"}},
 		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},

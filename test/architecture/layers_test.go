@@ -21,10 +21,11 @@ func TestLayerImports(t *testing.T) {
 		"api":        {},
 		"router":     {"controller"},
 		"controller": {"api", "config", "model", "oidc", "service"},
-		"service":    {"config", "dao", "mailer", "model", "oidc"},
+		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
 		"dao":        {"model"},
 		"storage":    {"config", "model", "migrations"},
-		"identity":   {"model", "storage"},
+		"identity":   {"model", "storage", "upstream"},
+		"upstream":   {"model"},
 		"migrations": {},
 
 		"journal": {"model"},

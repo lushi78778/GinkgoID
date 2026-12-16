@@ -120,6 +120,9 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 	// 登记挑战绑定到会话，随会话失效。独立登录挑战需要显式取消。
 	scope := keyScope(browser, "")
 	return st.WithTx(ctx, func(tx *storage.Store) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM external_flows WHERE browser_hash=?", bh[:]); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM passkey_challenges WHERE scope_hash=?", scope[:]); err != nil {
 			return err
 		}
@@ -136,7 +139,7 @@ func issueVerifiedSession(ctx context.Context, tx *storage.Store, p factorProof,
 	}
 	out := LoginResult{Token: NewBrowserToken(), ExpiresAt: now + ttl}
 	th := digestKey(out.Token)
-	_, err := tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,'session',?,?)`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)
+	_, err := tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at,auth_method) VALUES(?,?,?,?,'session',?,?,'verified')`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)
 
 	if err != nil {
 		return LoginResult{}, err
