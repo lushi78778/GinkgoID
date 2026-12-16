@@ -170,6 +170,9 @@ func (h *Handler) ExportData(w http.ResponseWriter, r *http.Request) {
 	admin := path == "/admin/users/export"
 	recovery := "/account"
 	if admin {
+		if _, _, authorized := h.requireAdmin(w, r, false); !authorized {
+			return
+		}
 		recovery = "/admin/users"
 	}
 	form, ok := h.applicationForm(w, r, session, path)

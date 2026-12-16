@@ -449,6 +449,9 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 func TestWriteBoundaries(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
+	if err := st.InsertClient(ctx, model.Client{}); err == nil || err.Error() != "多步更新必须使用写事务" {
+		t.Fatal("根连接未拦截新增 RP", err)
+	}
 	if st.InvalidateAllCredentials(ctx, 1) == nil {
 		t.Fatal("根连接接受多步写入")
 	}

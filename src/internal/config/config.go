@@ -529,3 +529,30 @@ func parseDomainCSV(raw string) ([]string, error) {
 	}
 	return model.NormalizeDomainList(trimmed)
 }
+
+// String 隐藏 Config 中的敏感配置。
+func (Config) String() string { return "<redacted>" }
+
+// GoString 同样保护 %#v 调试输出。
+func (v Config) GoString() string { return v.String() }
+
+// LogValue 避免结构化日志展开配置字段。
+func (v Config) LogValue() slog.Value { return slog.StringValue(v.String()) }
+
+// String 隐藏 ExternalClient 中的敏感配置。
+func (ExternalClient) String() string { return "<redacted>" }
+
+// GoString 同样保护 %#v 调试输出。
+func (v ExternalClient) GoString() string { return v.String() }
+
+// LogValue 避免结构化日志展开配置字段。
+func (v ExternalClient) LogValue() slog.Value { return slog.StringValue(v.String()) }
+
+// String 隐藏 PrivacyKeyRing 中的敏感配置。
+func (PrivacyKeyRing) String() string { return "<redacted>" }
+
+// GoString 同样保护 %#v 调试输出。
+func (v PrivacyKeyRing) GoString() string { return v.String() }
+
+// LogValue 避免结构化日志展开配置字段。
+func (v PrivacyKeyRing) LogValue() slog.Value { return slog.StringValue(v.String()) }

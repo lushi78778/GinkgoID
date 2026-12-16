@@ -318,6 +318,10 @@ func (h *Handler) AdminAPIClientDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !emptyBody(r) {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
+		return
+	}
 	if _, err := h.cfg.Services.Client.SetClientLifecycle(r.Context(), actor, r.PathValue("client_id"), "delete"); err != nil {
 		h.writeAdminError(w, err, true)
 		return
@@ -330,6 +334,10 @@ func (h *Handler) AdminAPIClientDelete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AdminAPIClientRotatePost(w http.ResponseWriter, r *http.Request) {
 	actor, ok := h.requireAdminAPIWrite(w, r)
 	if !ok {
+		return
+	}
+	if !emptyBody(r) {
+		writeJSON(w, http.StatusBadRequest, true, map[string]string{"error": "invalid_request"})
 		return
 	}
 	created, err := h.cfg.Services.Client.RotateClientSecret(r.Context(), actor, r.PathValue("client_id"))
@@ -408,6 +416,11 @@ func splitCSV(raw string) []string {
 
 func readAdminJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := decodeStrictJSONObject(w, r, dst); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, true, map[string]string{"error": "invalid_request"})
+			return false
+		}
 		if errors.Is(err, errUnsupportedMediaType) {
 			writeJSON(w, http.StatusUnsupportedMediaType, true, map[string]string{"error": "invalid_request"})
 			return false

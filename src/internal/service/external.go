@@ -406,7 +406,7 @@ func (s *AccountService) SendFirstPassword(ctx context.Context, in LoginInput) (
 	}
 	scope := s.externalScope(in, "first-password")
 	mac := rt.computeEmailCodeMAC(scope, "first-password", email.Address, code)
-	if err = (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, "首次设置本地密码（请在 5 分钟内完成）"); err != nil {
+	if err = (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, "首次设置本地密码", loginMethodTTL); err != nil {
 		return "", err
 	}
 	return rt.saveLoginChallenge(ctx, rt.root, scope, "first-password", mac, rt.nowUnix(), &u.ID)

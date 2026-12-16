@@ -426,11 +426,11 @@ func (s *EmailVerificationService) ConfirmBindEmail(ctx context.Context, in Conf
 	return isRebind, nil
 }
 
-func (s *EmailVerificationService) sendVerificationCode(ctx context.Context, to, code, purposeText string) error {
+func (s *EmailVerificationService) sendVerificationCode(ctx context.Context, to, code, purposeText string, ttlSeconds int64) error {
 	return s.sendTriggeredMail(ctx, mailer.Message{
 		To:      to,
 		Subject: "GinkgoID 邮箱验证码",
-		Body:    fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n有效期：10 分钟。\n\n如非本人操作，请忽略此邮件。", purposeText, code),
+		Body:    fmt.Sprintf("您正在 GinkgoID 进行%s操作。\n\n验证码：%s\n有效期：%d 分钟。\n\n如非本人操作，请忽略此邮件。", purposeText, code, ttlSeconds/60),
 	})
 }
 
@@ -684,5 +684,5 @@ func (s *EmailVerificationService) sendChallenge(ctx context.Context, placeholde
 	if placeholder {
 		return s.sendSecurityNotice(ctx, address)
 	}
-	return s.sendVerificationCode(ctx, address, code, purpose)
+	return s.sendVerificationCode(ctx, address, code, purpose, model.EmailChallengeTTL)
 }

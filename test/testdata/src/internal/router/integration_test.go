@@ -200,7 +200,21 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	t.Run("第三方登录注册与回调", func(t *testing.T) {
 		testExternalHTTP(t, doReq, jar, loginCSRF)
 	})
-	loginForm := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {loginCSRF}}
+	postLogin := func(form url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return doReq(req, jar)
+	}
+
+	if old := postLogin(url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {loginCSRF}}); old.Code != 403 {
+		t.Fatalf("单步登录返回 %d", old.Code)
+	}
+	ownerForm := func(csrf, password string) url.Values {
+		page := postLogin(url.Values{"username": {"owner"}, "step": {"identify"}, "csrf": {csrf}})
+		return url.Values{"username": {"owner"}, "password": {password}, "csrf": {csrf}, "step": {"authenticate"}, "method": {"password"}, "identity_proof": {extractInputValue(t, page.Body.String(), "identity_proof")}}
+	}
+	loginForm := ownerForm(loginCSRF, "owner-password-123")
 	reqLoginPost := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(loginForm.Encode()))
 	reqLoginPost.Header.Set("Origin", "https://id.example.org")
 	reqLoginPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -242,12 +256,6 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatal("已初始化的登录页应允许清理标签页初始化标记")
 	}
 	identify := url.Values{"step": {"identify"}, "username": {"owner"}, "csrf": {extractInputValue(t, recLogin2.Body.String(), "csrf")}}
-	postLogin := func(form url.Values) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
-		req.Header.Set("Origin", "https://id.example.org")
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		return doReq(req, jar)
-	}
 	choices := postLogin(identify)
 	if choices.Code != http.StatusOK || !strings.Contains(choices.Body.String(), "使用动态验证码") ||
 		!strings.Contains(choices.Body.String(), "使用通行密钥") {
@@ -397,7 +405,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	remoteAddr = "192.0.2.8:12345"
 	for _, password := range []string{"wrong-password", "owner-password-123"} {
 		recLogin := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login?reauth=1", nil), jar)
-		form := url.Values{"username": {"owner"}, "password": {password}, "csrf": {extractInputValue(t, recLogin.Body.String(), "csrf")}}
+		form := ownerForm(extractInputValue(t, recLogin.Body.String(), "csrf"), password)
 		req := httptest.NewRequest(http.MethodPost, "https://id.example.org/login", strings.NewReader(form.Encode()))
 		req.Header.Set("Origin", "https://id.example.org")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -519,6 +527,20 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		t.Fatalf("解析创建 RP 响应失败: %v", err)
 	}
 
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"DELETE", "/" + rpResp.ClientID, "{}", 400}, {"POST", "/" + rpResp.ClientID + "/rotate-secret", "{}", 400}, {"POST", "", strings.Repeat(" ", 17000), 413},
+	} {
+		req := httptest.NewRequest(tc.method, "https://id.example.org/admin/api/clients"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Origin", "https://id.example.org")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", apiCSRF)
+		if got := doReq(req, jar).Code; got != tc.want {
+			t.Errorf("%s %s 返回 %d", tc.method, tc.path, got)
+		}
+	}
 	// 4. 发起 GET /authorize（带 PKCE S256 + offline_access + prompt=consent）-> 同意页 -> 回调拿到 code。
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 	challenge := oidc.ComputeS256Challenge(verifier)
@@ -798,7 +820,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 			t.Fatalf("改密前的会话仍能访问账户页: %d", rec.Code)
 		}
 		loginPage := doReq(httptest.NewRequest(http.MethodGet, "https://id.example.org/login", nil), jar)
-		login := url.Values{"username": {"owner"}, "password": {"owner-password-123"}, "csrf": {extractInputValue(t, loginPage.Body.String(), "csrf")}}
+		login := ownerForm(extractInputValue(t, loginPage.Body.String(), "csrf"), "owner-password-123")
 		if rec := postLogin(login); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("旧密码仍可登录: %d", rec.Code)
 		}

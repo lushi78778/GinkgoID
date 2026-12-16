@@ -5,6 +5,8 @@ package config
 
 import (
 	"encoding/base64"
+	"fmt"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -214,5 +216,13 @@ func TestReadFilePermissionsAndRedaction(t *testing.T) {
 	}
 	if _, err := ReadFile(path); err == nil || !strings.Contains(err.Error(), "其他用户不得访问") {
 		t.Fatalf("应拒绝其他用户可读的配置文件: %v", err)
+	}
+}
+
+func TestSecretsRedacted(t *testing.T) {
+	for _, v := range []slog.LogValuer{Config{}, ExternalClient{Secret: "private"}, PrivacyKeyRing{}} {
+		if fmt.Sprintf("%+v %#v", v, v) != "<redacted> <redacted>" || slog.AnyValue(v).Resolve().String() != "<redacted>" {
+			t.Errorf("%T 未脱敏", v)
+		}
 	}
 }

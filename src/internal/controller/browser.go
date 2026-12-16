@@ -225,8 +225,9 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 			computeCSRF(formOrFlowKey, append(parts, "identity", username)...), "")
 		return
 	}
-	if (form["step"] != "" || form["method"] != "") && (form["step"] != "authenticate" ||
-		!verifyCSRF(form["identity_proof"], formOrFlowKey, append(parts, "identity", form["username"])...)) {
+	// 所有本地方式都必须经过用户名确认，禁止缺省字段退回单步登录。
+	if form["step"] != "authenticate" || form["method"] == "" ||
+		!verifyCSRF(form["identity_proof"], formOrFlowKey, append(parts, "identity", form["username"])...) {
 		h.renderFormExpired(w, browserFlowPage("/login", tx), "重新打开登录页")
 		return
 	}
@@ -286,12 +287,7 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case errors.Is(err, service.ErrInvalidCredentials):
-			if form["step"] == "authenticate" {
-				h.renderLoginMethods(w, http.StatusUnauthorized, tx, in.Username, form["csrf"], form["identity_proof"],
-					"登录凭据无效，请重试或选择其他登录方式。")
-			} else {
-				h.renderLocalError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码无效")
-			}
+			h.renderLoginMethods(w, http.StatusUnauthorized, tx, in.Username, form["csrf"], form["identity_proof"], "登录凭据无效，请重试或选择其他登录方式。")
 		case errors.Is(err, service.ErrFlowUnavailable):
 			if tx != "" {
 				clearHostCookie(w, cookieFlowPrefix+tx)

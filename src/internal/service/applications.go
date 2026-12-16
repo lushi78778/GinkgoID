@@ -266,7 +266,7 @@ type ApplicationAction struct {
 
 // ManageCredentials 只允许申请人管理获批应用，明文密钥只随当次结果交付。
 func (s *ApplicationService) ManageCredentials(ctx context.Context, in ApplicationAction) (ClientCreated, error) {
-	// 按账号跨应用计数，轮换超限后仍允许暂停应用。领取时的 DNS 复核不重复计数。
+	// 按账号跨应用计数，轮换独立计数，所有敏感操作共享身份复核额度。DNS 复核不重复计数。
 	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, s.rt.nowUnix(), false)
 	if err != nil {
 		return ClientCreated{}, err

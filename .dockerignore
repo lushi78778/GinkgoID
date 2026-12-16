@@ -11,3 +11,7 @@ node_modules/
 test/
 docs/*.local.md
 demo-oidc-rp/
+
+bin/
+ginkgoid
+coverage.out

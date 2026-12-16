@@ -49,7 +49,7 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatalf("admin passwordless TOTP login must be rejected: %v", err)
 	}
 
-	// 普通已验证邮箱用户可使用 TOTP 登录，并覆盖重放、并发、10 次连续失败锁定与密码登录解锁。
+	// 普通已验证邮箱用户可使用 TOTP 登录，并覆盖重放、并发、连续失败冷却与密码登录提前解除。
 	if _, err := accounts.CreateUser(ctx, CreateUserInput{Username: "alice", Password: "alice-password-123"}); err != nil {
 		t.Fatal(err)
 	}

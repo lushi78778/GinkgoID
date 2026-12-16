@@ -94,9 +94,12 @@ func verifyApplicationLifecycle(t *testing.T,
 	init.Header.Set("Origin", issuer)
 	init.Header.Set("X-Ginkgo-Browser-Init", "1")
 	expect(do(init, owner), http.StatusNoContent)
-	expect(post("/login", url.Values{
-		"username": {"siteowner"}, "password": {password}, "csrf": {formCSRF(get("/login", owner), "/login")},
-	}, owner), http.StatusSeeOther)
+	loginOwner := func() {
+		csrf := formCSRF(get("/login", owner), "/login")
+		choices := post("/login", url.Values{"step": {"identify"}, "username": {"siteowner"}, "csrf": {csrf}}, owner)
+		expect(post("/login", url.Values{"username": {"siteowner"}, "password": {password}, "csrf": {csrf}, "step": {"authenticate"}, "method": {"password"}, "identity_proof": {extractInputValue(t, choices.Body.String(), "identity_proof")}}, owner), http.StatusSeeOther)
+	}
+	loginOwner()
 	expect(get("/admin/developers", owner), http.StatusForbidden)
 	if strings.Contains(get("/account/apps", owner).Body.String(), `action="/account/apps"`) {
 		t.Fatal("未认证账号出现 RP 申请表单")
@@ -125,9 +128,7 @@ func verifyApplicationLifecycle(t *testing.T,
 	expect(post(developerPath, reviewForm, admin), http.StatusSeeOther)
 	expect(post(developerPath, reviewForm, admin), http.StatusConflict)
 
-	expect(post("/login", url.Values{
-		"username": {"siteowner"}, "password": {password}, "csrf": {formCSRF(get("/login", owner), "/login")},
-	}, owner), http.StatusSeeOther)
+	loginOwner()
 
 	form := url.Values{
 		"name": {"Calendar"}, "domain": {domain}, "responsible_name": {"Test Owner"},

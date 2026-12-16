@@ -168,7 +168,7 @@ func (s *AccountService) SendClosureCode(ctx context.Context, session, browser, 
 	}
 	mac := rt.closureMAC(session, browser, u, email, code)
 	expires := rt.nowUnix() + closureCodeTTL
-	if err := (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, purpose); err != nil {
+	if err := (&EmailVerificationService{rt: rt}).sendVerificationCode(ctx, email.Address, code, purpose, closureCodeTTL); err != nil {
 		return err
 	}
 	// 投递期间可能已撤销会话、换绑或改变申请，不能覆盖新状态下的挑战。

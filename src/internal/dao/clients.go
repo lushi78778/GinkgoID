@@ -110,6 +110,9 @@ func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 
 // InsertClient 保存经 Service 校验的 RP 配置、secret 摘要及可选邮箱域策略。
 func (s *Store) InsertClient(ctx context.Context, client model.Client) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
 	urisBytes, err := json.Marshal(client.RedirectURIs)
 	if err != nil {
 		return fmt.Errorf("编码 RP 回调清单: %w", err)

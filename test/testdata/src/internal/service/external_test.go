@@ -157,6 +157,9 @@ func TestExternalLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if body := e.sentMails[len(e.sentMails)-1].Body; !strings.Contains(body, "有效期：5 分钟") || strings.Contains(body, "10 分钟") {
+		t.Fatal("首次设密邮件有效期错误")
+	}
 	if err = a.SetFirstPassword(ctx, in, handle, e.lastCode(t), password); err != nil {
 		t.Fatal(err)
 	}
