@@ -120,12 +120,27 @@ func (s *ApplicationService) ReviewDeveloper(ctx context.Context, actor AdminAct
 		if err := s.rt.checkUserEmailForClient(ctx, tx, userID, nil); err != nil {
 			return err
 		}
+		if decision == "approved" {
+			auth, err := tx.UserAuthByID(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if !target.Policy.Personal() || target.ClosureDue != 0 || len(auth.PasswordHash) == 0 {
+				return ErrForbidden
+			}
+		}
 		n, err := tx.ReviewDeveloperProfile(ctx, userID, reviewer.ID, decision, note, now)
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			return ErrApplicationState
+		}
+		if decision == "approved" {
+			// 防止认证前通过单因素动态码建立的会话自动得到应用管理权。
+			if err := revokeUserCredentialsInTx(ctx, tx, userID, now); err != nil {
+				return err
+			}
 		}
 		s.rt.opts.Logger.Info("审计: 开发者认证审核", "admin_id", reviewer.ID, "user_id", userID, "decision", decision)
 		return s.rt.auditManagement(ctx, tx, reviewer.Subject, "developer-"+decision, target.Subject, now)
@@ -148,4 +163,16 @@ func (s *ApplicationService) requireDeveloper(ctx context.Context, tx *dao.Store
 		return ErrDeveloperApprovalRequired
 	}
 	return err
+}
+
+// requiresSecondFactor 按实时资格判断，不把开发者写成管理员角色。
+func requiresSecondFactor(ctx context.Context, st *dao.Store, u model.User) (bool, error) {
+	if u.IsAdmin {
+		return true, nil
+	}
+	p, err := st.DeveloperProfile(ctx, u.ID)
+	if errors.Is(err, dao.ErrNotFound) {
+		return false, nil
+	}
+	return p.Status == "approved", err
 }

@@ -77,7 +77,7 @@ func (s *Store) migrateAccount152(ctx context.Context) error {
 	if _, err := s.exec.ExecContext(ctx, `CREATE TABLE deletion_receipts(attempt_id TEXT PRIMARY KEY,committed_at INTEGER NOT NULL) STRICT; PRAGMA user_version=152;`); err != nil {
 		return err
 	}
-	return s.verifyAccountSchema(ctx)
+	return s.migrateAccount153(ctx)
 }
 
 // RecordDeletion 在删除用户的同一事务中记录结果。
@@ -94,4 +94,14 @@ func (s *Store) DeletionCommitted(ctx context.Context, id string) (bool, error) 
 	var ok bool
 	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deletion_receipts WHERE attempt_id=?)", id).Scan(&ok)
 	return ok, err
+}
+
+// 旧的长期锁定从升级时起改为一小时冷却。保留失败次数，不重置已消费时间步。
+func (s *Store) migrateAccount153(ctx context.Context) error {
+	if _, err := s.exec.ExecContext(ctx, `ALTER TABLE login_totp ADD COLUMN cooldown_until INTEGER NOT NULL DEFAULT 0;
+ UPDATE login_totp SET cooldown_until=unixepoch()+3600 WHERE failed_attempts>=10;
+ PRAGMA user_version=153;`); err != nil {
+		return err
+	}
+	return s.verifyAccountSchema(ctx)
 }

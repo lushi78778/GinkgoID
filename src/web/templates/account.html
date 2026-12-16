@@ -40,7 +40,7 @@
   <section class="panel space-y-3" id="external">
     <h2 class="section-title">第三方登录</h2>
     {{if .Policy.Shared}}<p>共享账号不能绑定第三方账号。</p>
-    {{else if not .Policy.CanEditIdentity}}<p>账号保护期间无法使用或变更第三方登录。</p>
+    {{else if not .Policy.CanEditIdentity}}<p>账号保护期间可以使用已有第三方绑定登录，不能新增或解绑。</p>
     {{else if not (or .Providers .Links .FirstPassword)}}<p>本站尚未启用第三方登录。</p>
     {{else}}
     {{if .IsAdmin}}<p class="muted">请保留本地密码。平台授权后还需通行密钥或动态验证码。<a class="link" href="/account/login-methods">设置登录方式</a></p>{{end}}

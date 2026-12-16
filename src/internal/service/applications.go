@@ -256,6 +256,7 @@ func sameApplicationTXT(a, b model.ClientApplication) bool {
 
 // ApplicationAction 绑定申请人会话及其要操作的应用。
 type ApplicationAction struct {
+	Password          string
 	SessionCredential string
 	BrowserCredential string
 	ApplicationID     string
@@ -266,7 +267,7 @@ type ApplicationAction struct {
 // ManageCredentials 只允许申请人管理获批应用，明文密钥只随当次结果交付。
 func (s *ApplicationService) ManageCredentials(ctx context.Context, in ApplicationAction) (ClientCreated, error) {
 	// 按账号跨应用计数，轮换超限后仍允许暂停应用。领取时的 DNS 复核不重复计数。
-	_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, s.rt.nowUnix(), false)
+	sess, user, _, err := s.rt.verifyActiveSessionInTx(ctx, s.rt.root, in.SessionCredential, in.BrowserCredential, s.rt.nowUnix(), false)
 	if err != nil {
 		return ClientCreated{}, err
 	}
@@ -276,6 +277,21 @@ func (s *ApplicationService) ManageCredentials(ctx context.Context, in Applicati
 	}
 	if err := s.rt.checkRateLimit(ctx, bucket, strconv.FormatInt(user.ID, 10), limit, 60); err != nil {
 		return ClientCreated{}, err
+	}
+	// 昂贵的密码比较在写锁外完成，事务内重新验证会话版本与通行密钥时效。
+	if in.Action != "delete_draft" {
+		if err := s.rt.checkRateLimit(ctx, "developer-confirm", user.Subject, 6, 60); err != nil {
+			return ClientCreated{}, err
+		}
+		if in.Password != "" || !recentPasskey(sess, s.rt.nowUnix()) {
+			auth, err := s.rt.root.UserAuthByID(ctx, user.ID)
+			if err != nil {
+				return ClientCreated{}, err
+			}
+			if err := s.rt.comparePassword(ctx, auth.PasswordHash, in.Password); err != nil {
+				return ClientCreated{}, err
+			}
+		}
 	}
 	var proof model.ClientApplication
 	result, err := s.manageCredentials(ctx, in, &proof, nil)
@@ -293,12 +309,15 @@ func (s *ApplicationService) manageCredentials(ctx context.Context, in Applicati
 	var result ClientCreated
 	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
-		_, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
+		active, user, _, err := s.rt.verifyActiveSessionInTx(ctx, tx, in.SessionCredential, in.BrowserCredential, now, false)
 		if err != nil {
 			return err
 		}
 		if err := s.requireDeveloper(ctx, tx, user); err != nil {
 			return err
+		}
+		if in.Action != "delete_draft" && in.Password == "" && !recentPasskey(active, now) {
+			return ErrInvalidCredentials
 		}
 		app, err := tx.ClientApplicationByID(ctx, in.ApplicationID)
 		if errors.Is(err, dao.ErrNotFound) || (err == nil && app.ApplicantID != user.ID) {

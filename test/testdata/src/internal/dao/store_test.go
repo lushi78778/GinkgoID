@@ -409,7 +409,7 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 152 {
+	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 153 {
 		t.Fatal(version, err)
 	}
 	a, err := st.UserBySubject(ctx, "066001")
@@ -585,7 +585,7 @@ func TestProtectionAuditMigration151(t *testing.T) {
 			t.Fatal(err)
 		}
 		var ok bool
-		if err := st.exec.QueryRowContext(ctx, `SELECT (SELECT user_version FROM pragma_user_version)=152
+		if err := st.exec.QueryRowContext(ctx, `SELECT (SELECT user_version FROM pragma_user_version)=153
  AND NOT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name IN ('protected_at','protection_reason'))
  AND (SELECT count(*) FROM admin_audit_events)=3
  AND EXISTS(SELECT 1 FROM admin_audit_events WHERE target_subject='b' AND action='legacy-protection' AND reason='保留原因' AND created_at=3)

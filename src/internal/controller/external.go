@@ -86,7 +86,7 @@ func (h *Handler) showExternal(w http.ResponseWriter, in service.LoginInput, ste
 	if step.Tx != "" && !step.Binding {
 		policy = cspCrossRedirectInit
 	}
-	h.renderPage(w, 200, "external.html", policy, map[string]any{"PasskeyScript": step.Admin, "Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
+	h.renderPage(w, 200, "external.html", policy, map[string]any{"PasskeyScript": step.SecondFactor, "Title": "确认第三方账号", "Step": step, "CSRF": computeCSRF(in.BrowserCredential, "POST", "/auth/confirm", step.Handle)})
 }
 
 // ExternalCallback 固定平台路径，拒绝参数重复或授权取消。
@@ -107,7 +107,7 @@ func (h *Handler) ExternalCallback(w http.ResponseWriter, r *http.Request) {
 		h.externalError(w, err)
 		return
 	}
-	if step.Known && !step.Admin {
+	if step.Known && !step.SecondFactor {
 		in, err = h.externalInput(r, step.Tx)
 		if err != nil {
 			h.externalError(w, err)

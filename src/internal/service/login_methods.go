@@ -30,7 +30,7 @@ const (
 	loginMethodTTL    = 300
 	maxPasskeys       = 10
 	recoveryCodeCount = 8
-	totpMaxFailures   = 10
+	totpHourThreshold = 10
 )
 
 // ErrInvalidTOTPCode 表示设置挑战仍有效，但本次验证码未通过。
@@ -40,11 +40,11 @@ var totpEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // LoginMethodSettings 汇总账户页可见的登录方式、通行密钥状态和剩余恢复码数量。
 type LoginMethodSettings struct {
-	Admin         bool
-	CanAddPasskey bool
-	TOTP          bool
-	Passkeys      []LoginPasskeyView
-	RecoveryCount int
+	SecondFactorOnly bool
+	CanAddPasskey    bool
+	TOTP             bool
+	Passkeys         []LoginPasskeyView
+	RecoveryCount    int
 }
 
 // LoginPasskeyView 保留管理页面所需的通行密钥标识、创建时间及冻结状态。
@@ -78,7 +78,10 @@ func (s *AccountService) LoginMethods(ctx context.Context, session, browser stri
 		if err != nil {
 			return err
 		}
-		view.Admin = user.IsAdmin
+		view.SecondFactorOnly, err = requiresSecondFactor(ctx, tx, user)
+		if err != nil {
+			return err
+		}
 		_, err = tx.LoginTOTP(ctx, user.ID)
 		view.TOTP = err == nil
 		if err != nil && !errors.Is(err, dao.ErrNotFound) {
@@ -317,8 +320,12 @@ func (rt *sharedRuntime) consumeLoginChallenge(ctx context.Context, scope [32]by
 
 func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Store, user model.User, in LoginInput, passkeySession *webauthn.SessionData, now int64, externalVerified bool) (bool, error) {
 	if in.Method == "totp" {
-		// 管理员账号禁止使用无密码单因素 TOTP 直接登录。
-		if user.IsAdmin && !externalVerified {
+		// 事务内复核最新资格。特权账号的动态码只可用于平台身份确认。
+		elevated, err := requiresSecondFactor(ctx, tx, user)
+		if err != nil {
+			return false, err
+		}
+		if elevated && !externalVerified {
 			return false, ErrInvalidCredentials
 		}
 		row, err := tx.LoginTOTP(ctx, user.ID)
@@ -328,7 +335,7 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Stor
 		if err != nil {
 			return false, err
 		}
-		if row.FailedAttempts >= totpMaxFailures {
+		if row.CooldownUntil > now {
 			return false, ErrInvalidCredentials
 		}
 		secret, err := rt.openTOTP(user.PrivacySubject, row)
@@ -337,12 +344,12 @@ func (rt *sharedRuntime) checkAlternativeLogin(ctx context.Context, tx *dao.Stor
 		}
 		step, ok := matchingTOTPStep(secret, in.Code, now, row.LastStep)
 		if !ok {
-			if incErr := tx.IncrementLoginTOTPFailure(ctx, user.ID, totpMaxFailures); incErr != nil {
+			if incErr := tx.IncrementLoginTOTPFailure(ctx, user.ID, now, totpCooldown(now, row.FailedAttempts+1)); incErr != nil {
 				return false, incErr
 			}
 			return true, ErrInvalidCredentials
 		}
-		if err := tx.UseLoginTOTPStep(ctx, user.ID, step, totpMaxFailures); errors.Is(err, dao.ErrNotFound) {
+		if err := tx.UseLoginTOTPStep(ctx, user.ID, step, now); errors.Is(err, dao.ErrNotFound) {
 			return false, ErrInvalidCredentials
 		} else if err != nil {
 			return false, err
@@ -450,4 +457,18 @@ func totpCode(secret []byte, step int64) string {
 	offset := sum[len(sum)-1] & 0x0f
 	value := (binary.BigEndian.Uint32(sum[offset:]) & 0x7fffffff) % 1000000
 	return fmt.Sprintf("%06d", value)
+}
+
+// 冷却期间拒绝尝试且不延长截止时间。其他登录方式仍然可用。
+func totpCooldown(now int64, failures int) int64 {
+	switch {
+	case failures >= 15:
+		return now + 6*3600
+	case failures >= totpHourThreshold:
+		return now + 3600
+	case failures >= 5:
+		return now + 900
+	default:
+		return 0
+	}
 }

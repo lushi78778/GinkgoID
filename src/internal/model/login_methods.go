@@ -8,6 +8,7 @@ type LoginTOTP struct {
 	Secret         []byte
 	LastStep       int64
 	FailedAttempts int
+	CooldownUntil  int64
 }
 
 // LoginPasskey 保存通行密钥对应的公钥凭据、登记时间及可选的克隆冻结时间。

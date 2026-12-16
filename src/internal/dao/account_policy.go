@@ -46,6 +46,11 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 	case 151:
 		return s.migrateAccount152(ctx)
 	case 152:
+		return s.migrateAccount153(ctx)
+	case 153:
+		if _, err := s.exec.ExecContext(ctx, "SELECT cooldown_until FROM login_totp LIMIT 0"); err != nil {
+			return err
+		}
 		if _, err := s.exec.ExecContext(ctx, "SELECT attempt_id,committed_at FROM deletion_receipts LIMIT 0"); err != nil {
 			return err
 		}

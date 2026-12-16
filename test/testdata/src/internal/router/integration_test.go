@@ -726,7 +726,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	})
 
 	t.Run("verified registration and application review", func(t *testing.T) {
-		verifyApplicationLifecycle(t, doReq, jar, dnsRecords, func() string {
+		verifyApplicationLifecycle(t, doReq, jar, func() { now = now.Add(time.Minute) }, dnsRecords, func() string {
 			mailMu.Lock()
 			defer mailMu.Unlock()
 			code := regexp.MustCompile(`验证码：(\d{8})`).FindStringSubmatch(lastMail.Body)

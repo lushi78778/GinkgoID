@@ -17,7 +17,7 @@ import (
 // ExternalStep 只向页面传递确认所需信息，平台 ID 和已验证地址以服务端挑战为准。
 type ExternalStep struct {
 	Provider, Login, Email, Handle, Tx, Challenge string
-	Binding, Known, Admin                         bool
+	Binding, Known, Admin, SecondFactor           bool
 }
 
 func (s *AccountService) externalKeys(in LoginInput, provider, handle string) ([32]byte, [32]byte) {
@@ -61,6 +61,10 @@ func (s *AccountService) issueExternal(ctx context.Context, in LoginInput, previ
 		if err == nil {
 			step.Known = true
 			step.Admin, f.Admin = owner.IsAdmin, owner.IsAdmin
+			step.SecondFactor, err = requiresSecondFactor(ctx, s.rt.root, owner)
+			if err != nil {
+				return step, err
+			}
 			f.Owner = owner.Subject
 			uid = &owner.ID
 		} else if !errors.Is(err, dao.ErrNotFound) {
@@ -168,7 +172,11 @@ func (s *AccountService) FinishExternal(ctx context.Context, in LoginInput, q Ex
 	}
 	in.Username = u.Username
 	in.Method = f.Provider
-	if u.IsAdmin {
+	second, err := requiresSecondFactor(ctx, rt.root, u)
+	if err != nil {
+		return empty, err
+	}
+	if second {
 		if !f.Known || (q.Method != "totp" && q.Method != "passkey") {
 			return empty, ErrInvalidCredentials
 		}

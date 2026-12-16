@@ -141,8 +141,16 @@ func TestPasswordlessTOTPAndRecovery(t *testing.T) {
 		t.Fatalf("concurrent TOTP logins succeeded %d times", successes)
 	}
 
-	// 连续 10 次错误动态码必须锁定 TOTP 直登，密码登录后解锁。
-	for i := range totpMaxFailures {
+	// 已认证开发者不能凭单个正确动态码建立会话。
+	env.execTestSQL(t, "INSERT INTO developer_profiles(user_id,kind,name,contact_name,homepage,purpose,status,submitted_at,reviewed_at) SELECT id,'individual','a','a','https://example.org','test','approved',1,1 FROM users WHERE username='alice'")
+	env.clock.Advance(16 * time.Minute)
+	in.Code = totpCode(aliceSecret, env.clock.Now().Unix()/30)
+	if _, err := accounts.Login(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal("开发者动态码直登", err)
+	}
+	env.execTestSQL(t, "DELETE FROM developer_profiles")
+	// 连续 10 次错误动态码进入一小时冷却，密码登录提前解锁。
+	for i := range totpHourThreshold {
 		env.clock.Advance(16 * time.Minute)
 		bad := LoginInput{Method: "totp", Username: "alice", Code: "000000", BrowserCredential: other.NewCredential, RateLimitKey: "alice-lock"}
 		if bad.Code == totpCode(aliceSecret, env.clock.Now().Unix()/30) {
@@ -435,4 +443,12 @@ func passkeyTestResponse(t *testing.T, id []byte, response map[string][]byte) st
 		t.Fatal(err)
 	}
 	return string(payload)
+}
+
+func TestTOTPCooldown(t *testing.T) {
+	for n, w := range map[int]int64{4: 0, 5: 1000, 9: 1000, 10: 3700, 14: 3700, 15: 21700, 16: 21700} {
+		if got := totpCooldown(100, n); got != w {
+			t.Fatal(n, got, w)
+		}
+	}
 }

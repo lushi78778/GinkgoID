@@ -754,3 +754,19 @@ func TestMissingTransferBlocksStartup(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestAppCredentialsRequireProof(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, false, false)
+	session, browser, _ := env.setupVerifiedAdminAndRP(t)
+	for _, action := range []string{"claim", "rotate", "delete", "update_paths"} {
+		in := ApplicationAction{SessionCredential: session, BrowserCredential: browser, Action: action, ApplicationID: "missing"}
+		if _, err := env.svcs.Application.ManageCredentials(ctx, in); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal(action, err)
+		}
+	}
+	in := ApplicationAction{SessionCredential: session, BrowserCredential: browser, Password: "owner-password-123", Action: "rotate", ApplicationID: "missing"}
+	if _, err := env.svcs.Application.ManageCredentials(ctx, in); !errors.Is(err, ErrApplicationNotFound) {
+		t.Fatal(err)
+	}
+}

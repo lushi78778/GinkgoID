@@ -139,6 +139,16 @@ func TestExternalLifecycle(t *testing.T) {
 	if err != nil || !first || len(links) != 1 {
 		t.Fatal("绑定结果", err)
 	}
+	e.execTestSQL(t, "UPDATE users SET policy_id='protected' WHERE username='someone'")
+	res, err = finish(next("github", false), "")
+	in.CurrentSession = res.NewCredential
+	if err != nil {
+		t.Fatal("保护账号应能用已绑定身份登录", err)
+	}
+	if _, err := a.SendFirstPassword(ctx, in); err == nil {
+		t.Fatal("保护账号不得改密")
+	}
+	e.execTestSQL(t, "UPDATE users SET policy_id='standard' WHERE username='someone'")
 	const password = "first-password-123"
 	if err := a.UnbindExternal(ctx, in, "github", 123, password); err == nil {
 		t.Fatal("无密码解绑")

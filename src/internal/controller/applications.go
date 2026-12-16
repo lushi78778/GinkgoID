@@ -160,7 +160,7 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 	}
 	created, err := h.cfg.Services.Application.ManageCredentials(r.Context(), service.ApplicationAction{
 		SessionCredential: session, BrowserCredential: browser, ApplicationID: id,
-		Action: form["action"], RedirectPaths: splitLines(form["redirect_paths"]),
+		Password: form["password"], Action: form["action"], RedirectPaths: splitLines(form["redirect_paths"]),
 	})
 	if err != nil {
 		h.writeApplicationError(w, err)
@@ -244,6 +244,8 @@ func (h *Handler) applicationForm(w http.ResponseWriter, r *http.Request, sessio
 
 func (h *Handler) writeApplicationError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrInvalidCredentials):
+		h.renderLocalError(w, 403, "verification_required", "请确认当前密码，或使用通行密钥重新登录后再操作")
 	case errors.Is(err, service.ErrApplicationNotFound):
 		h.renderLocalError(w, http.StatusNotFound, "not_found", "应用申请不存在")
 	case errors.Is(err, service.ErrApplicationState), errors.Is(err, service.ErrClientDisabled):

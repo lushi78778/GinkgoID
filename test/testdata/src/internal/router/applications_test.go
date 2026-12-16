@@ -14,7 +14,7 @@ import (
 
 func verifyApplicationLifecycle(t *testing.T,
 	do func(*http.Request, cookieJar) *httptest.ResponseRecorder, admin cookieJar,
-	dnsRecords map[string][]string, latestCode func() string, backdateDNS func(string)) {
+	advance func(), dnsRecords map[string][]string, latestCode func() string, backdateDNS func(string)) {
 	t.Helper()
 	const issuer = "https://id.example.org"
 	const password = "registrant-password-123"
@@ -125,6 +125,10 @@ func verifyApplicationLifecycle(t *testing.T,
 	expect(post(developerPath, reviewForm, admin), http.StatusSeeOther)
 	expect(post(developerPath, reviewForm, admin), http.StatusConflict)
 
+	expect(post("/login", url.Values{
+		"username": {"siteowner"}, "password": {password}, "csrf": {formCSRF(get("/login", owner), "/login")},
+	}, owner), http.StatusSeeOther)
+
 	form := url.Values{
 		"name": {"Calendar"}, "domain": {domain}, "responsible_name": {"Test Owner"},
 		"icp_record_number": {"示例备案 1"}, "psb_record_number": {"示例联网 1"},
@@ -147,7 +151,7 @@ func verifyApplicationLifecycle(t *testing.T,
 	id := match[1]
 	actionPath := "/account/apps/" + id
 	ownerCSRF := formCSRF(myApps, actionPath)
-	credentials := url.Values{"csrf": {ownerCSRF}, "action": {"claim"}}
+	credentials := url.Values{"password": {password}, "csrf": {ownerCSRF}, "action": {"claim"}}
 	expect(post(actionPath, credentials, owner), http.StatusConflict)
 	if strings.Contains(get("/admin/applications", admin).Body.String(), "Calendar") {
 		t.Fatal("未通过域名验证的申请进入了审核队列")
@@ -191,6 +195,7 @@ func verifyApplicationLifecycle(t *testing.T,
 	if !strings.Contains(redirect.Header().Get("Location"), "error=invalid_scope") {
 		t.Fatal("应用接受了超出核准范围的申请")
 	}
+	advance()
 	credentials.Set("action", "rotate")
 	rotated := post(actionPath, credentials, owner)
 	expect(rotated, http.StatusSeeOther)
@@ -200,6 +205,7 @@ func verifyApplicationLifecycle(t *testing.T,
 		expect(post(actionPath, credentials, owner), http.StatusSeeOther)
 	}
 	expect(post(actionPath, credentials, owner), http.StatusTooManyRequests)
+	advance()
 	credentials.Set("action", "update_paths")
 	credentials.Set("redirect_paths", "https://other.example.org/callback")
 	expect(post(actionPath, credentials, owner), http.StatusBadRequest)
@@ -236,6 +242,7 @@ func verifyApplicationLifecycle(t *testing.T,
 	expect(post(adminPath, adminAction, admin), http.StatusSeeOther)
 	expect(get("/authorize?"+auth.Encode(), owner), http.StatusSeeOther)
 
+	advance()
 	credentials.Set("action", "delete")
 	expect(post(actionPath, credentials, owner), http.StatusSeeOther)
 	expect(get(adminPath, admin), http.StatusNotFound)

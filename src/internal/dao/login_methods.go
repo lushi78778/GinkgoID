@@ -14,8 +14,8 @@ import (
 // LoginTOTP 读取指定账号的动态验证码配置。
 func (s *Store) LoginTOTP(ctx context.Context, userID int64) (model.LoginTOTP, error) {
 	var row model.LoginTOTP
-	err := s.exec.QueryRowContext(ctx, `SELECT key_version, secret, last_step, failed_attempts FROM login_totp WHERE user_id = ?`, userID).
-		Scan(&row.KeyVersion, &row.Secret, &row.LastStep, &row.FailedAttempts)
+	err := s.exec.QueryRowContext(ctx, `SELECT key_version, secret, last_step, failed_attempts,cooldown_until FROM login_totp WHERE user_id = ?`, userID).
+		Scan(&row.KeyVersion, &row.Secret, &row.LastStep, &row.FailedAttempts, &row.CooldownUntil)
 	return row, loginMethodNotFound(err)
 }
 
@@ -27,25 +27,23 @@ func (s *Store) InsertLoginTOTP(ctx context.Context, userID int64, row model.Log
 }
 
 // UseLoginTOTPStep 仅接受比已消费时间格更新且未锁定的验证码，并在成功时清零连续失败次数。
-func (s *Store) UseLoginTOTPStep(ctx context.Context, userID, step int64, maxFailures int) error {
+func (s *Store) UseLoginTOTPStep(ctx context.Context, userID, step int64, now int64) error {
 	result, err := s.exec.ExecContext(ctx,
-		`UPDATE login_totp SET last_step = ?, failed_attempts = 0 WHERE user_id = ? AND last_step < ? AND failed_attempts < ?`,
-		step, userID, step, maxFailures)
+		`UPDATE login_totp SET last_step = ?, failed_attempts = 0,cooldown_until=0 WHERE user_id = ? AND last_step < ? AND cooldown_until<=?`,
+		step, userID, step, now)
 	return loginMethodChanged(result, err)
 }
 
 // IncrementLoginTOTPFailure 累加指定账号的动态验证码连续失败次数。
-func (s *Store) IncrementLoginTOTPFailure(ctx context.Context, userID int64, maxFailures int) error {
-	_, err := s.exec.ExecContext(ctx,
-		`UPDATE login_totp SET failed_attempts = failed_attempts + 1 WHERE user_id = ? AND failed_attempts < ?`,
-		userID, maxFailures)
-	return err
+func (s *Store) IncrementLoginTOTPFailure(ctx context.Context, userID, now, until int64) error {
+	res, err := s.exec.ExecContext(ctx, `UPDATE login_totp SET failed_attempts=min(failed_attempts+1,15), cooldown_until=? WHERE user_id=? AND cooldown_until<=?`, until, userID, now)
+	return loginMethodChanged(res, err)
 }
 
 // ResetLoginTOTPFailures 在密码登录成功后解除动态验证码的连续失败锁定。
 func (s *Store) ResetLoginTOTPFailures(ctx context.Context, userID int64) error {
 	_, err := s.exec.ExecContext(ctx,
-		`UPDATE login_totp SET failed_attempts = 0 WHERE user_id = ? AND failed_attempts > 0`,
+		`UPDATE login_totp SET failed_attempts = 0,cooldown_until=0 WHERE user_id = ? AND failed_attempts > 0`,
 		userID)
 	return err
 }

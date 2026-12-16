@@ -302,12 +302,17 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 				return ErrInvalidCredentials
 			}
 		}
+		second := false
 		if external != nil {
-			if fresh.IsAdmin != user.IsAdmin || !fresh.Policy.CanEditIdentity() || fresh.Subject != user.Subject {
+			second, err = requiresSecondFactor(ctx, tx, fresh)
+			if err != nil {
+				return err
+			}
+			if fresh.IsAdmin != user.IsAdmin || !fresh.Policy.Personal() || fresh.Subject != user.Subject {
 				return ErrForbidden
 			}
-			// 平台身份不能单独建立管理员会话。先复核绑定，再消费本站第二因素。
-			if fresh.IsAdmin {
+			// 平台身份不能单独建立特权会话。先复核绑定，再消费本站第二因素。
+			if second {
 				if len(fresh.PasswordHash) == 0 || (in.Method != "totp" && in.Method != "passkey") {
 					return ErrInvalidCredentials
 				}
@@ -317,7 +322,7 @@ func (s *AccountService) login(ctx context.Context, in LoginInput, external *mod
 				}
 			}
 		}
-		if !passwordLogin && (external == nil || fresh.IsAdmin) {
+		if !passwordLogin && (external == nil || second) {
 			commitReject, altErr := s.rt.checkAlternativeLogin(ctx, tx, fresh, in, passkeySession, now, external != nil)
 			if altErr != nil {
 				if commitReject {

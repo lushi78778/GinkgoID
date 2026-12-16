@@ -12,8 +12,8 @@
   {{else}}
   {{with .Step}}
   <p>{{if eq .Provider "github"}}GitHub{{else}}Gitee{{end}} · {{.Login}}</p>
-  {{if .Admin}}
-  <h2 class="section-title">管理员二次验证</h2>
+  {{if .SecondFactor}}
+  <h2 class="section-title">{{if .Admin}}管理员{{else}}开发者{{end}}二次验证</h2>
   <p>平台授权已完成。请在 5 分钟内使用本站已设置的通行密钥或动态验证码。尚未设置时，请返回登录，使用本地密码登录后再设置。</p>
   <form class="space-y-3" action="/auth/confirm" method="post" data-passkey="login">
     {{template "csrf_field" $.CSRF}}
@@ -33,7 +33,7 @@
     <input type="hidden" name="provider" value="{{.Provider}}">
     <input type="hidden" name="handle" value="{{.Handle}}">
     <input type="hidden" name="tx" value="{{.Tx}}">
-    {{if .Admin}}
+    {{if .SecondFactor}}
       <input type="hidden" name="method" value="totp">
       <label class="field">验证器中的 6 位动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
       <button class="btn btn-secondary">验证并登录</button>
