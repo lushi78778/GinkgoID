@@ -9,15 +9,12 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -450,13 +447,7 @@ func matchingTOTPStep(secret []byte, code string, now, lastStep int64) (int64, b
 }
 
 func totpCode(secret []byte, step int64) string {
-	counter := binary.BigEndian.AppendUint64(nil, uint64(step))
-	mac := hmac.New(sha1.New, secret)
-	_, _ = mac.Write(counter)
-	sum := mac.Sum(nil)
-	offset := sum[len(sum)-1] & 0x0f
-	value := (binary.BigEndian.Uint32(sum[offset:]) & 0x7fffffff) % 1000000
-	return fmt.Sprintf("%06d", value)
+	return model.TOTPCode(secret, step)
 }
 
 // 冷却期间拒绝尝试且不延长截止时间。其他登录方式仍然可用。

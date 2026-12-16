@@ -65,7 +65,7 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 			return err
 		}
 		var required, admin bool
-		err := tx.QueryRow(ctx, `SELECT p.require_mfa, EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+		err := tx.QueryRow(ctx, `SELECT (p.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
  FROM users u JOIN account_policies p ON p.user_id=u.id JOIN user_emails e ON e.user_id=u.id
  WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?`, id, version, name).Scan(&required, &admin)
 		if storage.IsNoRows(err) {

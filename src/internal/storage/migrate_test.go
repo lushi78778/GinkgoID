@@ -24,7 +24,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 3 || len(plan.Pending) != 3 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 4 || len(plan.Pending) != 4 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -35,7 +35,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 3 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 4 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -55,7 +55,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 3 || baseline != 1 {
+		if rows != 4 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -319,7 +319,7 @@ func TestMigrationFailureLeavesRecoverableState(t *testing.T) {
 		}
 		// 使用高于当前内嵌最新版本的编号，模拟未来迁移执行到一半失败。
 		broken := Migration{
-			Version:  4,
+			Version:  5,
 			Name:     "broken",
 			Checksum: strings.Repeat("b", 64),
 			SQL:      "CREATE TABLE probe_migrate (id INTEGER PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);",
@@ -350,7 +350,7 @@ func TestMigrationFailureLeavesRecoverableState(t *testing.T) {
 			t.Fatalf("MySQL 已执行的 DDL 应保留: has=%v err=%v", has, err)
 		}
 		plan, err := Plan(ctx, st)
-		if err != nil || len(plan.Interrupted) != 1 || plan.Interrupted[0] != 4 {
+		if err != nil || len(plan.Interrupted) != 1 || plan.Interrupted[0] != 5 {
 			t.Fatalf("MySQL 应保留 running 记录: %+v err=%v", plan.Interrupted, err)
 		}
 		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "未完成") {
@@ -360,7 +360,7 @@ func TestMigrationFailureLeavesRecoverableState(t *testing.T) {
 		if _, err := st.Exec(ctx, `DROP TABLE probe_migrate`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 4`); err != nil {
+		if _, err := st.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 5`); err != nil {
 			t.Fatal(err)
 		}
 		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err != nil {

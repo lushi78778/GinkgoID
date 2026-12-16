@@ -1,0 +1,349 @@
+package identity
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+// MFA 使用站点独立的 32 字节密钥，登记包与正式因素通过附加数据隔离。
+type MFA struct{ box cipher.AEAD }
+
+// NewMFA 初始化登记和验证共用的密封器，调用方负责提供独立、持久的站点密钥。
+func NewMFA(key []byte) (*MFA, error) {
+	if len(key) != 32 {
+		return nil, ErrInvalidInput
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	box, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
+	return &MFA{box}, nil
+}
+
+// Enrollment 仅在登记时展示一次。确认页只需回传密封包和用户输入的两种码。
+type Enrollment struct {
+	Secret string    `json:"-"`
+	Codes  [8]string `json:"-"`
+	Packet string    `json:"-"`
+}
+
+func (Enrollment) String() string   { return "<redacted>" }
+func (Enrollment) GoString() string { return "<redacted>" }
+
+type factorProof struct {
+	id, version, issued int64
+	token, browser      [32]byte
+	admin, first        bool
+}
+
+func proof(ctx context.Context, s *storage.Store, token, browser string, now int64) (factorProof, error) {
+	p := factorProof{token: digestKey(token), browser: digestKey(browser)}
+	if len(token) != 43 || len(browser) != 43 {
+		return p, ErrInvalidCredentials
+	}
+	err := s.QueryRow(ctx, `SELECT c.user_id,c.security_version,c.issued_at,c.purpose='first',
+ EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+ FROM login_credentials c JOIN users u ON u.id=c.user_id
+ WHERE c.token_hash=? AND c.browser_hash=? AND c.issued_at<=? AND c.expires_at>?
+ AND u.status='active' AND c.security_version=u.security_version`, p.token[:], p.browser[:], now, now).Scan(&p.id, &p.version, &p.issued, &p.first, &p.admin)
+	if storage.IsNoRows(err) {
+		return p, ErrInvalidCredentials
+	}
+	if err != nil {
+		return p, storage.Classify(err)
+	}
+	return p, nil
+}
+
+// 先在读池过滤无效凭据，锁定用户后重新核对。失败预算需要单独提交，业务拒绝不能回滚计数。
+func withProof(ctx context.Context, s *storage.Store, token, browser string, now int64, fn func(*storage.Store, factorProof) error) error {
+	pre, err := proof(ctx, s, token, browser, now)
+	if err != nil {
+		return err
+	}
+	return s.WithTx(ctx, func(tx *storage.Store) error {
+		if err := tx.LockUser(ctx, pre.id); err != nil {
+			return err
+		}
+		p, err := proof(ctx, tx, token, browser, now)
+		if err != nil {
+			return err
+		}
+		if p.id != pre.id {
+			return ErrInvalidCredentials
+		}
+		return fn(tx, p)
+	})
+}
+
+func (p factorProof) canEnroll(ctx context.Context, s *storage.Store, now int64) error {
+	if now-p.issued >= 300 {
+		return ErrInvalidCredentials
+	}
+	var recovery []byte
+	err := s.QueryRow(ctx, "SELECT recovery_hash FROM login_totp WHERE user_id=?", p.id).Scan(&recovery)
+	if storage.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return storage.Classify(err)
+	}
+	if p.admin || !p.first || !hmac.Equal(recovery, p.token[:]) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+var factorEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+func (p factorProof) setupAAD() []byte { return append([]byte("setup:"), p.token[:]...) }
+func (p factorProof) secretAAD() []byte {
+	return binary.BigEndian.AppendUint64([]byte("totp:"), uint64(p.id))
+}
+
+// BeginEnrollment 不改变已有登录状态。密封包只能由当前浏览器的同一份近期凭据确认。
+func (m *MFA) BeginEnrollment(ctx context.Context, s *storage.Store, token, browser string, now int64) (Enrollment, error) {
+	p, err := proof(ctx, s, token, browser, now)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	if err := p.canEnroll(ctx, s, now); err != nil {
+		return Enrollment{}, err
+	}
+	var out Enrollment
+	raw := make([]byte, 20+16*len(out.Codes))
+	rand.Read(raw)
+	out.Secret = factorEncoding.EncodeToString(raw[:20])
+	for i := range out.Codes {
+		out.Codes[i] = factorEncoding.EncodeToString(raw[20+i*16 : 36+i*16])
+	}
+	out.Packet = base64.RawURLEncoding.EncodeToString(m.box.Seal(nil, nil, raw, p.setupAAD()))
+	return out, nil
+}
+
+func matchStep(secret []byte, code string, now, last int64) int64 {
+	if len(code) != 6 {
+		return -1
+	}
+	for _, delta := range []int64{0, -1, 1} {
+		step := now/30 + delta
+		if step > last && subtle.ConstantTimeCompare([]byte(model.TOTPCode(secret, step)), []byte(code)) == 1 {
+			return step
+		}
+	}
+	return -1
+}
+
+// Activate 同时确认动态码和一枚已保存的恢复码。确认用恢复码不计入可用库存。
+func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64) error {
+	if len(packet) > 256 || len(saved) != 26 {
+		return ErrInvalidCode
+	}
+	data, err := base64.RawURLEncoding.DecodeString(packet)
+	if err != nil {
+		return ErrInvalidCode
+	}
+	var rejected bool
+	err = withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+		if err := p.canEnroll(ctx, tx, now); err != nil {
+			return err
+		}
+		raw, err := m.box.Open(nil, nil, data, p.setupAAD())
+		if err != nil || len(raw) != 148 {
+			return ErrInvalidCode
+		}
+		if err := reserveBudget(ctx, tx, "mfa-setup", p.token, 5, 300, now); err != nil {
+			return err
+		}
+		step := matchStep(raw[:20], code, now, -1)
+		var hashes [8][32]byte
+		confirmed := -1
+		for i := range hashes {
+			text := factorEncoding.EncodeToString(raw[20+i*16 : 36+i*16])
+			hashes[i] = digestKey(text)
+			if hmac.Equal([]byte(text), []byte(saved)) {
+				confirmed = i
+			}
+		}
+		if step < 0 || confirmed < 0 {
+			rejected = true
+			return nil
+		}
+		if err := consumeProof(ctx, tx, p); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM login_totp WHERE user_id=?", p.id); err != nil {
+			return err
+		}
+		sealed := m.box.Seal(nil, nil, raw[:20], p.secretAAD())
+		if _, err := tx.Exec(ctx, "INSERT INTO login_totp(user_id,sealed_secret,last_step,failures,retry_at) VALUES(?,?,?,0,0)", p.id, sealed, step); err != nil {
+			return err
+		}
+		for i, h := range hashes {
+			if i == confirmed {
+				continue
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO login_recovery_codes(user_id,code_hash) VALUES(?,?)", p.id, h[:]); err != nil {
+				return err
+			}
+		}
+		return bumpSecurityVersion(ctx, tx, p.id)
+	})
+	if err == nil && rejected {
+		return ErrInvalidCode
+	}
+	return err
+}
+func consumeProof(ctx context.Context, tx *storage.Store, p factorProof) error {
+	res, err := tx.Exec(ctx, "DELETE FROM login_credentials WHERE token_hash=? AND user_id=?", p.token[:], p.id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// VerifyTOTP 只升级未消费的首验凭据。水位、首验核销和正式会话签发同事务提交。
+func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, code string, now int64) (LoginResult, error) {
+	var out LoginResult
+	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+		if !p.first {
+			return ErrInvalidCredentials
+		}
+		var sealed []byte
+		var last, retry int64
+		var failures int
+		err := tx.QueryRow(ctx, "SELECT sealed_secret,last_step,failures,retry_at FROM login_totp WHERE user_id=? AND recovery_hash IS NULL", p.id).Scan(&sealed, &last, &failures, &retry)
+		if storage.IsNoRows(err) {
+			return ErrInvalidCredentials
+		}
+		if err != nil {
+			return storage.Classify(err)
+		}
+		if now < retry {
+			return &BudgetExceededError{Bucket: "totp", RetryAfter: retry - now}
+		}
+		secret, err := m.box.Open(nil, nil, sealed, p.secretAAD())
+		if err != nil {
+			return err
+		}
+		step := matchStep(secret, code, now, last)
+		if step < 0 {
+			failures++
+			var wait int64
+			switch {
+			case failures >= 15:
+				wait = 21600
+			case failures >= 10:
+				wait = 3600
+			case failures >= 5:
+				wait = 900
+			}
+			_, err := tx.Exec(ctx, "UPDATE login_totp SET failures=?,retry_at=? WHERE user_id=?", failures, now+wait, p.id)
+			return err
+		}
+		if err := consumeProof(ctx, tx, p); err != nil {
+			return err
+		}
+		res, err := tx.Exec(ctx, "UPDATE login_totp SET last_step=?,failures=0,retry_at=0 WHERE user_id=? AND last_step<? AND recovery_hash IS NULL", step, p.id, step)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrInvalidCode
+		}
+		ttl := int64(30 * 86400)
+		if p.admin {
+			ttl = 8 * 3600
+		}
+		out = LoginResult{Token: NewBrowserToken(), ExpiresAt: now + ttl}
+		th := digestKey(out.Token)
+		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,'session',?,?)`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)
+		return err
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if out.Token == "" {
+		return LoginResult{}, ErrInvalidCode
+	}
+	return out, nil
+}
+
+// Recover 仅签发受限的重新登记凭据。管理员需要独立复核，本入口不得核销其恢复码。
+func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, code string, now int64) (LoginResult, error) {
+	if len(code) != 26 {
+		return LoginResult{}, ErrInvalidCode
+	}
+	var out LoginResult
+	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+		if !p.first || p.admin {
+			return ErrForbidden
+		}
+		// 恢复凭据只能用于重新登记，不能再核销其他恢复码来延长有效期。
+		var recovering bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash=?)", p.id, p.token[:]).Scan(&recovering); err != nil {
+			return storage.Classify(err)
+		}
+		if recovering {
+			return ErrForbidden
+		}
+		if err := reserveBudget(ctx, tx, "mfa-recovery", p.token, 5, 600, now); err != nil {
+			return err
+		}
+		hash := digestKey(code)
+		res, err := tx.Exec(ctx, "DELETE FROM login_recovery_codes WHERE user_id=? AND code_hash=?", p.id, hash[:])
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		if err := consumeProof(ctx, tx, p); err != nil {
+			return err
+		}
+		if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
+			return err
+		}
+		out = LoginResult{Token: NewBrowserToken(), FirstOnly: true, ExpiresAt: now + 300}
+		th := digestKey(out.Token)
+		// 保留因素记录阻止密码降级；旧设备密钥立即清除。中断后可以用另一枚恢复码重试。
+		if _, err := tx.Exec(ctx, "UPDATE login_totp SET recovery_hash=?,sealed_secret=? WHERE user_id=?", th[:], []byte{}, p.id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,'first',?,?)`, th[:], p.browser[:], p.id, p.version+1, now, out.ExpiresAt)
+		return err
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if out.Token == "" {
+		return LoginResult{}, ErrInvalidCode
+	}
+	return out, nil
+}
