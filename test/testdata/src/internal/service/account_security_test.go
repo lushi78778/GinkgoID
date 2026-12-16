@@ -735,3 +735,22 @@ func TestOccupiedChallengeNeverRedeemable(t *testing.T) {
 		t.Fatal("占位挑战可核销", err)
 	}
 }
+
+func TestMissingTransferBlocksStartup(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	e.setupVerifiedAdminAndRP(t)
+	rt := e.svcs.Account.rt
+	v, m := rt.journalSubjectMAC("099998")
+	_, n := rt.journalSubjectMAC("099999")
+	j := rt.opts.Journal
+	if err := j.Append(ctx, model.PrivacyJournalEntry{ActionID: "unresolved", Status: "pending", Action: "admin_transfer", SubjectMAC: m, TransferTarget: n, PolicyRevision: 1, TargetRevision: 1, KeyVersion: v, OccurredAt: rt.nowUnix()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svcs.Maintenance.RunStartupChecks(ctx); err == nil {
+		t.Fatal("未阻止异常交接")
+	}
+	if rows, err := j.Pending(ctx); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+}

@@ -114,14 +114,28 @@ func TestRestoreBackupReplaysPrivacyActions(t *testing.T) {
 	}
 	subVer, subMAC := account.rt.journalSubjectMAC(pendingSub)
 	nameVer, nameMAC := account.rt.usernameMACActive("pending")
-	if err := journal.Append(ctx, model.PrivacyJournalEntry{
+	intent := model.PrivacyJournalEntry{
 		ActionID: "user_delete:pending", Action: "user_delete", Status: "pending",
 		KeyVersion: subVer, SubjectMAC: subMAC, RequestID: "pending",
 		UsernameKeyVersion: nameVer, UsernameMAC: hex.EncodeToString(nameMAC[:]), OccurredAt: env.clock.Now().Unix(),
-	}); err != nil {
+	}
+	if err := journal.Append(ctx, intent); err != nil {
 		t.Fatal(err)
 	}
-
+	if err := env.svcs.Maintenance.RunStartupChecks(ctx); err == nil {
+		t.Fatal("启动误处理未知删除")
+	}
+	if err := env.svcs.Maintenance.RestoreBackup(ctx); err == nil {
+		t.Fatal("恢复误处理未知删除")
+	}
+	if _, err := env.st.UserBySubject(ctx, pendingSub); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟从独立日志补齐已提交的终态后再恢复两份旧快照。
+	intent.Status = "completed"
+	if err := journal.Append(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, path, credential, email string
 	}{
@@ -223,5 +237,43 @@ func TestRestoreQuarantinesStaleAccountPolicy(t *testing.T) {
 		if err != nil || u.DisabledAt == nil || !u.AccountProtected() || u.PolicyRevision != 1 {
 			t.Fatal("恢复旧快照未隔离过期账号策略", err)
 		}
+	}
+}
+
+func TestDeletionReceiptRecovery(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	e.setupVerifiedAdminAndRP(t)
+	a := e.svcs.Account
+	sub, err := a.CreateUser(ctx, CreateUserInput{Username: "eraseme", Password: "visitor-password-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := DeleteUserInput{Subject: sub, RequestID: "retry"}
+	e.execTestSQL(t, "CREATE TRIGGER receipt_failure BEFORE INSERT ON deletion_receipts BEGIN SELECT RAISE(ABORT,'rollback'); END")
+	if err := a.DeleteUser(ctx, op); err == nil {
+		t.Fatal("未回滚")
+	}
+	e.execTestSQL(t, "DROP TRIGGER receipt_failure")
+	if err := e.svcs.Maintenance.replayPendingJournal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UserBySubject(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	j := a.rt.opts.Journal
+	a.rt.opts.Journal = failingJournal{JournalPort: j, status: "completed", err: errors.New("断电")}
+	if err := a.DeleteUser(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	a.rt.opts.Journal = j
+	if rows, err := j.Pending(ctx); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	if err := e.svcs.Maintenance.replayPendingJournal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := j.Pending(ctx); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
 	}
 }

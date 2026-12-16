@@ -336,8 +336,11 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 		}
 		return tx.SetClosure(ctx, u, id, entry.ClosureDue, entry.PolicyRevision)
 	case "admin_transfer":
-		_, err := checkTransferRoles(ctx, tx, entry, idx)
-		return err
+		missing, err := checkTransferRoles(ctx, tx, entry, idx)
+		if err != nil || !missing {
+			return err
+		}
+		return s.verifyDeletedParticipants(ctx, entry, idx)
 	case "account_policy":
 		// 正常启动不将未提交的管理请求当成已生效。隔离恢复不能从旧库推断最新策略，先停用再复核。
 		if entry.PolicyRevision < 1 {
@@ -376,6 +379,17 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 		return revokeUserCredentialsInTx(ctx, tx, userID, now)
 
 	case "user_delete":
+		// 待办本身不表示用户同意已提交。旧快照也不能把待办升级为永久删除。
+		if entry.Status == "pending" {
+			ok, err := tx.DeletionCommitted(ctx, entry.ActionID)
+			if err != nil {
+				return err
+			}
+			if !ok || userID != 0 {
+				return errors.New("删除待办缺少一致的提交凭证，请隔离复核")
+			}
+			return nil
+		}
 		if entry.OccurredAt <= 0 {
 			return errors.New("注销动作缺少有效的处置时间")
 		}
@@ -516,7 +530,7 @@ func CheckAdminTransfers(ctx context.Context, st *dao.Store, opts Options) (Tran
 			if err != nil {
 				return err
 			}
-			if missing {
+			if missing && s.verifyDeletedParticipants(ctx, entry, idx) != nil {
 				report.Missing++
 			}
 		}
@@ -564,4 +578,38 @@ func checkTransferRoles(ctx context.Context, tx *dao.Store, entry model.PrivacyJ
 		}
 	}
 	return userID == 0 || targetID == 0, nil
+}
+
+// 主体已经注销时，只有匹配的后续完成记录才能解释缺失。跨密钥无法对应时保留人工复核。
+func (s *MaintenanceService) verifyDeletedParticipants(ctx context.Context, e model.PrivacyJournalEntry, idx subjectMACIndex) error {
+	entries, err := s.rt.opts.Journal.ReadAll(ctx)
+	if err != nil {
+		return err
+	}
+	actions, err := model.JournalActions(entries)
+	if err != nil {
+		return err
+	}
+	for _, mac := range []string{e.SubjectMAC, e.TransferTarget} {
+		other := e
+		other.SubjectMAC = mac
+		id, _, err := idx.lookup(other)
+		if err != nil {
+			return err
+		}
+		if id != 0 {
+			continue
+		}
+		found := false
+		for _, a := range actions {
+			if a.Action == "user_delete" && a.Status == "completed" && a.KeyVersion == e.KeyVersion && a.SubjectMAC == mac && a.OccurredAt >= e.OccurredAt {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("管理员交接主体缺失且无注销证明，请隔离复核")
+		}
+	}
+	return nil
 }

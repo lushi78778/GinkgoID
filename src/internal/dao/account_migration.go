@@ -69,5 +69,29 @@ func (s *Store) migrateAccount151(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.migrateAccount152(ctx)
+}
+
+// 删除完成凭证仅保存随机尝试编号和时间，不保留可识别账号的资料。
+func (s *Store) migrateAccount152(ctx context.Context) error {
+	if _, err := s.exec.ExecContext(ctx, `CREATE TABLE deletion_receipts(attempt_id TEXT PRIMARY KEY,committed_at INTEGER NOT NULL) STRICT; PRAGMA user_version=152;`); err != nil {
+		return err
+	}
 	return s.verifyAccountSchema(ctx)
+}
+
+// RecordDeletion 在删除用户的同一事务中记录结果。
+func (s *Store) RecordDeletion(ctx context.Context, id string, now int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
+	_, err := s.exec.ExecContext(ctx, "INSERT INTO deletion_receipts VALUES(?,?)", id, now)
+	return err
+}
+
+// DeletionCommitted 核对待办是否确实已在该数据库提交。
+func (s *Store) DeletionCommitted(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deletion_receipts WHERE attempt_id=?)", id).Scan(&ok)
+	return ok, err
 }

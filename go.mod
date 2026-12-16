@@ -1,6 +1,6 @@
 module github.com/lushi78778/GinkgoID
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/go-webauthn/webauthn v0.18.2

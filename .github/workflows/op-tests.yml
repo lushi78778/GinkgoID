@@ -35,3 +35,5 @@ jobs:
         run: |
           make -s test-race TEST_FLAGS=-json | tee "$RUNNER_TEMP/ginkgoid-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and .Test != null)' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
+      - name: 核对 Go 依赖安全公告
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

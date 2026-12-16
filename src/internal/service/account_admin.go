@@ -308,7 +308,7 @@ func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, tic
 		return ErrInvalidInput
 	}
 	var entry model.PrivacyJournalEntry
-	if err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	if err := s.rt.root.WithTxRollback(ctx, func(tx *dao.Store) error {
 		now := s.rt.nowUnix()
 		target, err := tx.UserBySubject(ctx, in.Subject)
 		if errors.Is(err, dao.ErrNotFound) {
@@ -327,7 +327,7 @@ func (s *AccountService) deleteUser(ctx context.Context, in DeleteUserInput, tic
 			}
 		}
 		return s.prepareDeletion(ctx, tx, target, in.RequestID, now, &entry)
-	}); err != nil {
+	}, func() error { return s.rt.abortDeletion(ctx, entry) }); err != nil {
 		return err
 	}
 
@@ -409,8 +409,12 @@ func (s *AccountService) prepareDeletion(ctx context.Context, tx *dao.Store, tar
 		return nil
 	}
 	subVer, subMAC := s.rt.journalSubjectMAC(target.PrivacySubject)
-	*entry = model.PrivacyJournalEntry{
-		ActionID:           "user_delete:" + requestID,
+	attempt, err := s.rt.randBase64URL(24)
+	if err != nil {
+		return err
+	}
+	pending := model.PrivacyJournalEntry{
+		ActionID:           "user_delete:" + attempt,
 		Action:             "user_delete",
 		Status:             "pending",
 		KeyVersion:         subVer,
@@ -423,7 +427,11 @@ func (s *AccountService) prepareDeletion(ctx context.Context, tx *dao.Store, tar
 	jctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// 提交删除前先持久化准备记录。这样即使进程刚提交数据库就终止，恢复时仍可重放处置。
-	return s.rt.opts.Journal.Append(jctx, *entry)
+	if err := s.rt.opts.Journal.Append(jctx, pending); err != nil {
+		return err
+	}
+	*entry = pending
+	return tx.RecordDeletion(ctx, pending.ActionID, now)
 }
 
 // 管理页提权与本地交接使用一致的凭据要求。
@@ -447,4 +455,15 @@ func (s *AccountService) checkPromotion(ctx context.Context, tx *dao.Store, toUs
 		return ErrInvalidInput
 	}
 	return nil
+}
+
+// 只有确认回滚才作废待办。提交结果未知时由恢复流程核对凭证。
+func (rt *sharedRuntime) abortDeletion(ctx context.Context, e model.PrivacyJournalEntry) error {
+	if e.Action != "user_delete" {
+		return nil
+	}
+	jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	e.Status = "aborted"
+	return rt.opts.Journal.Append(jctx, e)
 }

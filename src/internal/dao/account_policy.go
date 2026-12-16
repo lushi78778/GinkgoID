@@ -44,6 +44,11 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 	case 150:
 		return s.migrateAccount151(ctx)
 	case 151:
+		return s.migrateAccount152(ctx)
+	case 152:
+		if _, err := s.exec.ExecContext(ctx, "SELECT attempt_id,committed_at FROM deletion_receipts LIMIT 0"); err != nil {
+			return err
+		}
 		return s.verifyAccountSchema(ctx)
 	case 0:
 		var shape string

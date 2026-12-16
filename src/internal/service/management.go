@@ -96,7 +96,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 	// 每个主体修订只允许一次成功处置。编号不含密码、会话或操作原因。
 	id := fmt.Sprintf("manage/%s/%s/%d", admin.Subject, sub, revision)
 	var checkpoint model.PrivacyJournalEntry
-	err = rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	err = rt.root.WithTxRollback(ctx, func(tx *dao.Store) error {
 		now := rt.nowUnix()
 		sess, actor, err := rt.verifyAdminInTx(ctx, tx, a, now)
 		if err != nil {
@@ -277,7 +277,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		}
 		checkpoint, err = s.rt.preparePolicyCheckpoint(ctx, u, journalID, now)
 		return err
-	})
+	}, func() error { return rt.abortDeletion(ctx, checkpoint) })
 	if err != nil {
 		return err
 	}
