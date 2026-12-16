@@ -10,6 +10,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"strconv"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -119,6 +121,50 @@ func insertPassword(ctx context.Context, tx *storage.Store, userID int64, encode
 
 // ChangePassword 校验当前密码后替换新密码，并抬高安全版本。并发改密使旧验证失效。
 func ChangePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64) error {
+	return changePassword(ctx, st, hasher, userID, current, newPassword, now, nil)
+}
+
+// ChangeSessionPassword 在执行昂贵的密码校验前按账号扣减预算。锁定用户后再次验证会话，
+// 避免校验期间发生的退出、权限变化或首验超时被忽略。
+func ChangeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string) error {
+	return changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now)
+}
+
+func changeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string, clock func() time.Time) error {
+	now := clock().Unix()
+	validate := func(s *storage.Store) (int64, error) {
+		at := clock().Unix()
+		p, err := proof(ctx, s, token, browser, at)
+		if err != nil {
+			return 0, err
+		}
+		if p.first || p.method == "external" || at-p.issued >= 300 {
+			return 0, ErrForbidden
+		}
+		return p.id, nil
+	}
+	id, err := validate(st)
+	if err != nil {
+		return err
+	}
+	if err := st.WithTx(ctx, func(tx *storage.Store) error {
+		return reserveBudget(ctx, tx, "change-password", digestKey(strconv.FormatInt(id, 10)), 5, 600, now)
+	}); err != nil {
+		return err
+	}
+	return changePassword(ctx, st, h, id, current, next, now, func(tx *storage.Store) error {
+		target, err := validate(tx)
+		if err != nil {
+			return err
+		}
+		if target != id {
+			return ErrInvalidCredentials
+		}
+		return nil
+	})
+}
+
+func changePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64, guard func(*storage.Store) error) error {
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}
@@ -153,6 +199,11 @@ func ChangePassword(ctx context.Context, st *storage.Store, hasher *Hasher, user
 		}
 		if err := tx.LockUser(ctx, userID); err != nil {
 			return err
+		}
+		if guard != nil {
+			if err := guard(tx); err != nil {
+				return err
+			}
 		}
 		allowed, _, err := CheckAccountAction(ctx, tx, userID, ActionEditIdentity)
 		if err != nil {

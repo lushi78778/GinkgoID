@@ -168,6 +168,40 @@ func TestBrowserFlow(t *testing.T) {
 		if !strings.Contains(account, "tester") {
 			t.Fatal("未显示账号")
 		}
+		const next = "changed-password-456"
+		change := url.Values{"current": {"wrong"}, "next": {next}, "repeat": {next}}
+		failure := post(account, "/account/password", change, 400)
+		if strings.Contains(failure.Body.String(), next) {
+			t.Fatal("回显新密码")
+		}
+		change.Set("current", pw)
+		post(account, "/account/password", change, 303)
+		get("/account", 303)
+		post(account, "/account/password", change, 403)
+		password = post(get("/login", 200), "/identify", name, 200).Body.String()
+		post(password, "/login", name, 400)
+		name.Set("password", next)
+		post(password, "/login", name, 303)
+		// 冻结凭据仍应允许本人清理，列表不应解析或输出凭据内容。
+		hash := bytes.Repeat([]byte{7}, 32)
+		if _, err := app.(*handler).st.Exec(t.Context(), "INSERT INTO login_passkeys(key_hash,user_id,credential,created_at,frozen_at) SELECT ?,id,?,?,? FROM users WHERE username_key=?", hash, []byte("private-credential"), 1, 2, "tester"); err != nil {
+			t.Fatal(err)
+		}
+		account = get("/account", 200)
+		if strings.Contains(account, "private-credential") || !strings.Contains(account, "已冻结") {
+			t.Fatal("通行密钥摘要异常")
+		}
+		post(account, "/account/passkey/remove", url.Values{"confirm": {"on"}, "reference": {"bad"}}, 400)
+		ref := regexp.MustCompile(`name="reference" value="([^"]+)"`).FindStringSubmatch(account)[1]
+		post(account, "/account/passkey/remove", url.Values{"reference": {ref}}, 400)
+		post(account, "/account/passkey/remove", url.Values{"reference": {ref}, "confirm": {"on"}}, 303)
+		get("/account", 303)
+		password = post(get("/login", 200), "/identify", name, 200).Body.String()
+		post(password, "/login", name, 303)
+		account = get("/account", 200)
+		if strings.Contains(account, "已冻结") {
+			t.Fatal("移除未生效")
+		}
 		post(account, "/logout", url.Values{}, 303)
 		if len(jar) != 0 {
 			t.Fatal("退出未清空 Cookie")

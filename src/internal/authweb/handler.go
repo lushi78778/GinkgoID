@@ -46,6 +46,7 @@ type handler struct {
 }
 
 type page struct {
+	Passkeys                              []identity.PasskeySummary
 	Providers                             map[string]bool
 	Provider, Mode, Next, Submit, Resend  string
 	Admin, CanRecover                     bool
@@ -206,7 +207,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.Message = "请检查用户名、密码和必填项。"
 		case errors.Is(err, identity.ErrInvalidCode):
 			p.Message = "验证码无效或已过期。"
-		case errors.Is(err, identity.ErrInvalidToken), errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
+		case errors.Is(err, identity.ErrNotFound), errors.Is(err, identity.ErrInvalidToken), errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
 			p.Message = "验证未通过，请检查输入或重新登录。"
 		default:
 			status = 503
@@ -263,6 +264,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					return err
 				}
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
+				if err != nil {
+					return err
+				}
+				p.Passkeys, err = a.keys.Summaries(ctx, id)
 				if err != nil {
 					return err
 				}
@@ -368,6 +373,26 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		err = a.m.Activate(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
 		if err != nil {
 			p.Screen = "retry"
+			return err
+		}
+		put(w, sessionCookie, "", -1)
+		redirect(w, r, "/login")
+		return nil
+	case "/account/password", "/account/passkey/remove":
+		if path == "/account/password" {
+			if f("next") != f("repeat") {
+				p.Screen = "security-error"
+				return identity.ErrInvalidInput
+			}
+			err = identity.ChangeSessionPassword(ctx, a.st, a.h, token, browser, f("current"), f("next"))
+		} else {
+			if f("confirm") != "on" {
+				return identity.ErrInvalidInput
+			}
+			err = a.keys.RemoveByReference(ctx, token, browser, f("reference"), now)
+		}
+		if err != nil {
+			p.Screen = "security-error"
 			return err
 		}
 		put(w, sessionCookie, "", -1)

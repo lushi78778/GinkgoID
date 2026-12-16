@@ -43,10 +43,24 @@
 <h1 class="page-title">我的账号</h1><p>{{.Name}}</p><p class="muted">主体标识 <code>{{.Subject}}</code></p>
 <div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
 {{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
+{{range .Passkeys}}
+<form method="post" action="/account/passkey/remove" class="panel space-y-4">
+<input type="hidden" name="csrf" value="{{call $.CSRF "/account/passkey/remove"}}"><input type="hidden" name="reference" value="{{.Reference}}">
+<p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
+<label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
+<button class="btn btn-secondary">移除通行密钥</button></form>{{end}}
+<details class="panel"><summary>修改密码</summary>
+<form method="post" action="/account/password" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
+<label class="field">当前密码<input type="password" name="current" required autocomplete="current-password"></label>
+<label class="field">新密码（至少 12 个字符）<input type="password" name="next" minlength="12" required autocomplete="new-password"></label>
+<label class="field">再次输入新密码<input type="password" name="repeat" minlength="12" required autocomplete="new-password"></label>
+<p>修改后所有设备都需要重新登录。</p><button class="btn btn-primary">保存新密码</button></form></details>
 {{if .Providers}}<section class="panel space-y-4"><h2 class="section-title">第三方账号</h2><p>请在本地强认证后 5 分钟内操作，完成后需重新登录。</p>
 {{range $name,$bound:=.Providers}}{{if $bound}}
 <form method="post" action="/auth/{{$name}}/unbind/remove"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}"><label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label><button class="btn btn-secondary">解除绑定</button></form>
 {{else}}<form method="post" action="/auth/{{$name}}/bind/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}"><button class="btn btn-secondary">绑定 {{$name}}</button></form>{{end}}{{end}}</section>{{end}}
+{{else if eq .Screen "security-error"}}<p><a class="link" href="/account">返回账号安全设置</a></p>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
 {{if .CanEnroll}}<p class="muted">请先登记验证器并保存恢复码，完成后重新登录。</p>{{template "enroll" .}}{{else}}

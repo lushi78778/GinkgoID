@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
@@ -71,6 +72,55 @@ func TestPasswordBudget(t *testing.T) {
 			if i < 10 && !errors.Is(err, ErrInvalidCredentials) || i == 10 && (!errors.As(err, &limit) || limit.Bucket != "password-account") {
 				t.Fatalf("尝试 %d: %v", i+1, err)
 			}
+		}
+	})
+}
+
+func TestPasswordSessionGuard(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
+		ctx := t.Context()
+		bootstrapUsableAdmin(t, st, h, "siteadmin", "root@example.org", now)
+		registerUser(t, st, h, "visitor", "visitor@example.org", "src", now)
+		const current, next = "user-password-123", "next-password-456"
+		change := func(name, pw, attempt string, at int64) error {
+			browser := NewBrowserToken()
+			login, err := LoginPassword(ctx, st, h, name, pw, "src", browser, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return changeSessionPassword(ctx, st, h, login.Token, browser, attempt, next, func() time.Time { return fixedNow() })
+		}
+		if err := change("siteadmin", "admin-password-123", "admin-password-123", now); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+		if err := change("visitor", current, current, now-301); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+		browser := NewBrowserToken()
+		session, err := LoginPassword(ctx, st, h, "visitor", current, "src", browser, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		err = changeSessionPassword(ctx, st, h, session.Token, browser, current, next, func() time.Time {
+			calls++
+			if calls >= 3 {
+				return fixedNow().Add(5 * time.Minute)
+			}
+			return fixedNow()
+		})
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatal("提交时未拒绝过期会话", err)
+		}
+		for range 4 {
+			if err := change("visitor", current, "wrong", now); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatal(err)
+			}
+		}
+		var limited *BudgetExceededError
+		if err := change("visitor", current, current, now); !errors.As(err, &limited) || limited.Bucket != "change-password" {
+			t.Fatal(err)
 		}
 	})
 }

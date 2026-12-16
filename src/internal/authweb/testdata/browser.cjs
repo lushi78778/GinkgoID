@@ -29,7 +29,7 @@ function otp(secret) {
   const fill = (name,value) => page.locator('input[name='+name+']:visible').fill(value);
   const wait = path => page.waitForURL(origin+path);
   const fits = async () => assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  const password='local-only-password';
+  let password='local-only-password';
   const login=async()=>{
     await fill('username','webuser');await click('下一步');
     await fill('password',password);await click('登录');
@@ -47,6 +47,14 @@ function otp(secret) {
   await click('添加通行密钥');await click('在设备上创建通行密钥');await wait('/login');
   await click('使用通行密钥登录');await wait('/account');
   console.log('Chromium: register, password, account redirect, WebAuthn OK');
+  await page.check('form[action="/account/passkey/remove"] [name=confirm]');
+  await click('移除通行密钥');await wait('/login');await login();await wait('/account');
+  assert.strictEqual(await page.locator('form[action="/account/passkey/remove"]').count(),0);
+  await page.locator('summary').click();
+  await fill('current',password);password='updated-local-only-password';
+  await fill('next',password);await fill('repeat',password);await fits();
+  await click('保存新密码');await wait('/login');await login();await wait('/account');
+  console.log('Chromium: passkey removal and password replacement OK');
   await click('设置动态验证码');await fits();
   const secret=await page.locator('#secret').textContent();
   const saved=await page.locator('li code').first().textContent();

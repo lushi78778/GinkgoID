@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -327,6 +329,46 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 // Remove 只允许本人使用近期正式会话移除。现阶段必须保留密码，强制 MFA 账号还须有可用动态码。
 func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, now int64) error {
 	hash := sha256.Sum256(id)
+	return k.removeHash(ctx, token, browser, hash, now)
+}
+
+// RemoveByReference 仅接受本地摘要，事务内再按当前用户限定删除范围。
+func (k *Passkeys) RemoveByReference(ctx context.Context, token, browser, ref string, now int64) error {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
+	if err != nil || len(b) != 32 {
+		return ErrInvalidInput
+	}
+	return k.removeHash(ctx, token, browser, [32]byte(b), now)
+}
+
+// PasskeySummary 不向页面暴露公钥、设备信息或原始凭据。
+type PasskeySummary struct {
+	Reference, Created string
+	Frozen             bool
+}
+
+func (k *Passkeys) Summaries(ctx context.Context, userID int64) ([]PasskeySummary, error) {
+	rows, err := k.st.Query(ctx, "SELECT key_hash,created_at,frozen_at IS NOT NULL FROM login_passkeys WHERE user_id=? ORDER BY created_at,key_hash", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PasskeySummary
+	for rows.Next() {
+		var hash []byte
+		var created int64
+		var item PasskeySummary
+		if err := rows.Scan(&hash, &created, &item.Frozen); err != nil {
+			return nil, storage.Classify(err)
+		}
+		item.Reference = base64.RawURLEncoding.EncodeToString(hash)
+		item.Created = time.Unix(created, 0).UTC().Format(time.RFC3339)
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, now int64) error {
 	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
 		if p.method == "external" || p.first || now-p.issued >= 300 {
 			return ErrForbidden
