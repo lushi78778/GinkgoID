@@ -1,7 +1,7 @@
 package identity
 
 // 管理管理员角色投影与可用管理员判定。
-// 管理员是角色，不是独立字段；可用管理员必须处于 active 且具备已验证邮箱与密码，未完成设置的待定管理员不能执行管理操作。
+// 管理员是角色，不是独立字段；可用管理员必须处于 active 且具备已验证邮箱、密码和强认证恢复能力，未完成设置的待定管理员不能执行管理操作。
 
 import (
 	"context"
@@ -23,34 +23,33 @@ func HasRole(ctx context.Context, st *storage.Store, userID int64, role string) 
 	return ok, nil
 }
 
-// IsUsableAdmin 判断账号是否为可用管理员：持有 admin 角色、处于 active、具备已验证邮箱与密码。
-// 强认证（MFA）在 alpha.4 接入后加入此判定；未完成设置的待定管理员不满足条件，只能继续设置流程。
+// 提升、管理操作和最后管理员保护共用同一组条件。恢复中的普通账号不能被提升。
+const adminFactors = ` FROM users u
+ JOIN user_emails e ON e.user_id=u.id
+ JOIN user_passwords p ON p.user_id=u.id
+ JOIN account_policies a ON a.user_id=u.id
+ JOIN login_totp t ON t.user_id=u.id
+ WHERE u.status='active' AND t.recovery_hash IS NULL AND length(t.sealed_secret)>0
+ AND EXISTS(SELECT 1 FROM login_recovery_codes c WHERE c.user_id=u.id)`
+const usableAdmin = adminFactors + ` AND a.require_mfa=1 AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')`
+
+// IsUsableAdmin 只判断账号资格；入口仍须验证当前会话及操作时效。
 func IsUsableAdmin(ctx context.Context, st *storage.Store, userID int64) (bool, error) {
 	var ok bool
-	err := st.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM users u
-		JOIN user_roles r ON r.user_id = u.id AND r.role = 'admin'
-		JOIN user_emails e ON e.user_id = u.id
-		JOIN user_passwords p ON p.user_id = u.id
-		WHERE u.id = ? AND u.status = 'active')`, userID).Scan(&ok)
+	err := st.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+usableAdmin+" AND u.id=?)", userID).Scan(&ok)
 	if err != nil {
 		return false, storage.Classify(err)
 	}
 	return ok, nil
 }
 
-// CountUsableAdmins 返回站点可用管理员数量，用于最后管理员保护。
+// CountUsableAdmins 返回能完成强认证且仍有恢复材料的管理员数量。
 func CountUsableAdmins(ctx context.Context, st *storage.Store) (int, error) {
-	var count int
-	err := st.QueryRow(ctx, `SELECT COUNT(*) FROM users u
-		JOIN user_roles r ON r.user_id = u.id AND r.role = 'admin'
-		JOIN user_emails e ON e.user_id = u.id
-		JOIN user_passwords p ON p.user_id = u.id
-		WHERE u.status = 'active'`).Scan(&count)
-	if err != nil {
+	var n int
+	if err := st.QueryRow(ctx, "SELECT COUNT(*)"+usableAdmin).Scan(&n); err != nil {
 		return 0, storage.Classify(err)
 	}
-	return count, nil
+	return n, nil
 }
 
 // requireUsableAdmin 要求操作者当前是可用管理员；未完成设置的管理员只能继续设置，不能执行管理动作。
@@ -96,7 +95,7 @@ func bumpSecurityVersion(ctx context.Context, st *storage.Store, userID int64) e
 	return nil
 }
 
-// GrantAdmin 授予管理员角色。目标必须处于 active 且已设置邮箱与密码，授予后策略要求 MFA。
+// GrantAdmin 授予管理员角色。目标必须处于 active 且已完成强认证登记，授予后策略要求 MFA。
 // 已持有管理员角色时幂等返回 nil。
 func GrantAdmin(ctx context.Context, st *storage.Store, actorID, targetID int64, now int64) error {
 	return st.WithTx(ctx, func(tx *storage.Store) error {
@@ -114,14 +113,17 @@ func GrantAdmin(ctx context.Context, st *storage.Store, actorID, targetID int64,
 		if Status(status) != StatusActive {
 			return ErrInvalidState
 		}
+		if err := tx.LockUser(ctx, targetID); err != nil {
+			return err
+		}
 		var ready bool
 		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM user_emails e JOIN user_passwords p ON p.user_id = e.user_id WHERE e.user_id = ?)`,
+			"SELECT EXISTS(SELECT 1"+adminFactors+" AND u.id=?)",
 			targetID).Scan(&ready); err != nil {
 			return storage.Classify(err)
 		}
 		if !ready {
-			// 提升前检查目标能够满足管理员策略，失败时提示先完成邮箱与密码设置。
+			// 提升前检查目标能够满足管理员策略，失败时提示先完成强认证和恢复码登记。
 			return ErrInvalidState
 		}
 		has, err := HasRole(ctx, tx, targetID, RoleAdmin)

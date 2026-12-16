@@ -23,6 +23,13 @@ type tableSpec struct {
 
 var logicalContract = []tableSpec{
 	{
+		Name: "admin_recoveries",
+		Columns: []columnSpec{{"permit_hash", true}, {"user_id", true}, {"security_version", true}, {"issued_at", true}, {"expires_at", true},
+			{"cancelled_at", false}, {"verified_at", false}, {"proof_hash", false}, {"completed_at", false}},
+		UniqueKeys:  [][]string{{"permit_hash"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
 		Name:        "signup_agreements",
 		Columns:     []columnSpec{{"user_id", true}, {"terms_version", true}, {"privacy_version", true}, {"accepted_at", true}},
 		UniqueKeys:  [][]string{{"user_id"}},

@@ -37,7 +37,7 @@ func TestMFAFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bootstrapUsableAdmin(t, st, h, "siteadmin", "root@example.org", now)
+		bootstrapPasswordAdmin(t, st, h, "siteadmin", "root@example.org", now)
 		u := registerUser(t, st, h, "visitor", "visitor@example.org", "src", now)
 		browser := NewBrowserToken()
 		login := func(admin bool) LoginResult {

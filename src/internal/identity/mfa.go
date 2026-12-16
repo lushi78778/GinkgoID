@@ -103,7 +103,10 @@ func (p factorProof) canEnroll(ctx context.Context, s *storage.Store, now int64)
 	if err != nil {
 		return storage.Classify(err)
 	}
-	if p.admin || !p.first || !hmac.Equal(recovery, p.token[:]) {
+	if p.admin {
+		return p.checkReplacement(ctx, s, now)
+	}
+	if !p.first || !hmac.Equal(recovery, p.token[:]) {
 		return ErrForbidden
 	}
 	return nil
@@ -186,6 +189,11 @@ func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, pa
 		}
 		if err := consumeProof(ctx, tx, p); err != nil {
 			return err
+		}
+		if p.admin {
+			if err := p.finishReplacement(ctx, tx, now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM login_totp WHERE user_id=?", p.id); err != nil {
 			return err

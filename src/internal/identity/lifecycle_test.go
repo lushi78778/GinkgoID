@@ -40,7 +40,7 @@ func registerUser(t *testing.T, st *storage.Store, hasher *Hasher, username, ema
 	return user
 }
 
-func bootstrapUsableAdmin(t *testing.T, st *storage.Store, hasher *Hasher, username, email string, now int64) (User, string) {
+func bootstrapPasswordAdmin(t *testing.T, st *storage.Store, hasher *Hasher, username, email string, now int64) (User, string) {
 	t.Helper()
 	ctx := context.Background()
 	token, _, err := BootstrapAdmin(ctx, st, nil, username, now)
@@ -52,6 +52,13 @@ func bootstrapUsableAdmin(t *testing.T, st *storage.Store, hasher *Hasher, usern
 		t.Fatalf("完成管理员设置失败: %v", err)
 	}
 	return user, token
+}
+
+func bootstrapUsableAdmin(t *testing.T, st *storage.Store, h *Hasher, name, email string, now int64) (User, string) {
+	t.Helper()
+	u, token := bootstrapPasswordAdmin(t, st, h, name, email, now)
+	enrollTestFactor(t, st, h, name, "admin-password-123", now)
+	return u, token
 }
 
 func securityVersion(t *testing.T, st *storage.Store, userID int64) int64 {
@@ -167,6 +174,10 @@ func TestAdminBootstrapAndSetup(t *testing.T) {
 		if admin.Status != string(StatusActive) || !ValidateSubject(admin.Subject) || admin.ID != adminID {
 			t.Fatalf("管理员激活结果不符: %+v", admin)
 		}
+		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || usable {
+			t.Fatal("仅设密码不能管理", err)
+		}
+		enrollTestFactor(t, st, hasher, admin.Username, "admin-password-123", now)
 		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || !usable {
 			t.Fatalf("完成设置后应成为可用管理员: usable=%v err=%v", usable, err)
 		}
@@ -229,6 +240,10 @@ func TestAdminGrantRevokeAndLastAdmin(t *testing.T) {
 		if err := GrantAdmin(ctx, st, admin1.ID, pending.ID, now); !errors.Is(err, ErrInvalidState) {
 			t.Fatalf("提升待定账号应返回 ErrInvalidState，实际 %v", err)
 		}
+		if err := GrantAdmin(ctx, st, admin1.ID, user2.ID, now); !errors.Is(err, ErrInvalidState) {
+			t.Fatal("未登记因素不应提升", err)
+		}
+		enrollTestFactor(t, st, hasher, user2.Username, "user-password-123", now)
 		before := securityVersion(t, st, user2.ID)
 		if err := GrantAdmin(ctx, st, admin1.ID, user2.ID, now); err != nil {
 			t.Fatalf("授予管理员失败: %v", err)
@@ -497,6 +512,7 @@ func TestConcurrentAdminChanges(t *testing.T) {
 		h := testHasher(t)
 		first, _ := bootstrapUsableAdmin(t, st, h, "owner", "owner@example.org", now)
 		second := registerUser(t, st, h, "user2", "second@example.org", "test", now)
+		enrollTestFactor(t, st, h, second.Username, "user-password-123", now)
 		if err := GrantAdmin(ctx, st, first.ID, second.ID, now); err != nil {
 			t.Fatal(err)
 		}

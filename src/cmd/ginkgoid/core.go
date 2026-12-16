@@ -65,7 +65,11 @@ func coreProbe(st *coreRuntime) http.Handler {
 func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	st, closeRuntime, err := openRuntime(ctx, lookup, true)
+	jobs, err := loadCoreJobs(lookup)
+	if err != nil {
+		return err
+	}
+	st, closeRuntime, err := openRuntime(ctx, lookup, !jobs.enabled)
 	if err != nil {
 		return err
 	}
@@ -78,12 +82,21 @@ func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 	srv := http.Server{Addr: addr, Handler: coreProbe(st), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
+	var worker chan error
+	if jobs.enabled {
+		worker = make(chan error, 1)
+		go func() { defer close(worker); worker <- jobs.run(ctx, st) }()
+		// 先取消并等待任务退出，再释放实例锁和数据库连接。
+		defer func() { stop(); <-worker }()
+	}
+	var cause error
 	select {
 	case err := <-done:
 		return err
+	case cause = <-worker:
 	case <-ctx.Done():
-		timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return srv.Shutdown(timeout)
 	}
+	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return errors.Join(cause, srv.Shutdown(timeout))
 }
