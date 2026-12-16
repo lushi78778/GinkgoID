@@ -141,6 +141,9 @@ func transferAdmin(ctx context.Context, s *storage.Store, in AdminTransfer, cloc
 		if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
 			return err
 		}
+		if err := roleChanges(ctx, tx, p.id, id, now); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "INSERT INTO admin_transfers(action_hash,request_hash,source_subject,target_subject,completed_at) VALUES(?,?,?,?,?)", action[:], owner[:], source, target[:], now)
 		return err
 	})

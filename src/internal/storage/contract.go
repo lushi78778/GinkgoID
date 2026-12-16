@@ -22,6 +22,9 @@ type tableSpec struct {
 }
 
 var logicalContract = []tableSpec{
+	{Name: "portal_apps", Columns: []columnSpec{{"app_id", true}, {"owner_id", true}, {"revision", true}, {"title", true}, {"domain", true}, {"reserved_domain", false}, {"privacy_uri", true}, {"redirect_uri", true}, {"logout_uri", true}, {"offline", true}, {"introspect", true}, {"stage", true}, {"proof", true}, {"deadline", true}, {"reason", true}}, UniqueKeys: [][]string{{"app_id"}, {"reserved_domain"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"owner_id"}, ReferencedTable: "users"}}},
+	{Name: "management_events", Columns: []columnSpec{{"event_id", true}, {"actor_id", true}, {"target", true}, {"operation", true}, {"reason", true}, {"happened_at", true}}, UniqueKeys: [][]string{{"event_id"}}, ForeignKeys: []foreignKeySpec{}},
+
 	{Name: "op_clients", Columns: []columnSpec{{"client_id", true}, {"redirect_uri", true}, {"logout_uri", true}, {"introspection", true}, {"offline", true}}, UniqueKeys: [][]string{{"client_id"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"client_id"}, ReferencedTable: "clients"}}},
 	{Name: "op_grants", Columns: []columnSpec{{"grant_hash", true}, {"client_id", true}, {"user_id", true}, {"security_version", true}, {"browser_hash", true}, {"session_hash", true}, {"redirect_uri", true}, {"scope", true}, {"nonce", true}, {"rp_state", true}, {"challenge", true}, {"auth_time", true}, {"phase", true}, {"code_hash", false}, {"consent_at", false}, {"expires_at", true}}, UniqueKeys: [][]string{{"grant_hash"}, {"code_hash"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"client_id"}, ReferencedTable: "op_clients"}, {Columns: []string{"user_id"}, ReferencedTable: "users"}}},
 	{Name: "op_tokens", Columns: []columnSpec{{"token_hash", true}, {"grant_hash", true}, {"kind", true}, {"expires_at", true}, {"used_at", false}}, UniqueKeys: [][]string{{"token_hash"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"grant_hash"}, ReferencedTable: "op_grants"}}},

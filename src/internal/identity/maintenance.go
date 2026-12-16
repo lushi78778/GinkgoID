@@ -136,6 +136,9 @@ func DeliverSecurityNotice(ctx context.Context, st *storage.Store, send SendMail
 		return false, err
 	}
 	body := "您的账号已使用恢复流程，原登录设备已失效。"
+	if kind == "role" {
+		body = "您的账号参与了管理员角色变更。"
+	}
 	if kind == "email_change" {
 		body = "您的账号已更换绑定邮箱。"
 	}

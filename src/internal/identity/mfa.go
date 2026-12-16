@@ -93,6 +93,9 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, now
 }
 
 func (p factorProof) canEnroll(ctx context.Context, s *storage.Store, now int64) error {
+	if err := editable(ctx, s, p.id); err != nil {
+		return err
+	}
 	if p.method == "external" || now-p.issued >= 300 {
 		return ErrInvalidCredentials
 	}
@@ -307,6 +310,9 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
 		if !p.first || p.admin || p.method == "external" {
 			return ErrForbidden
+		}
+		if err := editable(ctx, tx, p.id); err != nil {
+			return err
 		}
 		// 恢复凭据只能用于重新登记，不能再核销其他恢复码来延长有效期。
 		var recovering bool

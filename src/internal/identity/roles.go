@@ -29,7 +29,7 @@ const adminFactors = ` FROM users u
  JOIN user_passwords p ON p.user_id=u.id
  JOIN account_policies a ON a.user_id=u.id
  JOIN login_totp t ON t.user_id=u.id
- WHERE u.status='active' AND t.recovery_hash IS NULL AND length(t.sealed_secret)>0
+ WHERE u.status='active' AND a.can_edit_identity=1 AND a.client_mode='all' AND t.recovery_hash IS NULL AND length(t.sealed_secret)>0
  AND EXISTS(SELECT 1 FROM login_recovery_codes c WHERE c.user_id=u.id)`
 const usableAdmin = adminFactors + ` AND a.require_mfa=1 AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')`
 
@@ -81,6 +81,9 @@ func ensureUserExists(ctx context.Context, st *storage.Store, userID int64) erro
 
 // bumpSecurityVersion 抬高账号安全版本，使旧会话、授权码与令牌在后续校验中失效。
 func bumpSecurityVersion(ctx context.Context, st *storage.Store, userID int64) error {
+	if _, err := st.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND phase IN ('pending','code','issued')", userID); err != nil {
+		return err
+	}
 	res, err := st.Exec(ctx, `UPDATE users SET security_version = security_version + 1 WHERE id = ?`, userID)
 	if err != nil {
 		return err

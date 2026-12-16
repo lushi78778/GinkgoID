@@ -180,7 +180,7 @@ func SetPolicy(ctx context.Context, st *storage.Store, actorID, targetID int64, 
 		if err != nil {
 			return err
 		}
-		if admin && !policy.RequireMFA {
+		if admin && (!policy.RequireMFA || !policy.CanEditIdentity || policy.ClientMode != ClientModeAll) {
 			return ErrPolicyInvalid
 		}
 		existing, err := PolicyOf(ctx, tx, targetID)

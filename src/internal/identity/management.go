@@ -1,0 +1,180 @@
+package identity
+
+import (
+	"context"
+	"encoding/base64"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+type ManagedUser struct {
+	Subject, Name, Email, Status string
+	Version                      int64
+	Admin, Restricted            bool
+}
+
+// Users 按稳定主键分页，查询结果仅返回掩码邮箱。
+func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]ManagedUser, error) {
+	if _, err := o.actor(ctx, s, true, false); err != nil {
+		return nil, err
+	}
+	if offset < 0 {
+		return nil, ErrInvalidInput
+	}
+	rows, err := s.Query(ctx, `SELECT u.subject,u.username,e.address,u.status,u.security_version,a.can_edit_identity=0,
+ EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
+ FROM users u JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ManagedUser
+	for rows.Next() {
+		var u ManagedUser
+		var sub []byte
+		if err := rows.Scan(&sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Admin); err != nil {
+			return nil, err
+		}
+		u.Subject = base64.RawURLEncoding.EncodeToString(sub)
+		u.Email = model.MaskEmail(u.Email)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// ManageUser 只接受未过期的账号快照。受限账号不可提升，管理端不提供绕过交接的自我降级。
+func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject string, version int64, op, reason, client string) error {
+	sub, err := DecodeSubject(subject)
+	reason = strings.TrimSpace(reason)
+	if err != nil || reason == "" || utf8.RuneCountInString(reason) > 500 || !utf8.ValidString(reason) {
+		return FieldError("请核对账号并填写操作原因")
+	}
+	return o.write(ctx, s, true, true, func(tx *storage.Store, p factorProof, now int64) error {
+		var id int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE subject=?", sub[:]).Scan(&id); err != nil {
+			return ErrNotFound
+		}
+		if id == p.id {
+			return ErrForbidden
+		}
+		if err := tx.LockUser(ctx, id); err != nil {
+			return err
+		}
+		var status Status
+		var rev int64
+		if err := tx.QueryRow(ctx, "SELECT status,security_version FROM users WHERE id=?", id).Scan(&status, &rev); err != nil {
+			return err
+		}
+		if rev != version || status != StatusActive && !(status == StatusDisabled && op == "enable") {
+			return ErrInvalidState
+		}
+		admin, err := HasRole(ctx, tx, id, RoleAdmin)
+		if err != nil {
+			return err
+		}
+		policy, err := PolicyOf(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		switch op {
+		case "disable":
+			err = setStatus(ctx, tx, id, status, StatusDisabled)
+		case "enable":
+			if status != StatusDisabled {
+				return ErrInvalidState
+			}
+			err = setStatus(ctx, tx, id, status, StatusActive)
+			if err == nil && admin {
+				ok, e := IsUsableAdmin(ctx, tx, id)
+				if e != nil {
+					return e
+				}
+				if !ok {
+					return ErrInvalidState
+				}
+			}
+		case "revoke":
+			err = bumpSecurityVersion(ctx, tx, id)
+		case "restrict", "shared", "standard":
+			if admin {
+				return ErrForbidden
+			}
+			if op == "shared" {
+				var blocked bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portal_apps WHERE owner_id=? AND stage NOT IN ('rejected','deleted','withdrawn')) OR EXISTS(SELECT 1 FROM external_links WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_totp WHERE user_id=?)`, id, id, id, id).Scan(&blocked); err != nil {
+					return err
+				}
+				if blocked || policy.RequireMFA {
+					return ErrForbidden
+				}
+			}
+			if _, err := tx.Exec(ctx, "DELETE FROM account_allowed_clients WHERE user_id=?", id); err != nil {
+				return err
+			}
+			policy.CanEditIdentity = op == "standard"
+			policy.CanBindExternal = policy.CanEditIdentity
+			policy.CanCloseAccount = policy.CanEditIdentity
+			policy.CanExportData = policy.CanEditIdentity
+			policy.ClientMode = ClientModeAll
+			policy.UpdatedAt = now
+			if op == "shared" {
+				policy.ClientMode = ClientModeAllowlist
+				var actual string
+				if err := tx.QueryRow(ctx, "SELECT client_id FROM clients WHERE client_id=? AND status='active'", client).Scan(&actual); err != nil || actual != client {
+					return FieldError("请输入活动客户端的完整编号")
+				}
+				if _, err := tx.Exec(ctx, "INSERT INTO account_allowed_clients(user_id,client_id,created_at) VALUES(?,?,?)", id, client, now); err != nil {
+					return err
+				}
+			}
+			if err := writePolicy(ctx, tx, id, policy); err != nil {
+				return err
+			}
+			err = bumpSecurityVersion(ctx, tx, id)
+		case "promote", "demote":
+			if op == "promote" {
+				if admin || !policy.CanEditIdentity || policy.ClientMode != ClientModeAll {
+					return ErrForbidden
+				}
+				var ready bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminFactors+" AND u.id=?)", id).Scan(&ready); err != nil {
+					return err
+				}
+				if !ready {
+					return ErrInvalidState
+				}
+				err = grantAdminRole(ctx, tx, p.id, id, now)
+			} else {
+				if !admin {
+					return ErrInvalidState
+				}
+				if _, err := tx.Exec(ctx, "DELETE FROM user_roles WHERE user_id=? AND role='admin'", id); err != nil {
+					return err
+				}
+				err = bumpSecurityVersion(ctx, tx, id)
+			}
+			if err == nil {
+				err = roleChanges(ctx, tx, p.id, id, now)
+			}
+		default:
+			return ErrInvalidInput
+		}
+		if err != nil {
+			return err
+		}
+		return auditManagement(ctx, tx, p.id, subject, op, reason, now)
+	})
+}
+
+// 双方通知与授权撤销必须和角色变化一起提交。
+func roleChanges(ctx context.Context, tx *storage.Store, from, to, now int64) error {
+	for _, id := range []int64{from, to} {
+		if err := queueSecurityNotice(ctx, tx, id, "role", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
