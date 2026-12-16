@@ -41,6 +41,7 @@ func NewExternal(ctx context.Context, st *storage.Store, h *Hasher, provider, id
 
 // ExternalContext 登录时 BindingSession 为空；绑定时必须携带发起时的正式会话。
 type ExternalContext struct {
+	signup         string
 	Browser        string `json:"-"`
 	BindingSession string `json:"-"`
 }
@@ -49,7 +50,7 @@ func (ExternalContext) String() string   { return "<redacted>" }
 func (ExternalContext) GoString() string { return "<redacted>" }
 
 func (e *External) scope(in ExternalContext) [32]byte {
-	b, _ := json.Marshal([]string{e.provider, e.id, e.callback, in.Browser, in.BindingSession})
+	b, _ := json.Marshal([]string{e.provider, e.id, e.callback, in.Browser, in.BindingSession, in.signup})
 	return sha256.Sum256(b)
 }
 
@@ -165,7 +166,17 @@ func (e *External) Callback(ctx context.Context, in ExternalContext, state, code
 		return "", err
 	}
 	var id, version int64
-	if in.BindingSession != "" {
+	stage := "confirm"
+	if in.signup != "" {
+		var exists bool
+		if err := e.st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM external_links WHERE provider=? AND upstream_id=?)", e.provider, x.ID).Scan(&exists); err != nil {
+			return "", storage.Classify(err)
+		}
+		if exists {
+			return "", ErrForbidden
+		}
+		stage = "signup"
+	} else if in.BindingSession != "" {
 		p, err := e.bindingProof(ctx, e.st, in, e.now())
 		if err != nil {
 			return "", err
@@ -182,7 +193,7 @@ func (e *External) Callback(ctx context.Context, in ExternalContext, state, code
 	}
 	handle := NewBrowserToken()
 	hh := digestKey(handle)
-	res, err = e.st.Exec(ctx, `UPDATE external_flows SET stage='confirm',handle_hash=?,user_id=?,security_version=?,upstream_id=? WHERE scope_hash=? AND handle_hash=? AND stage='exchanging' AND expires_at>?`, hh[:], id, version, x.ID, scope[:], sh[:], e.now())
+	res, err = e.st.Exec(ctx, `UPDATE external_flows SET stage=?,handle_hash=?,user_id=?,security_version=?,upstream_id=? WHERE scope_hash=? AND handle_hash=? AND stage='exchanging' AND expires_at>?`, stage, hh[:], id, version, x.ID, scope[:], sh[:], e.now())
 	if err != nil {
 		return "", err
 	}
@@ -297,6 +308,14 @@ func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
 			return ErrForbidden
 		}
 		res, err := tx.Exec(ctx, "DELETE FROM external_links WHERE user_id=? AND provider=?", p.id, e.provider)
+		if err != nil {
+			return err
+		}
+		if err := requireOne(res.RowsAffected()); err != nil {
+			return err
+		}
+		event := digestKey(NewBrowserToken())
+		res, err = tx.Exec(ctx, "INSERT INTO unlink_notices(event_id,binding_id,provider,available_at,attempts) SELECT ?,binding_id,?,?,0 FROM user_emails WHERE user_id=?", event[:], e.provider, e.now(), p.id)
 		if err != nil {
 			return err
 		}

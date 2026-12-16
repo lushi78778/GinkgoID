@@ -24,7 +24,7 @@ func TestLayerImports(t *testing.T) {
 		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
 		"dao":        {"model"},
 		"storage":    {"config", "model", "migrations"},
-		"identity":   {"model", "storage", "upstream"},
+		"identity":   {"mailer", "model", "storage", "upstream"},
 		"upstream":   {"model"},
 		"migrations": {},
 

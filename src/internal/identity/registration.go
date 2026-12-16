@@ -261,7 +261,16 @@ func ConfirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher,
 	if len(codeKey) < 32 {
 		return User{}, errors.New("邮箱验证码密钥至少需要 32 字节")
 	}
-	if _, ok := decodeToken32(challenge); !ok || !validCodeFormat(code) {
+	if _, ok := decodeToken32(challenge); !ok {
+		return User{}, ErrInvalidCode
+	}
+	return confirmRegistration(ctx, st, hasher, codeKey, digestKey(challenge), "", code, rawUsername, password, func() int64 { return now }, nil)
+}
+
+// 外部注册复用本地邮箱核销及建号事务。外部身份归属冲突必须回滚整笔建号。
+func confirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher, codeKey []byte, challengeHash [32]byte, expectedAddress, code, rawUsername, password string, clock func() int64, link func(*storage.Store, int64, int64) error) (User, error) {
+	now := clock()
+	if !validCodeFormat(code) {
 		return User{}, ErrInvalidCode
 	}
 	username, err := model.NormalizeUsername(rawUsername)
@@ -271,14 +280,13 @@ func ConfirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher,
 	if err := ValidatePassword(password); err != nil {
 		return User{}, err
 	}
-	challengeHash := sha256.Sum256([]byte(challenge))
 
 	// 先做廉价预检：不合法、过期、占位或错误验证码都不进入昂贵的密码计算。
 	pre, err := loadRegistrationChallenge(ctx, st, challengeHash)
 	if err != nil {
 		return User{}, err
 	}
-	if pre.consumedAt != nil || pre.expiresAt <= now || pre.failedAttempts >= EmailChallengeMaxFailures {
+	if (expectedAddress != "" && pre.addressKey != expectedAddress) || pre.consumedAt != nil || pre.expiresAt <= now || pre.failedAttempts >= EmailChallengeMaxFailures {
 		return User{}, ErrInvalidCode
 	}
 	expected := emailCodeMAC(codeKey, challengeHash, "register", pre.address, code)
@@ -309,6 +317,7 @@ func ConfirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher,
 		}
 		var userID int64
 		err = st.WithTx(ctx, func(tx *storage.Store) error {
+			now = clock()
 			if err := consumeEmailProof(ctx, tx, challengeHash, now); err != nil {
 				return err
 			}
@@ -335,6 +344,9 @@ func ConfirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher,
 			policy.UpdatedAt = now
 			if err := writePolicy(ctx, tx, userID, policy); err != nil {
 				return err
+			}
+			if link != nil {
+				return link(tx, userID, now)
 			}
 			return nil
 		})

@@ -165,6 +165,7 @@ func TestExternalIdentity(t *testing.T) {
 				if err := e.Unbind(ctx, bind); err != nil {
 					t.Fatal(err)
 				}
+				checkUnlinkNotice(t, st, now, name)
 				if _, err := e.Confirm(ctx, login, pending, ""); !errors.Is(err, ErrInvalidCredentials) {
 					t.Fatal(err)
 				}

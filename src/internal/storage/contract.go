@@ -23,6 +23,18 @@ type tableSpec struct {
 
 var logicalContract = []tableSpec{
 	{
+		Name:        "signup_agreements",
+		Columns:     []columnSpec{{"user_id", true}, {"terms_version", true}, {"privacy_version", true}, {"accepted_at", true}},
+		UniqueKeys:  [][]string{{"user_id"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
+		Name:        "unlink_notices",
+		Columns:     []columnSpec{{"event_id", true}, {"binding_id", true}, {"provider", true}, {"available_at", true}, {"attempts", true}},
+		UniqueKeys:  [][]string{{"event_id"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"binding_id"}, ReferencedTable: "user_emails"}},
+	},
+	{
 		Name:        "external_links",
 		Columns:     []columnSpec{{"provider", true}, {"upstream_id", true}, {"user_id", true}, {"bound_at", true}},
 		UniqueKeys:  [][]string{{"provider", "upstream_id"}, {"user_id", "provider"}},
@@ -32,7 +44,7 @@ var logicalContract = []tableSpec{
 		Name: "external_flows",
 		Columns: []columnSpec{
 			{"scope_hash", true}, {"browser_hash", true}, {"handle_hash", true}, {"stage", true},
-			{"user_id", true}, {"security_version", true}, {"upstream_id", true}, {"expires_at", true},
+			{"user_id", true}, {"security_version", true}, {"upstream_id", true}, {"expires_at", true}, {"email_hash", false}, {"mail_revision", true},
 		},
 		UniqueKeys: [][]string{{"scope_hash"}},
 	},
