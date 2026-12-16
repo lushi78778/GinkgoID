@@ -282,6 +282,7 @@ func (s *Store) InvalidateAllCredentials(ctx context.Context, now int64) error {
 		query string
 		args  []any
 	}{
+		{`UPDATE users SET security_revision=security_revision+1`, nil},
 		{`UPDATE sessions SET revoked_at = :now WHERE revoked_at IS NULL`, []any{sql.Named("now", now)}},
 		{`UPDATE browsers SET generation = generation + 1`, nil},
 		{`UPDATE access_tokens SET revoked_at = :now WHERE revoked_at IS NULL`, []any{sql.Named("now", now)}},

@@ -77,7 +77,7 @@ func New(cfg Config) (*SMTPMailer, error) {
 		return nil, errors.New("SMTP 用户名、密码与发件人不能为空")
 	}
 	if !validMailbox(cfg.From) {
-		return nil, errors.New("SMTP 发件人地址包含非法换行")
+		return nil, errors.New("SMTP 发件人地址格式无效")
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {

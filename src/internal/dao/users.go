@@ -472,3 +472,16 @@ func (s *Store) ResetRateLimits(ctx context.Context) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// AdvanceSecurityRevision 仅用于整个账号的凭据失效，不用于浏览器退出或单站撤权。
+func (s *Store) AdvanceSecurityRevision(ctx context.Context, userID int64) error {
+	if err := s.requireWriteTx(); err != nil {
+		return err
+	}
+	res, err := s.exec.ExecContext(ctx, "UPDATE users SET security_revision=security_revision+1 WHERE id=?", userID)
+	if err != nil {
+		return err
+	}
+	_, err = expectSingleRow(res)
+	return err
+}

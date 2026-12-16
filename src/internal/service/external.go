@@ -265,8 +265,6 @@ func (s *AccountService) registerExternal(ctx context.Context, in LoginInput, f 
 // ErrExternalConflict 已有归属时必须登录原账号后主动绑定。
 var ErrExternalConflict = errors.New("请先登录已有账号并在账户页绑定")
 
-// 未设置本地密码的显式标记，沿用非空 BLOB 列。密码校验始终拒绝此标记。
-
 // ExternalLinks 查询本人的绑定关系和首次设置密码状态。
 func (s *AccountService) ExternalLinks(ctx context.Context, session, browser string) ([]model.ExternalIdentity, bool, error) {
 	var links []model.ExternalIdentity
@@ -453,6 +451,6 @@ func (s *AccountService) SetFirstPassword(ctx context.Context, in LoginInput, ha
 		if err = tx.SaveLoginEvent(ctx, u.Subject, "change-password", "ok", rt.authSource(in.RateLimitKey), now); err != nil {
 			return err
 		}
-		return revokeUserCredentialsInTx(ctx, tx, u.ID, now)
+		return clearRevokedCredentialsInTx(ctx, tx, u.ID, now)
 	})
 }

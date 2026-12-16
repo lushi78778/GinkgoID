@@ -191,7 +191,7 @@ func (s *AccountService) DisableUser(ctx context.Context, rawUsername string) er
 		if err := s.rt.pauseOwnedClientsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
-		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+		if err := clearRevokedCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
 		if n == 0 {
@@ -257,7 +257,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 			return errors.New("撤销原管理员权限失败")
 		}
 		for _, u := range []model.User{fromUser, toUser} {
-			if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+			if err := clearRevokedCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 				return err
 			}
 			if _, err := tx.ClearUserConsents(ctx, u.ID); err != nil {
@@ -353,6 +353,14 @@ func (rt *sharedRuntime) deleteUserInTx(ctx context.Context, tx *dao.Store, targ
 }
 
 func revokeUserCredentialsInTx(ctx context.Context, tx *dao.Store, userID, now int64) error {
+	if err := tx.AdvanceSecurityRevision(ctx, userID); err != nil {
+		return err
+	}
+	return clearRevokedCredentialsInTx(ctx, tx, userID, now)
+}
+
+// clearRevokedCredentialsInTx 清理旧凭据。改密触发器、角色、保护策略及注销更新已推进安全版本，不能再递增一次。
+func clearRevokedCredentialsInTx(ctx context.Context, tx *dao.Store, userID, now int64) error {
 	if _, err := tx.RevokeUserSessions(ctx, userID, now); err != nil {
 		return err
 	}

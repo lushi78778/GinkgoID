@@ -35,11 +35,19 @@ func (s *AuthorizationService) InspectAuthorization(ctx context.Context, in Flow
 		if flow.BrowserID == nil || *flow.BrowserID != browser.ID {
 			return FlowView{}, ErrFlowUnavailable
 		}
-		if err := checkAccountGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
-			return FlowView{}, err
-		}
 		if flowNeedsReauth(flow, sess, now) {
 			return FlowView{}, ErrUnauthenticated
+		}
+		if err := checkAccountGrant(ctx, s.rt.root, user, client.ID, flow.Scope); err != nil {
+			if !errors.Is(err, ErrForbidden) {
+				return FlowView{}, err
+			}
+			// 只将已绑定浏览器的准入拒绝回传，写事务内再次核对回调。
+			step, err := s.finishFlowWithError(ctx, flow, "access_denied", "账号不满足目标站点准入策略")
+			if err != nil {
+				return FlowView{}, err
+			}
+			return FlowView{Denial: &step}, nil
 		}
 		if c, cErr := s.rt.root.ConsentByPair(ctx, user.ID, client.ID); cErr == nil {
 			revision = c.Revision
@@ -116,6 +124,14 @@ func (s *AuthorizationService) DecideConsent(ctx context.Context, in ConsentInpu
 			return ErrUnauthenticated
 		}
 		if err := checkAccountGrant(ctx, tx, user, client.ID, flow.Scope); err != nil {
+			if errors.Is(err, ErrForbidden) {
+				if err := finishPendingFlow(ctx, tx, flow.ID, now); err != nil {
+					return err
+				}
+				step = redirectErrorStep(flow.RedirectURI, flow.State, "access_denied", "账号不满足目标站点准入策略")
+				step.ClearFlowCookie = true
+				return nil
+			}
 			return err
 		}
 		if err := s.rt.checkUserEmailForClient(ctx, tx, user.ID, client.AllowedEmailDomains); err != nil {

@@ -261,7 +261,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		}
 		// 首期保护变更也撤销会话，确保旧表单即便在解除保护后也无法重放。
 		if action != "enable" && !strings.HasPrefix(action, "revoke-rp/") {
-			if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+			if err := clearRevokedCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 				return err
 			}
 		}
@@ -318,7 +318,7 @@ func (s *AccountService) SetSharedPolicy(ctx context.Context, sub string, ids []
 		if err := tx.SetSharedClients(ctx, u.ID, ids, now); err != nil {
 			return err
 		}
-		if err := revokeUserCredentialsInTx(ctx, tx, u.ID, now); err != nil {
+		if err := clearRevokedCredentialsInTx(ctx, tx, u.ID, now); err != nil {
 			return err
 		}
 		if err := tx.AppendAdminEvent(ctx, event, model.AdminEvent{Actor: "CLI", Target: sub, Action: "set-shared", Reason: "更新共享账号应用白名单", At: now}); err != nil {

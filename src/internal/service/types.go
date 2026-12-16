@@ -261,6 +261,8 @@ type AuthorizationStep struct {
 
 // FlowView 表示渲染登录、注册或同意表单所需的服务端授权上下文。
 type FlowView struct {
+	// Denial 非空时流程已经结束，控制层只能执行拒绝回跳。
+	Denial           *AuthorizationStep
 	Tx               string
 	ClientID         string
 	ClientName       string

@@ -257,3 +257,47 @@ func TestDemoGrantBoundary(t *testing.T) {
 		t.Fatalf("共享身份兑换旧离线码: %v", err)
 	}
 }
+
+func TestConsentPolicyDenied(t *testing.T) {
+	for _, post := range []bool{false, true} {
+		ctx := context.Background()
+		env := newTestEnv(t, false, false)
+		session, browser, rp := env.setupVerifiedAdminAndRP(t)
+		svc := env.svcs.Authorization
+		req := AuthorizationInput{ClientID: rp.Client.ClientID, RedirectURI: "https://notes.example.org/callback", State: "valid", Scope: "openid profile", Nonce: "n", CodeChallengeMethod: "S256", CodeChallenge: oidc.ComputeS256Challenge(strings.Repeat("v", 43)), SessionCredential: session, BrowserCredential: browser, Prompt: "consent"}
+
+		req.ResponseType = "code"
+		step, err := svc.StartAuthorization(ctx, req)
+		if err != nil || step.Kind != StepNeedConsent {
+			t.Fatal(err)
+		}
+		flow := FlowInput{Tx: step.Tx, FlowCookie: step.FlowCookie, SessionCredential: session, BrowserCredential: browser}
+		view, err := svc.InspectAuthorization(ctx, flow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 仅改变准入条件，保留会话以覆盖确认期间最后一次策略复核。
+		env.execTestSQL(t, "UPDATE users SET role='user',policy_id='shared'")
+		bad := flow
+		bad.FlowCookie = strings.Repeat("A", 43)
+		if _, err := svc.InspectAuthorization(ctx, bad); !errors.Is(err, ErrFlowUnavailable) {
+			t.Fatal(err)
+		}
+		var denied AuthorizationStep
+		if post {
+			denied, err = svc.DecideConsent(ctx, ConsentInput{Tx: step.Tx, FlowCookie: step.FlowCookie, SessionCredential: session, BrowserCredential: browser, Decision: "allow", SnapshotScope: view.RequestedScope, SnapshotRevision: view.ConsentRevision, SnapshotPolicyVer: view.PolicyVersion, SnapshotNoticeVer: view.NoticeVersion})
+		} else {
+			v, e := svc.InspectAuthorization(ctx, flow)
+			if e != nil || v.Denial == nil {
+				t.Fatal(e)
+			}
+			denied = *v.Denial
+		}
+		if err != nil || denied.Kind != StepRedirectError || denied.ErrorCode != "access_denied" || denied.Code != "" || !denied.ClearFlowCookie || denied.State != req.State || denied.RedirectURI != req.RedirectURI {
+			t.Fatal(post, denied, err)
+		}
+		if _, err := svc.InspectAuthorization(ctx, flow); !errors.Is(err, ErrFlowUnavailable) {
+			t.Fatal("拒绝后仍可使用流程", err)
+		}
+	}
+}

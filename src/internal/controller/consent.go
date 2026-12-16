@@ -43,6 +43,10 @@ func (h *Handler) ConsentGet(w http.ResponseWriter, r *http.Request) {
 		h.renderLocalError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
 		return
 	}
+	if view.Denial != nil {
+		h.applyAuthorizationStep(w, r, *view.Denial, tx)
+		return
+	}
 	csrf := computeCSRF(sessCred, "POST", "/consent", tx,
 		strconv.FormatInt(view.NoticeVersion, 10), view.PolicyVersion,
 		strconv.FormatInt(view.ConsentRevision, 10), view.RequestedScope)

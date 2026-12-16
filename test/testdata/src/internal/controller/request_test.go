@@ -102,10 +102,11 @@ func TestSecretPageBoundary(t *testing.T) {
 	h.clock = func() time.Time { return now }
 	for _, expired := range []bool{false, true} {
 		handle, err := h.reserveSecret(1, 1)
-		h.publishSecret(handle, "client", "synthetic-secret")
 		if err != nil {
 			t.Fatal(err)
 		}
+		h.publishSecret(handle, "client", "synthetic-secret")
+
 		if _, ok := h.consumeOnceSecret(handle, 2, "client"); ok {
 			t.Fatal("跨会话领取")
 		}

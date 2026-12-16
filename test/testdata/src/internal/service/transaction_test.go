@@ -164,3 +164,37 @@ func TestSessionRenewalUsesTransactionTime(t *testing.T) {
 		t.Fatalf("到期时间意外改变 %d %v", row.ExpiresAt, err)
 	}
 }
+
+func TestCredentialRevisionBoundaries(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, false)
+	e.setupVerifiedAdminAndRP(t)
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	revision := func() int {
+		var n int
+		if err := db.QueryRow("SELECT security_revision FROM users WHERE username='owner'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	start := revision()
+	e.execTestSQL(t, "CREATE TRIGGER fail_revoke BEFORE UPDATE OF revoked_at ON sessions BEGIN SELECT RAISE(ABORT,'rollback'); END")
+	if err := e.svcs.Account.RevokeUserSessions(ctx, "owner"); err == nil || revision() != start {
+		t.Fatal("撤销失败时版本必须回滚", err)
+	}
+	e.execTestSQL(t, "DROP TRIGGER fail_revoke")
+	if err := e.svcs.Account.RevokeUserSessions(ctx, "owner"); err != nil || revision() != start+1 {
+		t.Fatal("单账号撤销", err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM grant_sessions JOIN users ON users.id=user_id WHERE username='owner'").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	if err := e.svcs.Maintenance.InvalidateCredentials(ctx); err != nil || revision() != start+2 {
+		t.Fatal("全站撤销", err)
+	}
+}

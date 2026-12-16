@@ -284,7 +284,7 @@ func (rt *sharedRuntime) applyClosure(ctx context.Context, tx *dao.Store, curren
 	if err := tx.SetClosure(ctx, current, id, due, current.PolicyRevision+1); err != nil {
 		return err
 	}
-	if err := revokeUserCredentialsInTx(ctx, tx, current.ID, now); err != nil {
+	if err := clearRevokedCredentialsInTx(ctx, tx, current.ID, now); err != nil {
 		return err
 	}
 	if _, err := tx.ClearUserConsents(ctx, current.ID); err != nil {

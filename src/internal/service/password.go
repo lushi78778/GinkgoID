@@ -73,7 +73,7 @@ func (s *AccountService) ChangePassword(ctx context.Context, in ChangePasswordIn
 		if err := tx.SaveLoginEvent(ctx, fresh.Subject, "change-password", "ok", source, now); err != nil {
 			return err
 		}
-		return revokeUserCredentialsInTx(ctx, tx, fresh.ID, now)
+		return clearRevokedCredentialsInTx(ctx, tx, fresh.ID, now)
 	})
 }
 
@@ -85,5 +85,5 @@ func resetPasswordInTx(ctx context.Context, tx *dao.Store, userID int64, hash []
 	if err := tx.ClearUserLoginMethods(ctx, userID); err != nil {
 		return err
 	}
-	return revokeUserCredentialsInTx(ctx, tx, userID, now)
+	return clearRevokedCredentialsInTx(ctx, tx, userID, now)
 }
