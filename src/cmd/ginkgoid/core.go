@@ -19,8 +19,8 @@ type coreRuntime struct {
 }
 
 // openRuntime 先锁定实例再校验结构。服务入口不初始化或升级业务库。
-func openRuntime(ctx context.Context, lookup func(string) (string, bool)) (*coreRuntime, func(), error) {
-	cfg, st, err := openCoreStore(ctx, lookup, true)
+func openRuntime(ctx context.Context, lookup func(string) (string, bool), readOnly bool) (*coreRuntime, func(), error) {
+	cfg, st, err := openCoreStore(ctx, lookup, readOnly)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -65,7 +65,7 @@ func coreProbe(st *coreRuntime) http.Handler {
 func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	st, closeRuntime, err := openRuntime(ctx, lookup)
+	st, closeRuntime, err := openRuntime(ctx, lookup, true)
 	if err != nil {
 		return err
 	}

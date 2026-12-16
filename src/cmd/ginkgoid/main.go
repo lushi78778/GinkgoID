@@ -61,7 +61,7 @@ func runFromConfig(args []string) error {
 
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("缺少子命令（支持 serve、healthcheck、init、migrate、doctor、admin、user、maintenance）")
+		return errors.New("缺少子命令（支持 serve、healthcheck、bootstrap、init、migrate、doctor、admin、user、maintenance）")
 	}
 	driver, hasDriver := lookup("GINKGOID_DB_DRIVER")
 	if hasDriver && (args[0] == "admin" || args[0] == "user" || args[0] == "maintenance") {
@@ -91,6 +91,8 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 		return runUserCLI(ctx, args[1:], lookup, stdin, stdout)
 	case "maintenance":
 		return runMaintenanceCLI(ctx, args[1:], lookup, stdout)
+	case "bootstrap":
+		return runBootstrap(ctx, args[1:], lookup, stdout)
 	case "init":
 		return runInit(ctx, args[1:], lookup, stdout)
 	case "migrate":

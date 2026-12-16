@@ -17,3 +17,37 @@ func (s *Store) SubjectExists(ctx context.Context, subject [16]byte) (bool, erro
 	err := s.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE subject = ?)", subject[:]).Scan(&found)
 	return found, Classify(err)
 }
+
+// LockAdministration 使用唯一的站点元数据行串行化管理员集合变更。
+// SQLite 已在 BEGIN IMMEDIATE 取得写锁，MySQL 必须显式锁定同一行。
+func (s *Store) LockAdministration(ctx context.Context) error {
+	return s.lockRow(ctx, "SELECT id FROM instance_meta WHERE id=?", 1)
+}
+
+// LockUser 在重查账号状态与修改凭据之间保持用户行锁。
+func (s *Store) LockUser(ctx context.Context, id int64) error {
+	return s.lockRow(ctx, "SELECT id FROM users WHERE id=?", id)
+}
+func (s *Store) lockRow(ctx context.Context, q string, id int64) error {
+	if s.tx == nil || s.readOnly {
+		return ErrConstraint
+	}
+	if s.driver == DriverMySQL {
+		q += " FOR UPDATE"
+	}
+	var got int64
+	return Classify(s.QueryRow(ctx, q, id).Scan(&got))
+}
+
+// ReplacePassword 只接受刚刚完成验证的那一版摘要。并发改密后旧证明不能覆盖新密码。
+func (s *Store) ReplacePassword(ctx context.Context, id int64, old, next string, now int64) (bool, error) {
+	if s.tx == nil || s.readOnly {
+		return false, ErrConstraint
+	}
+	res, err := s.Exec(ctx, "UPDATE user_passwords SET encoded_hash=?,changed_at=? WHERE user_id=? AND encoded_hash=?", next, now, id, old)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}

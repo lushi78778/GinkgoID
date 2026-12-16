@@ -49,7 +49,7 @@ func TestCLI_InitMigrateDoctor(t *testing.T) {
 	if err := run(ctx, []string{"init"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("init 失败: %v", err)
 	}
-	if !strings.Contains(out.String(), "基线初始化完成") || !strings.Contains(out.String(), "结构版本: 1") {
+	if !strings.Contains(out.String(), "基线初始化完成") || !strings.Contains(out.String(), "结构版本: 2") {
 		t.Fatalf("init 输出不符: %s", out.String())
 	}
 	if strings.Contains(out.String(), dir) {
@@ -73,7 +73,7 @@ func TestCLI_InitMigrateDoctor(t *testing.T) {
 	if err := run(ctx, []string{"migrate", "apply"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("migrate apply 失败: %v", err)
 	}
-	if !strings.Contains(out.String(), "版本 1 → 1") {
+	if !strings.Contains(out.String(), "版本 2 → 2") {
 		t.Fatalf("apply 输出不符: %s", out.String())
 	}
 
@@ -227,14 +227,14 @@ func TestCoreBoot(t *testing.T) {
 				}
 			}
 			lookup := envLookup(env)
-			if _, closeDB, err := openRuntime(ctx, lookup); err == nil {
+			if _, closeDB, err := openRuntime(ctx, lookup, true); err == nil {
 				closeDB()
 				t.Fatal("误接管空库")
 			}
 			if err := runInit(ctx, nil, lookup, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			st, closeDB, err := openRuntime(ctx, lookup)
+			st, closeDB, err := openRuntime(ctx, lookup, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,5 +250,27 @@ func TestCoreBoot(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBootstrapCommands(t *testing.T) {
+	env := storageEnv(t.TempDir(), "bootstrap.db")
+	lookup := envLookup(env)
+	ctx := context.Background()
+	if err := runInit(ctx, nil, lookup, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var a, b bytes.Buffer
+	if err := run(ctx, []string{"bootstrap", "create", "owner"}, lookup, nil, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, []string{"bootstrap", "reissue"}, lookup, nil, &b); err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.TrimSpace(a.String())) != 43 || b.String() == a.String() {
+		t.Fatal("补发未更换引导票据")
+	}
+	if err := run(ctx, []string{"admin", "bootstrap"}, lookup, nil, io.Discard); err == nil {
+		t.Fatal("不允许 2.0 配置打开旧库")
 	}
 }

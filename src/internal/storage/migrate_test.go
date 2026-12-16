@@ -24,7 +24,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 1 || len(plan.Pending) != 1 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 2 || len(plan.Pending) != 2 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -35,7 +35,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 1 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 2 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -55,7 +55,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 1 || baseline != 1 {
+		if rows != 2 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -410,4 +410,42 @@ func TestMigrationConnectionCannotFallBack(t *testing.T) {
 	if tables, err := st.listTables(ctx); err != nil || len(tables) != 0 {
 		t.Fatal("迁移错误回退到连接池", err)
 	}
+}
+
+// 已发布的 v1 基线经增量升级后必须与全新安装共用同一逻辑结构契约。
+func TestUpgradeBaselineToIdentity(t *testing.T) {
+	eachDriver(t, func(t *testing.T, d Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, d)
+		steps, err := loadMigrations(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.createMigrationTable(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.applyMigration(ctx, steps[0], true, fixedNow()); err != nil {
+			t.Fatal(err)
+		}
+		id := []byte("0123456789abcdef")
+		const issuer = "https://id.example.org"
+		if _, err := st.Exec(ctx, "INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES (1,?,?,1)", id, issuer); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.InsertPending(ctx, [16]byte{1}, "existing", 1); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := Apply(ctx, st, issuer, fixedNow()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if exists, err := st.SubjectExists(ctx, [16]byte{1}); !exists || err != nil {
+			t.Fatal("升级丢失原主体", err)
+		}
+		plan, err := Plan(ctx, st)
+		if err != nil || string(plan.InstanceID) != string(id) || plan.Current != len(steps) {
+			t.Fatal("升级状态不一致", err)
+		}
+	})
 }

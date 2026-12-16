@@ -73,4 +73,68 @@ var logicalContract = []tableSpec{
 			{Columns: []string{"user_id"}, ReferencedTable: "users"},
 		},
 	},
+	{
+		Name: "user_passwords",
+		Columns: []columnSpec{
+			{"user_id", true}, {"encoded_hash", true}, {"changed_at", true},
+		},
+		UniqueKeys:  [][]string{{"user_id"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
+		Name: "user_roles",
+		Columns: []columnSpec{
+			{"user_id", true}, {"role", true}, {"granted_at", true}, {"granted_by", false},
+		},
+		UniqueKeys: [][]string{{"user_id", "role"}},
+		ForeignKeys: []foreignKeySpec{
+			{Columns: []string{"user_id"}, ReferencedTable: "users"},
+			{Columns: []string{"granted_by"}, ReferencedTable: "users"},
+		},
+	},
+	{
+		Name: "account_policies",
+		Columns: []columnSpec{
+			{"user_id", true}, {"can_edit_identity", true}, {"can_bind_external", true},
+			{"can_close_account", true}, {"can_export_data", true}, {"client_mode", true},
+			{"require_mfa", true}, {"updated_at", true},
+		},
+		UniqueKeys:  [][]string{{"user_id"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
+		Name: "account_allowed_clients",
+		Columns: []columnSpec{
+			{"user_id", true}, {"client_id", true}, {"created_at", true},
+		},
+		UniqueKeys: [][]string{{"user_id", "client_id"}},
+		ForeignKeys: []foreignKeySpec{
+			{Columns: []string{"user_id"}, ReferencedTable: "users"},
+			{Columns: []string{"client_id"}, ReferencedTable: "clients"},
+		},
+	},
+	{
+		Name: "email_challenges",
+		Columns: []columnSpec{
+			{"challenge_hash", true}, {"purpose", true}, {"address", true}, {"address_key", true},
+			{"code_mac", true}, {"placeholder", true}, {"failed_attempts", true},
+			{"issued_at", true}, {"expires_at", true}, {"consumed_at", false},
+		},
+		UniqueKeys: [][]string{{"challenge_hash"}},
+	},
+	{
+		Name: "security_budgets",
+		Columns: []columnSpec{
+			{"bucket", true}, {"key_digest", true}, {"window_start", true}, {"window_end", true}, {"count", true},
+		},
+		UniqueKeys: [][]string{{"bucket", "key_digest", "window_start"}},
+	},
+	{
+		Name: "bootstrap_tokens",
+		Columns: []columnSpec{
+			{"token_hash", true}, {"user_id", true}, {"created_at", true}, {"expires_at", true}, {"consumed_at", false},
+		},
+		UniqueKeys:  [][]string{{"token_hash"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
 }
