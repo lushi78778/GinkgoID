@@ -107,6 +107,20 @@ func TestBrowserFlow(t *testing.T) {
 			}
 			login = post(get("/login", 200), "/identify", url.Values{"username": {"owner"}}, 200).Body.String()
 			post(login, "/login", credentials, 303)
+			verifyPage := get("/verify", 200)
+			for attempt := 1; attempt <= 6; attempt++ {
+				status := 400
+				if attempt == 6 {
+					status = 429
+				}
+				invalid := post(verifyPage, "/verify", url.Values{"code": {"wrong"}}, status)
+				if !strings.Contains(invalid.Body.String(), `href="/recover"`) {
+					t.Fatal("验证失败丢失恢复入口", attempt)
+				}
+				if status == 429 && invalid.Header().Get("Retry-After") == "" {
+					t.Fatal("未返回冷却时间")
+				}
+			}
 			recoverPage := get("/recover", 200)
 			if !strings.Contains(recoverPage, `name="permit"`) {
 				t.Fatal("缺少批准输入框")

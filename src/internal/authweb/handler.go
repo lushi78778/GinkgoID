@@ -303,15 +303,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				redirect(w, r, "/account")
 				return nil
 			}
-			if !setup {
-				_, roleErr := identity.RecoveryRole(ctx, a.st, token, browser, now)
-				if roleErr != nil && !errors.Is(roleErr, identity.ErrForbidden) {
-					return roleErr
-				}
-				p.CanRecover = roleErr == nil
-			}
-			p.CanEnroll = setup
-			p.Screen = "verify"
+			return a.verificationPage(ctx, p, token, browser, setup, now)
 		case "/passkey/register":
 			redirect(w, r, "/login")
 		case "/terms", "/privacy":
@@ -359,7 +351,14 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	case "/verify":
 		result, err = a.m.VerifyTOTP(ctx, a.st, token, browser, f("code"), now)
 		if err != nil {
-			p.Screen = "verify"
+			var budget *identity.BudgetExceededError
+			if errors.Is(err, identity.ErrInvalidCode) || errors.As(err, &budget) {
+				if pageErr := a.verificationPage(ctx, p, token, browser, false, now); pageErr != nil {
+					return pageErr
+				}
+			} else {
+				p.Screen = "verify"
+			}
 			return err
 		}
 	case "/enroll":
@@ -494,4 +493,18 @@ func finishLogin(w http.ResponseWriter, r *http.Request, result identity.LoginRe
 	} else {
 		redirect(w, r, "/account")
 	}
+}
+
+// 错误码不消费首验。重绘时重新检查恢复资格，避免用户输错动态码后丢失恢复入口。
+func (a *handler) verificationPage(ctx context.Context, p *page, token, browser string, setup bool, now int64) error {
+	if !setup {
+		_, err := identity.RecoveryRole(ctx, a.st, token, browser, now)
+		if err != nil && !errors.Is(err, identity.ErrForbidden) {
+			return err
+		}
+		p.CanRecover = err == nil
+	}
+	p.CanEnroll = setup
+	p.Screen = "verify"
+	return nil
 }

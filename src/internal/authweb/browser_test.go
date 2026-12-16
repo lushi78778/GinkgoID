@@ -1,8 +1,11 @@
 package authweb
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -44,9 +47,55 @@ func TestChromium(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.StartTLS()
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("Chromium 验收失败 %v %s", err, b)
-	} else {
-		t.Log(string(b))
+	// 批准请求仅通过测试子进程管道传递，测试站不增加任何运维 HTTP 接口。
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	approved := false
+	scanner := bufio.NewScanner(out)
+	for scanner.Scan() {
+		if scanner.Text() != "REQUEST_ADMIN_APPROVAL" {
+			t.Log(scanner.Text())
+			continue
+		}
+		if approved {
+			cancel()
+			break
+		}
+		approved = true
+		err = approveTestRecovery(ctx, srv.Config.Handler.(*handler).st, pipe)
+		if err != nil {
+			cancel()
+			break
+		}
+	}
+	if err != nil || scanner.Err() != nil {
+		cancel()
+	}
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil || scanner.Err() != nil || !approved {
+		t.Fatalf("Chromium 验收失败 %v %v %v %s", waitErr, err, scanner.Err(), diagnostic.String())
+	}
+}
+
+func approveTestRecovery(ctx context.Context, st *storage.Store, pipe io.Writer) error {
+	var id int64
+	if err := st.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", "siteowner").Scan(&id); err != nil {
+		return err
+	}
+	u, err := identity.UserByID(ctx, st, id)
+	if err != nil {
+		return err
+	}
+	permit, err := identity.ApproveAdminRecovery(ctx, st, u.Subject, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(pipe, permit)
+	return err
 }
