@@ -276,13 +276,7 @@ func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, 
 		if n != 1 {
 			return ErrInvalidCode
 		}
-		ttl := int64(30 * 86400)
-		if p.admin {
-			ttl = 8 * 3600
-		}
-		out = LoginResult{Token: NewBrowserToken(), ExpiresAt: now + ttl}
-		th := digestKey(out.Token)
-		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,'session',?,?)`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)
+		out, err = issueVerifiedSession(ctx, tx, p, now)
 		return err
 	})
 	if err != nil {
@@ -332,6 +326,10 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 		}
 		out = LoginResult{Token: NewBrowserToken(), FirstOnly: true, ExpiresAt: now + 300}
 		th := digestKey(out.Token)
+		// 丢失的设备可能同时持有通行密钥；恢复后必须重新登记。
+		if _, err := tx.Exec(ctx, "DELETE FROM login_passkeys WHERE user_id=?", p.id); err != nil {
+			return err
+		}
 		// 保留因素记录阻止密码降级；旧设备密钥立即清除。中断后可以用另一枚恢复码重试。
 		if _, err := tx.Exec(ctx, "UPDATE login_totp SET recovery_hash=?,sealed_secret=? WHERE user_id=?", th[:], []byte{}, p.id); err != nil {
 			return err

@@ -140,7 +140,15 @@ func TestMFAFlow(t *testing.T) {
 		if _, err := m.Recover(ctx, st, first.Token, browser, e.Codes[0], now); !errors.Is(err, ErrInvalidCode) {
 			t.Fatal(err)
 		}
+		// 模拟丢失设备同时登记的公钥，恢复必须同步撤销。
+		if _, err := st.Exec(ctx, "INSERT INTO login_passkeys(key_hash,user_id,credential,created_at) VALUES(?,?,?,?)", make([]byte, 32), u.ID, []byte("{}"), now); err != nil {
+			t.Fatal(err)
+		}
 		recovery := race(func(token string) (LoginResult, error) { return m.Recover(ctx, st, token, browser, e.Codes[1], now) })
+		var remaining int
+		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM login_passkeys WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 0 {
+			t.Fatalf("恢复后通行密钥残留 %d: %v", remaining, err)
+		}
 		for _, r := range []LoginResult{session, recovery} {
 			if _, err := SessionUser(ctx, st, r.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
 				t.Fatal(err)

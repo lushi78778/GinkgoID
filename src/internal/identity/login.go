@@ -117,6 +117,29 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 		return ErrInvalidInput
 	}
 	bh := digestKey(browser)
-	_, err := st.Exec(ctx, "DELETE FROM login_credentials WHERE browser_hash=?", bh[:])
-	return err
+	// 登记挑战绑定到会话，随会话失效。独立登录挑战需要显式取消。
+	scope := keyScope(browser, "")
+	return st.WithTx(ctx, func(tx *storage.Store) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM passkey_challenges WHERE scope_hash=?", scope[:]); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM login_credentials WHERE browser_hash=?", bh[:])
+		return err
+	})
+}
+
+// 动态码和经过设备用户验证的通行密钥共用会话期限，调用前须锁定用户并复核身份。
+func issueVerifiedSession(ctx context.Context, tx *storage.Store, p factorProof, now int64) (LoginResult, error) {
+	ttl := int64(30 * 86400)
+	if p.admin {
+		ttl = 8 * 3600
+	}
+	out := LoginResult{Token: NewBrowserToken(), ExpiresAt: now + ttl}
+	th := digestKey(out.Token)
+	_, err := tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,'session',?,?)`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)
+
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }

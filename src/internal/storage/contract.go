@@ -23,6 +23,21 @@ type tableSpec struct {
 
 var logicalContract = []tableSpec{
 	{
+		Name: "login_passkeys",
+		Columns: []columnSpec{
+			{"key_hash", true}, {"user_id", true}, {"credential", true}, {"created_at", true}, {"frozen_at", false},
+		},
+		UniqueKeys:  [][]string{{"key_hash"}},
+		ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}},
+	},
+	{
+		Name: "passkey_challenges",
+		Columns: []columnSpec{
+			{"scope_hash", true}, {"challenge_hash", true}, {"session_data", true}, {"expires_at", true},
+		},
+		UniqueKeys: [][]string{{"scope_hash"}},
+	},
+	{
 		Name: "login_totp",
 		Columns: []columnSpec{
 			{"user_id", true}, {"sealed_secret", true}, {"last_step", true},
