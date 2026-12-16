@@ -594,3 +594,21 @@ func TestProtectionAuditMigration151(t *testing.T) {
 		}
 	}
 }
+
+// 延迟外键约束让 SQL 成功而提交失败，不能据此断言外部日志可安全作废。
+func TestTransferCommitFailureKeepsPending(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.exec.ExecContext(ctx, `CREATE TABLE deferred_transfer(uid INTEGER REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+		t.Fatal(err)
+	}
+	inserted, aborted := false, false
+	err := st.WithTxRollback(ctx, func(tx *Store) error {
+		_, err := tx.exec.ExecContext(ctx, "INSERT INTO deferred_transfer VALUES(-1)")
+		inserted = err == nil
+		return err
+	}, func() error { aborted = true; return nil })
+	if !inserted || err == nil || aborted {
+		t.Fatal(inserted, err, aborted)
+	}
+}

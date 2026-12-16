@@ -612,6 +612,27 @@ func runMaintenanceCLI(ctx context.Context, args []string, lookup func(string) (
 		return errors.New("maintenance 需要子命令")
 	}
 	switch args[0] {
+	case "check-admin-transfers":
+		if len(args) != 1 {
+			return errors.New("check-admin-transfers 不接受参数")
+		}
+		cfg, err := config.Load(lookup, false)
+		if err != nil {
+			return err
+		}
+		j, err := journal.Open(cfg.PrivacyJournalPath)
+		if err != nil {
+			return err
+		}
+		// 绕过常规 CLI 初始化，避免诊断时迁移数据库或修改日志。
+		st, err := dao.OpenReadOnly(cfg.DBPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close(context.Background())
+		report, err := service.CheckAdminTransfers(ctx, st, service.Options{PrivacyKeys: cfg.PrivacyKeys, Journal: j})
+		_, writeErr := fmt.Fprintf(stdout, "交接核对：待核对 %d，已完成 %d，已回滚 %d，角色或版本冲突 %d，主体缺失 %d\n", report.Pending, report.Completed, report.Aborted, report.Conflicts, report.Missing)
+		return errors.Join(err, writeErr)
 	case "restore-backup", "confirm-restore", "invalidate-credentials", "migrate-test-subject", "reset-rate-limits":
 	default:
 		return fmt.Errorf("未知 maintenance 子命令 %q", args[0])

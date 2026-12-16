@@ -627,10 +627,32 @@ func TestAdminTransferCheckpoint(t *testing.T) {
 	env.execTestSQL(t, "INSERT INTO user_emails(user_id,binding_id,address,domain,verified_at) SELECT id,randomblob(16),'visitor@example.org','example.org',1 FROM users WHERE username='visitor'")
 	snap := backupForRestoreTest(t, env.dbPath)
 	in := TransferAdminInput{FromSubject: owner.Subject, ToSubject: sub, ActionID: "handover"}
+	// 在 pending 已经落盘后让最后一条 SQL 失败，验证确认回滚与使用同一操作号重试。
+	env.execTestSQL(t, "CREATE TRIGGER fail_transfer BEFORE INSERT ON admin_audit_events WHEN NEW.action='transfer-admin' BEGIN SELECT RAISE(ABORT,'rollback'); END")
+	if err := a.TransferAdmin(ctx, in); err == nil {
+		t.Fatal("交接应回滚")
+	}
+	env.execTestSQL(t, "DROP TRIGGER fail_transfer")
+	ro, err := dao.OpenReadOnly(env.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close(ctx)
+	report, err := CheckAdminTransfers(ctx, ro, a.rt.opts)
+	if err != nil || report.Aborted != 1 || report.Pending != 0 {
+		t.Fatal(report, err)
+	}
+	if err := env.svcs.Maintenance.replayPendingJournal(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := a.TransferAdmin(ctx, in); err != nil {
 			t.Fatal(err)
 		}
+	}
+	report, err = CheckAdminTransfers(ctx, ro, a.rt.opts)
+	if err != nil || report.Completed != 1 || report.Aborted != 1 {
+		t.Fatal(report, err)
 	}
 	for _, subject := range []string{owner.Subject, sub} {
 		u, err := env.st.UserBySubject(ctx, subject)
@@ -643,12 +665,39 @@ func TestAdminTransferCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close(ctx)
+	report, err = CheckAdminTransfers(ctx, db, a.rt.opts)
+	if err == nil || report.Conflicts != 1 {
+		t.Fatal("旧快照诊断未发现冲突", report, err)
+	}
 	services, err := NewServices(ctx, db, a.rt.opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := services.Maintenance.RestoreBackup(ctx); err == nil || !strings.Contains(err.Error(), "管理员交接") {
 		t.Fatal("旧快照未拦截", err)
+	}
+	// 模拟另一笔提交结果不明的交接。普通启动也必须保留冲突待办。
+	entries, err := a.rt.opts.Journal.ReadAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending model.PrivacyJournalEntry
+	for _, entry := range entries {
+		if entry.Action == "admin_transfer" && entry.Status == "completed" {
+			pending = entry
+		}
+	}
+	pending.Status = "pending"
+	pending.ActionID = "uncertain-transfer"
+	pending.TargetRevision++
+	if err := a.rt.opts.Journal.Append(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svcs.Maintenance.RunStartupChecks(ctx); !errors.Is(err, errTransferConflict) {
+		t.Fatal(err)
+	}
+	if rows, err := a.rt.opts.Journal.Pending(ctx); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
 	}
 }
 

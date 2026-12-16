@@ -119,28 +119,16 @@ func (s *MaintenanceService) RestoreBackup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// 相同动作的 pending 与 completed 内容一致，状态以已办结为准。
-	actions := make([]model.PrivacyJournalEntry, 0, len(entries))
-	indices := make(map[string]int)
-	for _, entry := range entries {
-		if entry.ActionID == "" || (entry.Status != "pending" && entry.Status != "completed") {
-			return errors.New("处置日志包含无效的动作编号或状态")
-		}
-		if i, ok := indices[entry.ActionID]; ok {
-			prior := actions[i]
-			prior.Status = entry.Status
-			if prior != entry {
-				return fmt.Errorf("处置日志的同一动作存在不同内容: %s", entry.ActionID)
-			}
-			if entry.Status == "completed" {
-				actions[i] = entry
-			}
-			continue
-		}
-		indices[entry.ActionID] = len(actions)
-		actions = append(actions, entry)
+	resolved, err := model.JournalActions(entries)
+	if err != nil {
+		return err
 	}
-
+	actions := resolved[:0]
+	for _, entry := range resolved {
+		if entry.Status != "aborted" {
+			actions = append(actions, entry)
+		}
+	}
 	seqNum, seqErr := s.rt.opts.Journal.ReadSubjectNumber(ctx)
 	if seqErr != nil && !errors.Is(seqErr, os.ErrNotExist) {
 		return seqErr
@@ -348,32 +336,8 @@ func (s *MaintenanceService) applyJournalEntry(ctx context.Context, tx *dao.Stor
 		}
 		return tx.SetClosure(ctx, u, id, entry.ClosureDue, entry.PolicyRevision)
 	case "admin_transfer":
-		// 不从旧快照自动恢复管理员权限。双方版本未覆盖交接时拒绝开放服务。
-		other := entry
-		other.SubjectMAC = entry.TransferTarget
-		targetID, _, err := idx.lookup(other)
-		if err != nil {
-			return err
-		}
-		if entry.PolicyRevision < 1 || entry.TargetRevision < 1 || entry.SubjectMAC == entry.TransferTarget {
-			return errors.New("管理员交接日志无效")
-		}
-		for _, side := range []struct {
-			id, revision int64
-			admin        bool
-		}{{userID, entry.PolicyRevision, false}, {targetID, entry.TargetRevision, true}} {
-			if side.id == 0 {
-				continue
-			}
-			u, err := tx.UserByID(ctx, side.id)
-			if err != nil {
-				return err
-			}
-			if u.PolicyRevision < side.revision || u.PolicyRevision == side.revision && u.IsAdmin != side.admin {
-				return errors.New("快照与管理员交接不一致，请隔离复核双方角色")
-			}
-		}
-		return nil
+		_, err := checkTransferRoles(ctx, tx, entry, idx)
+		return err
 	case "account_policy":
 		// 正常启动不将未提交的管理请求当成已生效。隔离恢复不能从旧库推断最新策略，先停用再复核。
 		if entry.PolicyRevision < 1 {
@@ -499,4 +463,105 @@ func (s *MaintenanceService) revokeOfflineOnDisable(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// TransferReport 仅输出交接统计，避免在终端泄露主体、日志指纹或操作号。
+type TransferReport struct {
+	Pending, Completed, Aborted, Conflicts, Missing int
+}
+
+// CheckAdminTransfers 在只读快照中沿用启动时的角色及修订检查，不重放日志或修正账号。
+// 历史主体可能已经注销，单列无法比对的记录以便人工复核。
+func CheckAdminTransfers(ctx context.Context, st *dao.Store, opts Options) (TransferReport, error) {
+	var report TransferReport
+	if opts.Journal == nil {
+		return report, errors.New("诊断需要独立处置日志")
+	}
+	entries, err := opts.Journal.ReadAll(ctx)
+	if err != nil {
+		return report, err
+	}
+	actions, err := model.JournalActions(entries)
+	if err != nil {
+		return report, err
+	}
+	checks := actions[:0]
+	for _, entry := range actions {
+		if entry.Action != "admin_transfer" {
+			continue
+		}
+		switch entry.Status {
+		case "aborted":
+			report.Aborted++
+			continue
+		case "pending":
+			report.Pending++
+		case "completed":
+			report.Completed++
+		}
+		checks = append(checks, entry)
+	}
+	s := MaintenanceService{rt: &sharedRuntime{opts: opts}}
+	err = st.WithReadTx(ctx, func(tx *dao.Store) error {
+		idx, err := s.buildSubjectIndex(ctx, tx, checks)
+		if err != nil {
+			return err
+		}
+		for _, entry := range checks {
+			missing, err := checkTransferRoles(ctx, tx, entry, idx)
+			if errors.Is(err, errTransferConflict) {
+				report.Conflicts++
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if missing {
+				report.Missing++
+			}
+		}
+		if report.Conflicts > 0 {
+			return errTransferConflict
+		}
+		if report.Missing > 0 {
+			return errors.New("管理员交接有主体缺失，请核对历史注销记录")
+		}
+		return nil
+	})
+	return report, err
+}
+
+var errTransferConflict = errors.New("快照与管理员交接不一致，请隔离复核双方角色")
+
+func checkTransferRoles(ctx context.Context, tx *dao.Store, entry model.PrivacyJournalEntry, idx subjectMACIndex) (bool, error) {
+	userID, _, err := idx.lookup(entry)
+	if err != nil {
+		return false, err
+	}
+	// 不从旧快照自动恢复管理员权限。双方版本未覆盖交接时拒绝开放服务。
+	other := entry
+	other.SubjectMAC = entry.TransferTarget
+	targetID, _, err := idx.lookup(other)
+	if err != nil {
+		return false, err
+	}
+	if entry.PolicyRevision < 1 || entry.TargetRevision < 1 || entry.SubjectMAC == entry.TransferTarget {
+		return false, errors.New("管理员交接日志无效")
+	}
+	for _, side := range []struct {
+		id, revision int64
+		admin        bool
+	}{{userID, entry.PolicyRevision, false}, {targetID, entry.TargetRevision, true}} {
+		if side.id == 0 {
+			continue
+		}
+		u, err := tx.UserByID(ctx, side.id)
+		if err != nil {
+			return false, err
+		}
+		if u.PolicyRevision < side.revision || u.PolicyRevision == side.revision && u.IsAdmin != side.admin {
+			return false, errTransferConflict
+		}
+	}
+	return userID == 0 || targetID == 0, nil
 }

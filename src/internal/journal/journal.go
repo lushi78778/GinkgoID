@@ -194,7 +194,7 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 	return entries, nil
 }
 
-// Pending 返回所有已写入 pending 但尚未有对应 completed 状态的待重放处置记录。
+// Pending 返回所有已写入 pending 但尚未有对应终态的待重放处置记录。
 func (j *Journal) Pending(ctx context.Context) ([]model.PrivacyJournalEntry, error) {
 	entries, err := j.ReadAll(ctx)
 	if errors.Is(err, os.ErrNotExist) {
@@ -203,26 +203,15 @@ func (j *Journal) Pending(ctx context.Context) ([]model.PrivacyJournalEntry, err
 	if err != nil {
 		return nil, err
 	}
-	completed := make(map[string]struct{})
-	for _, e := range entries {
-		if e.Status == "completed" {
-			completed[e.ActionID] = struct{}{}
-		}
+	actions, err := model.JournalActions(entries)
+	if err != nil {
+		return nil, err
 	}
 	var pending []model.PrivacyJournalEntry
-	seenPending := make(map[string]struct{})
-	for _, e := range entries {
-		if e.Status != "pending" {
-			continue
+	for _, e := range actions {
+		if e.Status == "pending" {
+			pending = append(pending, e)
 		}
-		if _, done := completed[e.ActionID]; done {
-			continue
-		}
-		if _, dup := seenPending[e.ActionID]; dup {
-			continue
-		}
-		seenPending[e.ActionID] = struct{}{}
-		pending = append(pending, e)
 	}
 	return pending, nil
 }

@@ -75,6 +75,13 @@ func TestCLI_BootstrapUserAndMaintenance(t *testing.T) {
 	if err := os.WriteFile(env["GINKGOID_PRIVACY_JOURNAL_PATH"], nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	out.Reset()
+	if err := run(ctx, []string{"maintenance", "check-admin-transfers"}, lookup, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "待核对 0") {
+		t.Fatal(out.String(), err)
+	}
+	if info, err := os.Stat(env["GINKGOID_PRIVACY_JOURNAL_PATH"]); err != nil || info.Size() != 0 {
+		t.Fatal("诊断改写处置日志", err)
+	}
 	if err := run(ctx, []string{"maintenance", "restore-backup"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("恢复时明确提供空处置日志应成功，实际 %v", err)
 	}

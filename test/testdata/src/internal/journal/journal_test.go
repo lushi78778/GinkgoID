@@ -179,3 +179,37 @@ func TestJournalCommitBoundary(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestTransferTerminalStates(t *testing.T) {
+	ctx := context.Background()
+	j, err := Open(filepath.Join(t.TempDir(), "actions.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := model.PrivacyJournalEntry{ActionID: "transfer-1", Action: "admin_transfer", Status: "pending"}
+	for _, status := range []string{"pending", "aborted", "completed"} {
+		e.Status = status
+		if err := j.Append(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := j.Pending(ctx)
+		switch status {
+		case "pending":
+			if err != nil || len(rows) != 1 {
+				t.Fatal(rows, err)
+			}
+		case "aborted":
+			if err != nil || len(rows) != 0 {
+				t.Fatal(rows, err)
+			}
+		case "completed":
+			if err == nil {
+				t.Fatal("冲突终态必须中止重放")
+			}
+		}
+	}
+	e.Status = "aborted"
+	if _, err := model.JournalActions([]model.PrivacyJournalEntry{e}); err == nil {
+		t.Fatal("不接受孤立回滚记录")
+	}
+}

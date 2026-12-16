@@ -88,6 +88,19 @@ func verifyPragmas(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// OpenReadOnly 供离线诊断使用。禁止创建数据库、设置 WAL 或运行迁移。
+func OpenReadOnly(path string) (*Store, error) {
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("诊断需要数据库绝对路径")
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	return &Store{readers: db, exec: db, readOnly: true}, nil
+}
+
 // Close 关闭底层 SQLite 连接池，应在 HTTP 服务和清理任务停止后调用。
 func (s *Store) Close(ctx context.Context) error {
 	if s.readers != nil {
@@ -142,6 +155,15 @@ func (s *Store) CheckIntegrity(ctx context.Context) error {
 
 // WithTx 在立即写入事务（BEGIN IMMEDIATE）内执行 fn，回调返回 nil 时提交，其他情况确保回滚。
 func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
+	return s.WithTxRollback(ctx, fn, nil)
+}
+
+// WithTxRollback 仅在回调失败并且数据库明确确认回滚时通知外部日志。
+// Commit 返回错误、上下文抢先终止事务等结果不明的情况保留待核对状态。
+func (s *Store) WithTxRollback(ctx context.Context, fn func(*Store) error, afterRollback func() error) error {
+	if s.readOnly {
+		return errors.New("只读连接禁止写事务")
+	}
 	if s.tx != nil {
 		return errors.New("禁止嵌套调用 WithTx")
 	}
@@ -149,21 +171,30 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
 	if err != nil {
 		return fmt.Errorf("开启写事务: %w", err)
 	}
-	committed := false
+	finished := false
 	defer func() {
-		if !committed {
+		if !finished {
 			_ = tx.Rollback()
 		}
 	}()
 	txStore := &Store{db: s.db, tx: tx, exec: tx}
 	// 回调只用 txStore 读写。根 Store 可能使用另一条连接，无法看到本事务内尚未提交的数据。
 	if err := fn(txStore); err != nil {
+		if afterRollback != nil {
+			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+				return errors.Join(err, rollbackErr)
+			}
+			finished = true
+			if logErr := afterRollback(); logErr != nil {
+				return errors.Join(err, logErr)
+			}
+		}
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交写事务: %w", err)
 	}
-	committed = true
+	finished = true
 	return nil
 }
 

@@ -222,7 +222,7 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 	hash := sha256.Sum256([]byte(in.ActionID))
 	id := "transfer:" + hex.EncodeToString(hash[:])
 	var checkpoint model.PrivacyJournalEntry
-	err := s.rt.root.WithTx(ctx, func(tx *dao.Store) error {
+	err := s.rt.root.WithTxRollback(ctx, func(tx *dao.Store) error {
 		same, err := tx.SameAdminRequest(ctx, id, in.FromSubject, in.ToSubject, "transfer-admin", "")
 		if err != nil || same {
 			return err
@@ -267,16 +267,29 @@ func (s *AccountService) TransferAdmin(ctx context.Context, in TransferAdminInpu
 				return err
 			}
 		}
-		if err := tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: fromUser.Subject, Target: toUser.Subject, Action: "transfer-admin", At: now}); err != nil {
-			return err
+		if s.rt.opts.Journal != nil {
+			// 请求摘要负责业务幂等。每次尝试另取日志编号，防止回滚后的重试继承旧终态。
+			attempt, err := s.rt.randBase64URL(24)
+			if err != nil {
+				return err
+			}
+			version, source := s.rt.journalSubjectMAC(fromUser.PrivacySubject)
+			_, target := s.rt.journalSubjectMAC(toUser.PrivacySubject)
+			entry := model.PrivacyJournalEntry{ActionID: "admin_transfer:" + attempt, RequestID: id, Action: "admin_transfer", Status: "pending", KeyVersion: version, SubjectMAC: source, TransferTarget: target, PolicyRevision: fromUser.PolicyRevision + 1, TargetRevision: toUser.PolicyRevision + 1, OccurredAt: now}
+			if err := s.rt.opts.Journal.Append(ctx, entry); err != nil {
+				return err
+			}
+			checkpoint = entry
 		}
-		if s.rt.opts.Journal == nil {
+		return tx.AppendAdminEvent(ctx, id, model.AdminEvent{Actor: fromUser.Subject, Target: toUser.Subject, Action: "transfer-admin", At: now})
+	}, func() error {
+		if checkpoint.ActionID == "" {
 			return nil
 		}
-		version, source := s.rt.journalSubjectMAC(fromUser.PrivacySubject)
-		_, target := s.rt.journalSubjectMAC(toUser.PrivacySubject)
-		checkpoint = model.PrivacyJournalEntry{ActionID: id, Action: "admin_transfer", Status: "pending", KeyVersion: version, SubjectMAC: source, TransferTarget: target, PolicyRevision: fromUser.PolicyRevision + 1, TargetRevision: toUser.PolicyRevision + 1, OccurredAt: now}
-		return s.rt.opts.Journal.Append(ctx, checkpoint)
+		logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		checkpoint.Status = "aborted"
+		return s.rt.opts.Journal.Append(logCtx, checkpoint)
 	})
 	if err != nil {
 		return err
