@@ -1,0 +1,196 @@
+package authweb
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/provider"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
+)
+
+func testPair(t *testing.T) ([]byte, []byte) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: priv}), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})
+}
+
+func TestProtocol(t *testing.T) {
+	priv, pub := testPair(t)
+	next, nextPub := testPair(t)
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		const origin = "https://id.example.org"
+		ctx := t.Context()
+		a := testApp(t, d, origin, func(context.Context, mailer.Message) error { return nil }).(*handler)
+		var err error
+		a.signing, err = oidc.NewKeySet(priv, [][]byte{nextPub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, browser, secret := identity.NewBrowserToken(), identity.NewBrowserToken(), identity.NewBrowserToken()
+		storagetest.Synthetic(t, a.st, token, browser, secret)
+		jar, get, post, req := browserRequests(t, a, origin)
+		set := func(name, value string) { jar[name] = &http.Cookie{Name: name, Value: value} }
+		set(browserCookie, browser)
+		set(sessionCookie, token)
+		machine := func(path, id string, v url.Values, status int) map[string]any {
+			t.Helper()
+			method := "POST"
+			if v == nil {
+				method = "GET"
+			}
+			r := httptest.NewRequest(method, origin+path, strings.NewReader(v.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if path == "/userinfo" {
+				r.Header.Set("Authorization", "Bearer "+id)
+			} else if id != "" {
+				r.SetBasicAuth(id, secret+id)
+			}
+			w := httptest.NewRecorder()
+			a.ServeHTTP(w, r)
+			if w.Code != status || len(w.Result().Cookies()) != 0 {
+				t.Fatalf("%s 状态 %d", path, w.Code)
+			}
+			var body map[string]any
+			if w.Body.Len() > 0 && json.Unmarshal(w.Body.Bytes(), &body) != nil {
+				t.Fatal("响应不是 JSON")
+			}
+			return body
+		}
+		if machine("/.well-known/openid-configuration", "", nil, 200)["issuer"] != origin {
+			t.Fatal("issuer")
+		}
+		if len(machine("/jwks.json", "", nil, 200)["keys"].([]any)) != 2 {
+			t.Fatal("公钥重叠")
+		}
+		verifier := identity.NewBrowserToken()
+		const redirectURI = "https://alpha.example.org/cb"
+		q := url.Values{"client_id": {"alpha"}, "redirect_uri": {redirectURI}, "response_type": {"code"}, "scope": {"openid profile offline_access"}, "nonce": {"sample"}, "state": {"original"}, "code_challenge_method": {"S256"}, "code_challenge": {oidc.ComputeS256Challenge(verifier)}}
+		authorize := func() string { return "/authorize?" + q.Encode() }
+		get(authorize()+"&state=again", 400)
+		q.Set("redirect_uri", "https://elsewhere.example.org/")
+		if req(authorize(), "", "", "", 400).Header().Get("Location") != "" {
+			t.Fatal("非法回调")
+		}
+		q.Set("redirect_uri", redirectURI)
+		q.Set("prompt", "none")
+		if !strings.Contains(req(authorize(), "", "", "", 303).Header().Get("Location"), "consent_required") {
+			t.Fatal("静默同意")
+		}
+		q.Del("prompt")
+		q.Set("max_age", "0")
+		if req(authorize(), "", "", "", 303).Header().Get("Location") != "/reauth" || jar[sessionCookie] == nil || jar[sessionCookie].Value != token {
+			t.Fatal("重新认证不得清除旧会话")
+		}
+		get("/reauth", 200)
+		get("/resume", 400)
+		get("/account", 200)
+		q.Del("max_age")
+		consent := func() string {
+			t.Helper()
+			if req(authorize(), "", "", "", 303).Header().Get("Location") != "/consent" {
+				t.Fatal("未进入同意")
+			}
+			return get("/consent", 200)
+		}
+		change := func(mode string) {
+			if _, err := a.st.Exec(ctx, "UPDATE account_policies SET client_mode=? WHERE user_id=1", mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, inspect := range []bool{false, true} {
+			page := consent()
+			change("allowlist")
+			var w *httptest.ResponseRecorder
+			if inspect {
+				w = req("/consent", "", "", "", 303)
+			} else {
+				w = post(page, "/consent", url.Values{"decision": {"allow"}}, 303)
+			}
+			if jar[flowOP] != nil || w.Header().Get("Location") != redirectURI+"?error=access_denied&state=original" {
+				t.Fatal("策略拒绝未结束流程")
+			}
+			change("all")
+		}
+		w := post(consent(), "/consent", url.Values{"decision": {"allow"}}, 303)
+		u, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || u.Query().Get("state") != "original" {
+			t.Fatal("回调")
+		}
+		data := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirectURI}, "code": {u.Query().Get("code")}, "code_verifier": {verifier}}
+		machine("/token", "", data, 401)
+		machine("/token", "beta", data, 400)
+		issued := machine("/token", "alpha", data, 200)
+		access := issued["access_token"].(string)
+		hint := issued["id_token"].(string)
+		if machine("/userinfo", access, nil, 200)["preferred_username"] != "sample" {
+			t.Fatal("用户资料")
+		}
+		values := url.Values{"token": {access}}
+		if machine("/introspect", "beta", values, 200)["active"] != false {
+			t.Fatal("越权内省")
+		}
+		machine("/revoke", "beta", values, 200)
+		if machine("/introspect", "alpha", values, 200)["active"] != true {
+			t.Fatal("跨应用撤销")
+		}
+		a.signing, err = oidc.NewKeySet(next, [][]byte{pub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := a.signing.VerifyHint(hint, origin, time.Now().Unix())
+		if err != nil || claims.Nonce != "sample" {
+			t.Fatal("轮换后旧签名失效", err)
+		}
+		if _, err := a.signing.VerifyHint(hint, origin, claims.Expires); err == nil {
+			t.Fatal("过期提示")
+		}
+		if _, err := a.signing.VerifyHint(hint+"x", origin, time.Now().Unix()); err == nil {
+			t.Fatal("篡改提示")
+		}
+		rotated := machine("/token", "alpha", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {issued["refresh_token"].(string)}}, 200)
+		access = rotated["access_token"].(string)
+		end := url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"https://unregistered.example.org/"}, "state": {"bye"}}
+		path := func() string { return "/end-session?" + end.Encode() }
+		get(path(), 400)
+		end.Set("post_logout_redirect_uri", "https://alpha.example.org/logout")
+		set(browserCookie, identity.NewBrowserToken())
+		get(path(), 400)
+		set(browserCookie, browser)
+		page := get(path(), 200)
+		machine("/userinfo", access, nil, 200)
+		end.Set("confirm", "yes")
+		w = post(page, "/end-session", end, 303)
+		if w.Header().Get("Location") != "https://alpha.example.org/logout?state=bye" || len(jar) != 0 {
+			t.Fatal("退出失败")
+		}
+		machine("/userinfo", access, nil, 401)
+		if _, err := provider.AuthTime(ctx, a.st, provider.Session{Token: token, Browser: browser}, time.Now().Unix()); err == nil {
+			t.Fatal("本站会话残留")
+		}
+	})
+}

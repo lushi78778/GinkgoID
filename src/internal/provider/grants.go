@@ -191,3 +191,53 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 		return err
 	})
 }
+
+// AuthTime 返回正式登录时间，供 prompt 和 max_age 判断是否重新验证。
+func AuthTime(ctx context.Context, s *storage.Store, b Session, now int64) (int64, error) {
+	var issued int64
+	err := s.QueryRow(ctx, `SELECT c.issued_at FROM login_credentials c JOIN users u ON u.id=c.user_id
+ WHERE c.token_hash=? AND c.browser_hash=? AND c.security_version=u.security_version AND u.status='active'
+ AND c.purpose='session' AND c.issued_at<=? AND c.expires_at>?`, hash(b.Token), hash(b.Browser), now, now).Scan(&issued)
+	if storage.IsNoRows(err) {
+		return 0, ErrLogin
+	}
+	return issued, err
+}
+
+// CheckHint 仅接受当前登录凭据实际派生的 ID Token。
+func CheckHint(ctx context.Context, s *storage.Store, b Session, c oidc.IDClaims) error {
+	sid, err := base64.RawURLEncoding.Strict().DecodeString(c.SID)
+	if err != nil || len(sid) != 32 || len(c.Audience) != 1 {
+		return ErrGrant
+	}
+	var sub []byte
+	err = s.QueryRow(ctx, `SELECT u.subject FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.client_id=? AND g.session_hash=? AND g.browser_hash=? AND g.phase='issued' AND `+active+" AND "+live, sid, c.Audience[0], hash(b.Token), hash(b.Browser), time.Now().Unix()).Scan(&sub)
+	if storage.IsNoRows(err) {
+		return ErrGrant
+	}
+	if err != nil {
+		return err
+	}
+	if encode(sub) != c.Subject {
+		return ErrGrant
+	}
+	return nil
+}
+
+// Applications 只列出当前账号尚未过期的授权，供用户一次撤回单个应用。
+func Applications(ctx context.Context, s *storage.Store, id int64) ([]string, error) {
+	rows, err := s.Query(ctx, "SELECT DISTINCT client_id FROM op_grants WHERE user_id=? AND phase IN ('code','issued') AND expires_at>? ORDER BY client_id", id, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}

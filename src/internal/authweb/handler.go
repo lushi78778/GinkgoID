@@ -22,6 +22,8 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/provider"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
@@ -33,7 +35,8 @@ const (
 )
 
 type handler struct {
-	providers    map[string]provider
+	signing      *oidc.KeySet
+	providers    map[string]upstreamProvider
 	st           *storage.Store
 	cfg          config.Config
 	origin, host string
@@ -46,6 +49,9 @@ type handler struct {
 }
 
 type page struct {
+	Profile, Offline                      bool
+	Scope, Hint, ReturnURI, State         string
+	Applications                          []string
 	TransferAction                        string
 	CanChangeEmail                        bool
 	emailHandle                           string
@@ -77,6 +83,12 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	u, _ := url.Parse(a.origin)
 	a.host = u.Host
 	var err error
+	if len(cfg.SigningKeyPEM) > 0 {
+		a.signing, err = oidc.NewKeySet(cfg.SigningKeyPEM, cfg.JWKSExtraPEMs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if a.m, err = identity.NewMFA(mfaKey); err != nil {
 		return nil, err
 	}
@@ -128,10 +140,23 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
 	callback := r.Method == "GET" && (r.URL.Path == "/auth/github/callback" || r.URL.Path == "/auth/gitee/callback")
+	opQuery := false
+	if a.signing != nil && r.Host == a.host && r.URL.RawPath == "" {
+		switch r.URL.Path {
+		case "/token", "/userinfo", "/introspect", "/revoke", "/jwks.json", "/.well-known/openid-configuration":
+			a.machine(w, r)
+			return
+		case "/authorize", "/end-session":
+			opQuery = r.Method == "GET"
+		}
+	}
+	if opQuery {
+		hdr.Set("Referrer-Policy", "strict-origin")
+	}
 	if callback {
 		hdr.Set("Referrer-Policy", "no-referrer")
 	}
-	if r.Host != a.host || (!callback && r.URL.RawQuery != "") || r.URL.RawPath != "" {
+	if r.Host != a.host || (!callback && !opQuery && r.URL.RawQuery != "") || r.URL.RawPath != "" {
 		http.Error(w, "请求地址无效", 400)
 		return
 	}
@@ -152,6 +177,9 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.CSRF = func(route string) string {
 		if strings.HasPrefix(route, "/auth/") && (strings.HasSuffix(route, "/confirm") || strings.HasSuffix(route, "/send")) {
 			route += ":" + read(r, flowCookie)
+		}
+		if route == "/consent" {
+			route += ":" + read(r, flowOP)
 		}
 		if route == "/account/email" {
 			route += ":" + p.emailHandle
@@ -209,6 +237,8 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.Message = "操作过于频繁，请稍后重试。"
 		case errors.Is(err, identity.ErrUsernameTaken):
 			p.Message = "用户名已被使用，请换一个。"
+		case errors.Is(err, provider.ErrClient), errors.Is(err, provider.ErrGrant), errors.Is(err, provider.ErrLogin):
+			p.Message = "授权已过期或无效，请从应用重新发起。"
 		case errors.Is(err, identity.ErrInvalidInput):
 			p.Message = "请检查用户名、密码和必填项。"
 		case errors.Is(err, identity.ErrInvalidCode):
@@ -250,6 +280,35 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
 	ctx, now := r.Context(), time.Now().Unix()
 	path := r.URL.Path
+	if a.signing != nil {
+		b := provider.Session{Token: token, Browser: browser}
+		switch path {
+		case "/reauth":
+			if r.Method != "GET" || len(r.CookiesNamed(resumeOP)) != 1 {
+				return identity.ErrInvalidInput
+			}
+			p.Screen = "login"
+			return nil
+		case "/authorize", "/resume":
+			if r.Method != "GET" {
+				return identity.ErrInvalidInput
+			}
+			return a.authorize(w, r, b)
+		case "/consent":
+			return a.consent(w, r, p, b)
+		case "/end-session":
+			return a.endSession(w, r, p, b)
+		case "/account/withdraw":
+			if r.Method != "POST" || r.PostForm.Get("confirm") != "on" {
+				return identity.ErrInvalidInput
+			}
+			if err := provider.Withdraw(ctx, a.st, b, r.PostForm.Get("client_id")); err != nil {
+				return err
+			}
+			redirect(w, r, "/account")
+			return nil
+		}
+	}
 	if strings.HasPrefix(path, "/auth/") {
 		return a.external(w, r, p, browser, token)
 	}
@@ -272,6 +331,12 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
 				if err != nil {
 					return err
+				}
+				if a.signing != nil {
+					p.Applications, err = provider.Applications(ctx, a.st, id)
+					if err != nil {
+						return err
+					}
 				}
 				p.Passkeys, err = a.keys.Summaries(ctx, id)
 				if err != nil {
@@ -426,11 +491,8 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		redirect(w, r, "/login")
 		return nil
 	case "/logout":
-		if err := identity.LogoutBrowser(ctx, a.st, browser); err != nil {
+		if err := a.logout(w, r, browser); err != nil {
 			return err
-		}
-		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie, emailCookie, stateCookie, flowCookie} {
-			put(w, name, "", -1)
 		}
 		redirect(w, r, "/login")
 		return nil
@@ -518,6 +580,8 @@ func finishLogin(w http.ResponseWriter, r *http.Request, result identity.LoginRe
 	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
 	if result.FirstOnly {
 		redirect(w, r, "/verify")
+	} else if len(r.CookiesNamed(resumeOP)) == 1 {
+		redirect(w, r, "/resume")
 	} else {
 		redirect(w, r, "/account")
 	}

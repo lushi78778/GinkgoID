@@ -37,6 +37,26 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 		}
 		return key
 	}
+	mode, _ = lookup("GINKGOID_CORE_OIDC")
+	switch mode {
+	case "true":
+		cfg.SigningKeyPEM = decode("GINKGOID_SIGNING_KEY_B64")
+		if len(cfg.SigningKeyPEM) == 0 {
+			return nil, errors.New("启用 OIDC 需要独立 RSA 签名密钥")
+		}
+		if raw, _ := lookup("GINKGOID_JWKS_EXTRA_PEMS_B64"); raw != "" {
+			for _, item := range strings.Split(raw, ",") {
+				pub, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(item))
+				if err != nil {
+					return nil, errors.New("附加验签公钥编码错误")
+				}
+				cfg.JWKSExtraPEMs = append(cfg.JWKSExtraPEMs, pub)
+			}
+		}
+	case "", "false":
+	default:
+		return nil, errors.New("GINKGOID_CORE_OIDC 只接受 true 或 false")
+	}
 	app, err := authweb.New(ctx, rt.Store, cfg, decode("GINKGOID_MFA_KEY_B64"), decode("GINKGOID_EMAIL_HMAC_KEY_B64"), jobs.send)
 	if err != nil {
 		return nil, err

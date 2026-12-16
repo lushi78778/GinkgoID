@@ -18,19 +18,19 @@ const (
 	flowCookie  = "__Host-gid2-flow"
 )
 
-type provider struct {
+type upstreamProvider struct {
 	client *identity.External
 	signup *identity.ExternalSignup
 }
 
 func (a *handler) initProviders(ctx context.Context) error {
-	a.providers = make(map[string]provider)
+	a.providers = make(map[string]upstreamProvider)
 	for name, c := range a.cfg.External {
 		client, err := identity.NewExternal(ctx, a.st, a.h, name, c.ID, c.Secret)
 		if err != nil {
 			return err
 		}
-		v := provider{client: client}
+		v := upstreamProvider{client: client}
 		if a.cfg.AllowRegistration {
 			v.signup, err = identity.NewExternalSignup(client, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion, a.key, a.send)
 			if err != nil {
@@ -47,7 +47,7 @@ func (a *handler) intent(browser, token, name, mode, state string) string {
 	return base64.RawURLEncoding.EncodeToString(a.mac("external", browser, token, name, mode, state))
 }
 
-func (a *handler) callback(w http.ResponseWriter, r *http.Request, v provider, name, browser, token string) error {
+func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamProvider, name, browser, token string) error {
 	if len(r.URL.RawQuery) > 8192 {
 		return identity.ErrInvalidInput
 	}

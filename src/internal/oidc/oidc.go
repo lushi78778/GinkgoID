@@ -21,6 +21,7 @@ import (
 
 // IDClaims 表示 Code Flow 下的 ID Token 载荷，时间使用 Unix 秒，见 OIDC Core §2。
 type IDClaims struct {
+	SID      string   `json:"sid,omitempty"`
 	Issuer   string   `json:"iss"`
 	Subject  string   `json:"sub"`
 	Audience []string `json:"aud"`

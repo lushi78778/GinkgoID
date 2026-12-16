@@ -50,6 +50,9 @@ func TestCoreWebOptIn(t *testing.T) {
 	check(0)
 	env["GINKGOID_MFA_KEY_B64"] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{6}, 32))
 	check(200)
+	env["GINKGOID_CORE_OIDC"] = "true"
+	check(0)
+	env["GINKGOID_CORE_OIDC"] = "false"
 	env["GINKGOID_ALLOW_REGISTRATION"] = "true"
 	check(0)
 }
