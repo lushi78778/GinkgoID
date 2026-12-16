@@ -126,6 +126,7 @@ func TestAdminRecovery(t *testing.T) {
 		if _, err := SessionUser(ctx, st, session.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
+		checkRecoveryNotice(t, st, "owner@example.org", now)
 		var n int
 		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM admin_recoveries WHERE completed_at IS NOT NULL AND verified_at IS NOT NULL").Scan(&n); err != nil || n != 1 {
 			t.Fatal(n, err)

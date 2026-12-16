@@ -117,6 +117,9 @@ func (p factorProof) finishReplacement(ctx context.Context, tx *storage.Store, n
 	if err := requireOne(res.RowsAffected()); err != nil {
 		return err
 	}
+	if err := queueSecurityNotice(ctx, tx, p.id, "recovery", now); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, "DELETE FROM login_passkeys WHERE user_id=?", p.id)
 	return err
 }

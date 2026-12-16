@@ -334,6 +334,9 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 		if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
 			return err
 		}
+		if err := queueSecurityNotice(ctx, tx, p.id, "recovery", now); err != nil {
+			return err
+		}
 		out = LoginResult{Token: NewBrowserToken(), FirstOnly: true, ExpiresAt: now + 300}
 		th := digestKey(out.Token)
 		// 丢失的设备可能同时持有通行密钥；恢复后必须重新登记。

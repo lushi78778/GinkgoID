@@ -22,6 +22,7 @@ type tableSpec struct {
 }
 
 var logicalContract = []tableSpec{
+	{Name: "security_notices", Columns: []columnSpec{{"event_id", true}, {"kind", true}, {"address", true}, {"available_at", true}, {"expires_at", true}, {"attempts", true}}, UniqueKeys: [][]string{{"event_id"}}},
 	{
 		Name: "admin_recoveries",
 		Columns: []columnSpec{{"permit_hash", true}, {"user_id", true}, {"security_version", true}, {"issued_at", true}, {"expires_at", true},

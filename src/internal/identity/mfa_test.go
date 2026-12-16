@@ -145,6 +145,7 @@ func TestMFAFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 		recovery := race(func(token string) (LoginResult, error) { return m.Recover(ctx, st, token, browser, e.Codes[1], now) })
+		checkRecoveryNotice(t, st, "visitor@example.org", now)
 		var remaining int
 		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM login_passkeys WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 0 {
 			t.Fatalf("恢复后通行密钥残留 %d: %v", remaining, err)

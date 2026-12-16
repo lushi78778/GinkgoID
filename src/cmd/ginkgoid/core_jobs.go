@@ -57,6 +57,12 @@ func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error
 		if err := rt.lock.Check(ctx); err != nil {
 			return err
 		}
+		if _, err := identity.DeliverSecurityNotice(ctx, rt.Store, j.send, now); err != nil {
+			slog.Warn("账号安全通知投递失败，按队列退避重试")
+		}
+		if err := rt.lock.Check(ctx); err != nil {
+			return err
+		}
 		if _, err := identity.DeliverUnlinkNotice(ctx, rt.Store, j.send, now); err != nil {
 			slog.Warn("解绑通知投递失败，按队列退避重试")
 		}

@@ -58,7 +58,7 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 	}
 	var total int64
 	for _, target := range []struct{ table, key string }{
-		{"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
+		{"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
 		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"},
 	} {
 		rows, err := st.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE expires_at<=? ORDER BY expires_at,%s LIMIT ?", target.key, target.table, target.key), now, limit)
@@ -95,4 +95,53 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 		total += n
 	}
 	return total, nil
+}
+
+// 收件人取自变更前的已验证绑定。仅保留投递所需信息，随业务事务一同回滚。
+func queueSecurityNotice(ctx context.Context, tx *storage.Store, id int64, kind string, now int64) error {
+	if !tx.InTx() {
+		return ErrInvalidState
+	}
+	event := digestKey(NewBrowserToken())
+	res, err := tx.Exec(ctx, `INSERT INTO security_notices(event_id,kind,address,available_at,expires_at)
+ SELECT ?,?,address,?,? FROM user_emails WHERE user_id=?`, event[:], kind, now, now+86400, id)
+	if err != nil {
+		return err
+	}
+	return requireOne(res.RowsAffected())
+}
+
+// DeliverSecurityNotice 通过条件更新取得投递租约。进程在发送后中断可能重复通知。
+func DeliverSecurityNotice(ctx context.Context, st *storage.Store, send SendMail, now int64) (bool, error) {
+	if send == nil || st.InTx() {
+		return false, ErrInvalidInput
+	}
+	var id []byte
+	var attempts int
+	var address, kind string
+	err := st.QueryRow(ctx, `SELECT event_id,attempts,address,kind FROM security_notices
+ WHERE available_at<=? AND expires_at>? ORDER BY available_at,event_id LIMIT 1`, now, now).Scan(&id, &attempts, &address, &kind)
+	if storage.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storage.Classify(err)
+	}
+	delay := min(int64(3600), int64(60)<<min(attempts, 6))
+	res, err := st.Exec(ctx, "UPDATE security_notices SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=? AND available_at<=? AND expires_at>?", now+delay, id, attempts, now, now)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	body := "您的账号已使用恢复流程，原登录设备已失效。"
+	if kind == "email_change" {
+		body = "您的账号已更换绑定邮箱。"
+	}
+	if err := send(ctx, mailer.Message{To: address, Subject: "GinkgoID 账号安全提醒", Body: body + "如非本人操作，请立即联系站点管理员。"}); err != nil {
+		return true, err
+	}
+	_, err = st.Exec(ctx, "DELETE FROM security_notices WHERE event_id=? AND attempts=?", id, attempts+1)
+	return true, err
 }
