@@ -368,3 +368,46 @@ func TestMigrationFailureLeavesRecoverableState(t *testing.T) {
 		}
 	})
 }
+
+func TestRefuseBrokenHistory(t *testing.T) {
+	eachDriver(t, func(t *testing.T, d Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, d)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{"UPDATE schema_migrations SET version=0 WHERE version=1", "UPDATE schema_migrations SET version=-1 WHERE version=0", "UPDATE schema_migrations SET version=1,finished_at=NULL WHERE version=-1"} {
+			if _, err := st.Exec(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Plan(ctx, st); err == nil {
+				t.Fatal("接受异常迁移历史", q)
+			}
+		}
+	})
+}
+
+func TestMigrationConnectionCannotFallBack(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, DriverMySQL)
+	lock, err := st.AcquireInstanceLock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bound := lock.bound(st)
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Check(ctx); err == nil {
+		t.Fatal("已释放的锁仍有效")
+	}
+	if err := bound.createMigrationTable(ctx); err == nil {
+		t.Fatal("丢锁后仍能继续执行 DDL")
+	}
+	if tables, err := st.listTables(ctx); err != nil || len(tables) != 0 {
+		t.Fatal("迁移错误回退到连接池", err)
+	}
+}

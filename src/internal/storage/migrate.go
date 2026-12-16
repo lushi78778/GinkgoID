@@ -113,7 +113,7 @@ func Plan(ctx context.Context, st *Store) (MigratePlan, error) {
 	plan.Initialized = true
 
 	rows, err := st.read().QueryContext(ctx,
-		`SELECT version, engine, name, checksum, status FROM schema_migrations ORDER BY version`)
+		`SELECT version, engine, name, checksum, status, finished_at FROM schema_migrations ORDER BY version`)
 	if err != nil {
 		return MigratePlan{}, fmt.Errorf("读取 schema_migrations: %w", err)
 	}
@@ -121,8 +121,9 @@ func Plan(ctx context.Context, st *Store) (MigratePlan, error) {
 	applied := make(map[int]struct{})
 	for rows.Next() {
 		var version int
+		var finished sql.NullInt64
 		var engine, name, checksum, status string
-		if err := rows.Scan(&version, &engine, &name, &checksum, &status); err != nil {
+		if err := rows.Scan(&version, &engine, &name, &checksum, &status, &finished); err != nil {
 			return MigratePlan{}, err
 		}
 		if engine != string(st.Driver()) {
@@ -136,6 +137,9 @@ func Plan(ctx context.Context, st *Store) (MigratePlan, error) {
 		if version > plan.Latest {
 			plan.Unknown = append(plan.Unknown, version)
 			continue
+		}
+		if !finished.Valid || version != len(applied)+1 && len(plan.Interrupted) == 0 {
+			return MigratePlan{}, fmt.Errorf("迁移完成时间缺失或历史序号不连续: %d", version)
 		}
 		if version < 1 {
 			return MigratePlan{}, fmt.Errorf("非法迁移版本 %d", version)
@@ -184,7 +188,7 @@ func readInstanceMeta(ctx context.Context, st *Store) (instanceMeta, error) {
 }
 
 // Init 在空库上建立 2.0 基线并写入站点标识。已有任何业务表时拒绝执行，绝不 DROP 重建。
-func Init(ctx context.Context, st *Store, issuer string, now time.Time) error {
+func Init(ctx context.Context, st *Store, issuer string, now time.Time) (result error) {
 	if st.readOnly {
 		return errors.New("只读连接禁止初始化")
 	}
@@ -195,7 +199,8 @@ func Init(ctx context.Context, st *Store, issuer string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Release() }()
+	defer func() { result = errors.Join(result, lock.Release()) }()
+	st = lock.bound(st)
 
 	tables, err := st.listTables(ctx)
 	if err != nil {
@@ -233,7 +238,7 @@ func Init(ctx context.Context, st *Store, issuer string, now time.Time) error {
 }
 
 // Apply 按版本顺序执行待应用的迁移。运行中的服务或其他迁移程序持有实例锁时拒绝执行。
-func Apply(ctx context.Context, st *Store, issuer string, now time.Time) error {
+func Apply(ctx context.Context, st *Store, issuer string, now time.Time) (result error) {
 	if st.readOnly {
 		return errors.New("只读连接禁止执行迁移")
 	}
@@ -241,7 +246,8 @@ func Apply(ctx context.Context, st *Store, issuer string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Release() }()
+	defer func() { result = errors.Join(result, lock.Release()) }()
+	st = lock.bound(st)
 
 	plan, err := Plan(ctx, st)
 	if err != nil {
@@ -259,7 +265,10 @@ func Apply(ctx context.Context, st *Store, issuer string, now time.Time) error {
 	if len(plan.Unknown) > 0 {
 		return fmt.Errorf("数据库版本高于当前程序（版本 %v），请使用匹配版本的程序", plan.Unknown)
 	}
-	if plan.InstanceIssuer != "" && plan.InstanceIssuer != issuer {
+	if len(plan.InstanceID) != 16 || plan.InstanceIssuer == "" {
+		return errors.New("初始化未完成，缺少站点标识，禁止自动接管")
+	}
+	if plan.InstanceIssuer != issuer {
 		return fmt.Errorf("配置 issuer 与数据库站点标识不一致（数据库为 %q）", plan.InstanceIssuer)
 	}
 	for _, m := range plan.Pending {

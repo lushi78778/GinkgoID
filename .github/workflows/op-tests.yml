@@ -87,7 +87,7 @@ jobs:
           GINKGOID_TEST_MYSQL_CA_FILE: ${{ runner.temp }}/mysql-certs/server-cert.pem
         run: |
           set -euo pipefail
-          go test -race -count=1 -json ./src/internal/storage/... ./src/cmd/ginkgoid | tee "$RUNNER_TEMP/mysql80-tests.jsonl"
+          go test -race -count=1 -json ./src/internal/storage/... ./src/internal/identity ./src/cmd/ginkgoid | tee "$RUNNER_TEMP/mysql80-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and (.Test // "" | test("/mysql$")))' "$RUNNER_TEMP/mysql80-tests.jsonl"
       - name: 核对 Go 依赖安全公告
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

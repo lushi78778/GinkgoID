@@ -27,7 +27,7 @@ const (
 
 var mysqlVersionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
 
-func openMySQL(ctx context.Context, rawDSN string, ca []byte) (*Store, error) {
+func openMySQL(ctx context.Context, rawDSN string, ca []byte, readOnly bool) (*Store, error) {
 	cfg, err := mysql.ParseDSN(rawDSN)
 	if err != nil {
 		return nil, errors.New("MySQL DSN 格式无效")
@@ -87,6 +87,9 @@ func openMySQL(ctx context.Context, rawDSN string, ca []byte) (*Store, error) {
 		cfg.Params = map[string]string{}
 	}
 	// 驱动在每个新连接建立时统一执行这些会话变量，不依赖某一条随机连接的一次 SET。
+	if readOnly {
+		cfg.Params["transaction_read_only"] = "ON"
+	}
 	cfg.Params["time_zone"] = "'+00:00'"
 	cfg.Params["sql_mode"] = mysqlStrictMode
 

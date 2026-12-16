@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 
 // Lock 表示已持有的实例或维护锁。Release 可重复调用，第二次为空操作。
 type Lock struct {
+	conn    *sql.Conn
+	name    string
 	release func() error
 }
 
@@ -78,10 +81,18 @@ func (s *Store) acquireLock(ctx context.Context, purpose string) (*Lock, error) 
 			_ = conn.Close()
 			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
 		}
-		return &Lock{release: func() error {
+		return &Lock{conn: conn, name: name, release: func() error {
 			relCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, relErr := conn.ExecContext(relCtx, "SELECT RELEASE_LOCK(?)", name)
+			var released sql.NullInt64
+			relErr := conn.QueryRowContext(relCtx, "SELECT RELEASE_LOCK(?)", name).Scan(&released)
+			if relErr != nil || !released.Valid || released.Int64 != 1 {
+				// 无法确认锁已释放时，物理连接不得回到池中。
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+				if relErr == nil {
+					relErr = errors.New("维护锁已丢失")
+				}
+			}
 			closeErr := conn.Close()
 			return errors.Join(relErr, closeErr)
 		}}, nil
@@ -100,4 +111,32 @@ func (s *Store) EngineVersion(ctx context.Context) (string, error) {
 	default:
 		return "", errors.New("不支持的存储驱动")
 	}
+}
+
+// bound 迁移中的元数据读取和 DDL 必须随同命名锁一起失效。禁止通过连接池自动重连继续迁移。
+func (l *Lock) bound(st *Store) *Store {
+	if l.conn == nil {
+		return st
+	}
+	bound := *st
+	bound.exec = l.conn
+	return &bound
+}
+
+// Check 核对运行实例仍然持有锁。调用方不得在丢锁后继续提供服务。
+func (l *Lock) Check(ctx context.Context) error {
+	if l == nil || l.release == nil {
+		return errors.New("实例锁已关闭")
+	}
+	if l.conn == nil {
+		return nil
+	}
+	var ok bool
+	if err := l.conn.QueryRowContext(ctx, "SELECT COALESCE(IS_USED_LOCK(?)=CONNECTION_ID(),0)", l.name).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("实例锁已丢失")
+	}
+	return nil
 }

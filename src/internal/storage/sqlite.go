@@ -39,6 +39,11 @@ func openSQLite(ctx context.Context, path string) (*Store, error) {
 	}
 	readers.SetMaxOpenConns(4)
 	readers.SetMaxIdleConns(4)
+	if err := verifyReader(ctx, readers); err != nil {
+		_ = readers.Close()
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db, readers: readers, exec: db, driver: DriverSQLite, sqlitePath: path}, nil
 }
 
@@ -47,13 +52,13 @@ func openSQLiteReadOnly(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.New("SQLite 路径必须为非空绝对路径")
 	}
 	u := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 只读连接: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err := db.PingContext(ctx); err != nil {
+	if err := verifyReader(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("SQLite 数据库不可读: %w", err)
 	}
@@ -88,4 +93,15 @@ func sqliteVersion(ctx context.Context, st *Store) (string, error) {
 		return "", fmt.Errorf("查询 SQLite 版本: %w", err)
 	}
 	return ver, nil
+}
+
+func verifyReader(ctx context.Context, db *sql.DB) error {
+	var ro, fk, wait int
+	if err := db.QueryRowContext(ctx, "SELECT * FROM pragma_query_only,pragma_foreign_keys,pragma_busy_timeout").Scan(&ro, &fk, &wait); err != nil {
+		return err
+	}
+	if ro != 1 || fk != 1 || wait < 5000 {
+		return errors.New("SQLite 读连接配置不一致")
+	}
+	return nil
 }

@@ -222,3 +222,34 @@ func TestStore_InstanceLockExcludesSecondHolder(t *testing.T) {
 		}
 	})
 }
+
+func TestReadOnlyConnection(t *testing.T) {
+	eachDriver(t, func(t *testing.T, d Driver) {
+		ctx := context.Background()
+		opts := Options{Driver: d, SQLitePath: filepath.Join(t.TempDir(), "ro.db")}
+		if d == DriverMySQL {
+			opts.SQLitePath = ""
+			opts.MySQLDSN, opts.MySQLTLSCA = mysqltest.Database(t)
+		}
+		st, err := Open(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close(ctx)
+		if _, err := st.Exec(ctx, "CREATE TABLE probe(id INTEGER PRIMARY KEY)"); err != nil {
+			t.Fatal(err)
+		}
+		ro, err := OpenReadOnly(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.Close(ctx)
+		const q = "INSERT INTO probe VALUES(1)"
+		if _, err = ro.Exec(ctx, q); err == nil {
+			t.Fatal("只读入口允许写入")
+		}
+		if _, err = ro.exec.ExecContext(ctx, q); err == nil {
+			t.Fatal("引擎未落实只读限制")
+		}
+	})
+}

@@ -100,7 +100,7 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	case DriverSQLite:
 		return openSQLite(ctx, opts.SQLitePath)
 	case DriverMySQL:
-		return openMySQL(ctx, opts.MySQLDSN, opts.MySQLTLSCA)
+		return openMySQL(ctx, opts.MySQLDSN, opts.MySQLTLSCA, false)
 	default:
 		return nil, fmt.Errorf("不支持的存储驱动 %q", opts.Driver)
 	}
@@ -112,7 +112,7 @@ func OpenReadOnly(ctx context.Context, opts Options) (*Store, error) {
 	case DriverSQLite:
 		return openSQLiteReadOnly(ctx, opts.SQLitePath)
 	case DriverMySQL:
-		st, err := openMySQL(ctx, opts.MySQLDSN, opts.MySQLTLSCA)
+		st, err := openMySQL(ctx, opts.MySQLDSN, opts.MySQLTLSCA, true)
 		if err != nil {
 			return nil, err
 		}

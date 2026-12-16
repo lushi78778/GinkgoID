@@ -13,8 +13,13 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
+type coreRuntime struct {
+	*storage.Store
+	lock *storage.Lock
+}
+
 // openRuntime 先锁定实例再校验结构。服务入口不初始化或升级业务库。
-func openRuntime(ctx context.Context, lookup func(string) (string, bool)) (*storage.Store, func(), error) {
+func openRuntime(ctx context.Context, lookup func(string) (string, bool)) (*coreRuntime, func(), error) {
 	cfg, st, err := openCoreStore(ctx, lookup, true)
 	if err != nil {
 		return nil, nil, err
@@ -39,17 +44,17 @@ func openRuntime(ctx context.Context, lookup func(string) (string, bool)) (*stor
 		closeRuntime()
 		return nil, nil, fmt.Errorf("启动核对失败: %w", err)
 	}
-	return st, closeRuntime, nil
+	return &coreRuntime{st, lock}, closeRuntime, nil
 }
 
 // coreProbe 预览阶段只表明存储核心可用，不能据此宣布认证服务可用。
-func coreProbe(st *storage.Store) http.Handler {
+func coreProbe(st *coreRuntime) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		if err := st.Ping(ctx); err != nil {
+		if st.lock.Check(ctx) != nil || st.Ping(ctx) != nil {
 			http.Error(w, "not ready", 503)
 			return
 		}
