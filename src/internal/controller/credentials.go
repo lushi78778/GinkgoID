@@ -84,15 +84,41 @@ func (h *Handler) consumeOnceSecret(handle string, sessionID int64, clientID str
 	return entry.clientSecret, true
 }
 
-// renderOnceSecret 在管理员或申请人入口完成鉴权后，按会话和客户端消费一次性句柄。
-func (h *Handler) renderOnceSecret(w http.ResponseWriter, r *http.Request, sessionID int64, owner bool) {
-	q, err := parseSingleQuery(r)
-	if err != nil || q["once"] == "" {
-		h.renderLocalError(w, http.StatusGone, "invalid_request", "一次性凭据页已过期或已展示")
+// GET 仅定位当前会话的待领取项，预取不会消费。表单绑定句柄，防止旧页面误领新密钥。
+func (h *Handler) renderOnceSecret(w http.ResponseWriter, r *http.Request, key string, sessionID int64, owner bool) {
+	id, path := r.PathValue("client_id"), r.URL.Path
+	var secret string
+	var ok bool
+	if r.URL.RawQuery != "" {
+		h.renderLocalError(w, 400, "invalid_request", "不接受查询参数")
 		return
 	}
-	id := r.PathValue("client_id")
-	secret, ok := h.consumeOnceSecret(q["once"], sessionID, id)
+	if r.Method == "POST" {
+		form, valid := h.browserForm(w, r)
+		if !valid {
+			return
+		}
+		if !verifyCSRF(form["csrf"], key, "POST", path, form["once"]) {
+			h.renderLocalError(w, 403, "csrf_failed", "CSRF 校验失败")
+			return
+		}
+		secret, ok = h.consumeOnceSecret(form["once"], sessionID, id)
+	} else {
+		var handle string
+		now := h.clock()
+		h.onceMu.Lock()
+		for k, v := range h.onceSecrets {
+			if v.sessionID == sessionID && v.clientID == id && now.Before(v.expiresAt) {
+				handle = k
+				break
+			}
+		}
+		h.onceMu.Unlock()
+		if handle != "" {
+			h.renderPage(w, 200, "admin_client_secret.html", cspSameOrigin, map[string]any{"Title": "确认领取凭据", "ClientID": id, "Once": handle, "Path": path, "CSRF": computeCSRF(key, "POST", path, handle)})
+			return
+		}
+	}
 	if !ok {
 		h.renderLocalError(w, http.StatusGone, "invalid_request", "一次性凭据页已过期或已展示")
 		return

@@ -4,7 +4,9 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,5 +81,29 @@ func TestLayerImports(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 检查参考配置中的路径规则，不依赖客户端主动声明 JSON。
+func TestMachineLimitRoutes(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/nginx/rate-limit-map.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rules, ok := strings.Cut(string(raw), "map $uri $ginkgoid_limit_error_page {")
+	if !ok {
+		t.Fatal("应单独匹配规范化路径")
+	}
+	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/admin/api/clients", "/login", "/tokenized"} {
+		matched := false
+		for line := range strings.SplitSeq(rules, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && strings.HasPrefix(fields[0], "~") && fields[1] == "/_ginkgoid_errors/429.json;" && regexp.MustCompile(fields[0][1:]).MatchString(path) {
+				matched = true
+			}
+		}
+		if matched != (path != "/login" && path != "/tokenized") {
+			t.Errorf("分流错误 %s", path)
+		}
 	}
 }

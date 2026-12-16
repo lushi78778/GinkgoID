@@ -58,7 +58,7 @@ func (s *Store) UsernameReserved(ctx context.Context, keyVersion string, usernam
 		WHERE key_version = :key_version AND username_mac = :username_mac AND reserved_until > :now
 	)`
 	var exists int
-	err := s.exec.QueryRowContext(ctx, q,
+	err := s.read().QueryRowContext(ctx, q,
 		sql.Named("key_version", keyVersion),
 		sql.Named("username_mac", usernameMAC[:]),
 		sql.Named("now", now),
@@ -92,7 +92,7 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (model.User
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("username", username)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("username", username)).Scan(
 		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.Policy, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -112,7 +112,7 @@ func (s *Store) UserByID(ctx context.Context, id int64) (model.User, error) {
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
 		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.Policy, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled, &u.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -132,7 +132,7 @@ func (s *Store) UserAuthByID(ctx context.Context, id int64) (model.User, error) 
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
 		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &u.PasswordHash, &isAdmin, &u.Policy, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -152,7 +152,7 @@ func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, 
 	var u model.User
 	var isAdmin int
 	var disabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("subject", subject)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("subject", subject)).Scan(
 		&u.ID, &u.Subject, &u.PrivacySubject, &u.Username, &isAdmin, &u.Policy, &u.PolicyRevision, &u.ClosureID, &u.ClosureDue, &disabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -168,7 +168,7 @@ func (s *Store) UserBySubject(ctx context.Context, subject string) (model.User, 
 
 // ListUserIdentities 列出全部账户的内部 ID、隐私证据标识和用户名，供备份恢复重放匹配 subject_mac。
 func (s *Store) ListUserIdentities(ctx context.Context) ([]model.UserIdentity, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id, COALESCE(legacy_subject, subject), username FROM users ORDER BY id`)
+	rows, err := s.read().QueryContext(ctx, `SELECT id, COALESCE(legacy_subject, subject), username FROM users ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("列出用户标识: %w", err)
 	}
@@ -278,7 +278,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 // AdminExists 查询当前是否存在管理员账户，用于初始化事务防重。
 func (s *Store) AdminExists(ctx context.Context) (bool, error) {
 	var exists int
-	if err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE role='admin')`).Scan(&exists); err != nil {
+	if err := s.read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE role='admin')`).Scan(&exists); err != nil {
 		return false, fmt.Errorf("检查管理员是否存在: %w", err)
 	}
 	return exists == 1, nil
@@ -287,7 +287,7 @@ func (s *Store) AdminExists(ctx context.Context) (bool, error) {
 // ActiveAdminCount 统计当前未停用的管理员账户数量，用于最后一位管理员保护。
 func (s *Store) ActiveAdminCount(ctx context.Context) (int64, error) {
 	var count int64
-	if err := s.exec.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role='admin' AND disabled_at IS NULL`).Scan(&count); err != nil {
+	if err := s.read().QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role='admin' AND disabled_at IS NULL`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("统计启用管理员数量: %w", err)
 	}
 	return count, nil
@@ -312,7 +312,7 @@ func (s *Store) BrowserByHash(ctx context.Context, cookieHash [32]byte) (model.B
 	const q = `SELECT id, cookie_hash, generation, expires_at FROM browsers WHERE cookie_hash = :hash`
 	var b model.Browser
 	var hashBytes []byte
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", cookieHash[:])).Scan(&b.ID, &hashBytes, &b.Generation, &b.ExpiresAt)
+	err := s.read().QueryRowContext(ctx, q, sql.Named("hash", cookieHash[:])).Scan(&b.ID, &hashBytes, &b.Generation, &b.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Browser{}, ErrNotFound
 	}
@@ -372,7 +372,7 @@ func (s *Store) SessionByHash(ctx context.Context, hash [32]byte) (model.Session
 	var sess model.Session
 	var setupOnly int
 	var revoked sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&sess.ID, &sess.UserID, &sess.BrowserID, &setupOnly,
 		&sess.AuthTime, &sess.ExpiresAt, &revoked, &sess.PasskeyVerifiedAt,
 	)

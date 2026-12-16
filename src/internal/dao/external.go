@@ -22,7 +22,7 @@ PRAGMA user_version=134;
 // ExternalOwner 仅按平台及稳定标识定位账号。
 func (s *Store) ExternalOwner(ctx context.Context, p string, id int64) (model.User, error) {
 	var uid int64
-	err := s.exec.QueryRowContext(ctx, "SELECT user_id FROM external_identities WHERE provider=? AND remote_id=?", p, id).Scan(&uid)
+	err := s.read().QueryRowContext(ctx, "SELECT user_id FROM external_identities WHERE provider=? AND remote_id=?", p, id).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound
 	}
@@ -63,7 +63,7 @@ func (s *Store) UnbindExternal(ctx context.Context, uid int64, p string, id int6
 
 // ExternalLinks 列出本人绑定，供展示和个人下载。
 func (s *Store) ExternalLinks(ctx context.Context, uid int64) ([]model.ExternalIdentity, error) {
-	rows, err := s.exec.QueryContext(ctx, "SELECT provider,remote_id,login,bound_at,last_used FROM external_identities WHERE user_id=? ORDER BY provider", uid)
+	rows, err := s.read().QueryContext(ctx, "SELECT provider,remote_id,login,bound_at,last_used FROM external_identities WHERE user_id=? ORDER BY provider", uid)
 	if err != nil {
 		return nil, err
 	}

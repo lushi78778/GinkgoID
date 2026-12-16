@@ -99,13 +99,16 @@ func (h *Handler) AdminClientDetailGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// AdminClientSecretGet 读取并消费一次性客户端 secret 展示页（刷新即失效）。
-func (h *Handler) AdminClientSecretGet(w http.ResponseWriter, r *http.Request) {
-	_, sess, ok := h.requireAdmin(w, r, false)
+// AdminClientSecret 确认并领取当前会话的凭据。
+func (h *Handler) AdminClientSecret(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" && !h.requireFormOrigin(w, r) {
+		return
+	}
+	actor, sess, ok := h.requireAdmin(w, r, false)
 	if !ok {
 		return
 	}
-	h.renderOnceSecret(w, r, sess.SessionID, false)
+	h.renderOnceSecret(w, r, actor.SessionCredential, sess.SessionID, false)
 }
 
 // AdminClientDetailPost 处理 RP 编辑、轮换 secret 与停用表单。
@@ -169,7 +172,7 @@ func (h *Handler) AdminClientDetailPost(w http.ResponseWriter, r *http.Request) 
 		}
 		h.publishSecret(once, created.Client.ClientID, created.ClientSecret)
 		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id)+"/secret?once="+url.QueryEscape(once), http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/clients/"+url.PathEscape(id)+"/secret", http.StatusSeeOther)
 
 	case "pause", "resume", "delete", "disable":
 		action := form["action"]

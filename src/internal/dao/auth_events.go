@@ -48,7 +48,7 @@ func (s *Store) LoginEvents(ctx context.Context, uid, now, before, id int64, lim
 
 // LoginEventsSince 按末次发生时间筛选，起点包含在内，终点由翻页游标确定。
 func (s *Store) LoginEventsSince(ctx context.Context, uid, now, start, before, id int64, limit int) ([]model.LoginEvent, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id,first_at,last_at,method,result,source,attempts,client_id,device FROM auth_events WHERE user_id=? AND expires_at>? AND last_at>=? AND (last_at,id)<(?,?) ORDER BY last_at DESC,id DESC LIMIT ?`, uid, now, start, before, id, limit)
+	rows, err := s.read().QueryContext(ctx, `SELECT id,first_at,last_at,method,result,source,attempts,client_id,device FROM auth_events WHERE user_id=? AND expires_at>? AND last_at>=? AND (last_at,id)<(?,?) ORDER BY last_at DESC,id DESC LIMIT ?`, uid, now, start, before, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (s *Store) LoginEventsSince(ctx context.Context, uid, now, start, before, i
 
 // ReviewAuthEvents 限制查询时间范围和返回量。未识别账号的记录只参与全局查询。
 func (s *Store) ReviewAuthEvents(ctx context.Context, f model.AuthFilter, start, now int64) ([]model.AuthReview, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT coalesce(u.subject,''),a.last_at,a.method,a.result,a.source,a.attempts,a.client_id,a.device
+	rows, err := s.read().QueryContext(ctx, `SELECT coalesce(u.subject,''),a.last_at,a.method,a.result,a.source,a.attempts,a.client_id,a.device
  FROM auth_events a LEFT JOIN users u ON u.id=a.user_id
  WHERE a.last_at>=?1 AND a.last_at<?2 AND a.expires_at>?3 AND (?4='' OR u.subject=?4)
  AND (?5='' OR a.client_id=?5) AND (?6='' OR a.method=?6) AND (?7='' OR a.result=?7)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
@@ -610,5 +611,23 @@ func TestTransferCommitFailureKeepsPending(t *testing.T) {
 	}, func() error { aborted = true; return nil })
 	if !inserted || err == nil || aborted {
 		t.Fatal(inserted, err, aborted)
+	}
+}
+
+func TestReadWhileWriterBusy(t *testing.T) {
+	s := openTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.WithTx(ctx, func(tx *Store) error {
+		if tx.read() != tx.tx {
+			t.Fatal("事务内读取脱离快照")
+		}
+		if err := s.Ping(ctx); err != nil {
+			return err
+		}
+		var n int
+		return s.read().QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

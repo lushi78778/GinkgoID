@@ -118,9 +118,10 @@ func TestSecretPageBoundary(t *testing.T) {
 		}
 		for attempt := range 2 {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest("GET", "/?once="+handle, nil)
+			r := httptest.NewRequest("POST", "/", strings.NewReader("once="+handle+"&csrf="+computeCSRF("key", "POST", "/", handle)))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			r.SetPathValue("client_id", "client")
-			h.renderOnceSecret(w, r, 1, false)
+			h.renderOnceSecret(w, r, "key", 1, false)
 			want := !expired && attempt == 0
 			body := w.Body.String()
 			if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(body, "synthetic-secret") != want || strings.Contains(body, "data-sensitive") != want || (!want && w.Code != 410) || (want && w.Code != 200) {

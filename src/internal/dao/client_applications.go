@@ -22,7 +22,7 @@ const clientApplicationQuery = `SELECT a.id, a.applicant_id, a.domain, a.name, a
 
 // ClientApplicationByID 读取申请内容及已领取客户端的状态。
 func (s *Store) ClientApplicationByID(ctx context.Context, id string) (model.ClientApplication, error) {
-	app, err := scanClientApplication(s.exec.QueryRowContext(ctx, clientApplicationQuery+` WHERE a.id = ?`, id))
+	app, err := scanClientApplication(s.read().QueryRowContext(ctx, clientApplicationQuery+` WHERE a.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ClientApplication{}, ErrNotFound
 	}
@@ -31,7 +31,7 @@ func (s *Store) ClientApplicationByID(ctx context.Context, id string) (model.Cli
 
 // ListClientApplications 显示申请人的全部申请，或向管理员列出已提交的申请。
 func (s *Store) ListClientApplications(ctx context.Context, applicantID *int64) ([]model.ClientApplication, error) {
-	rows, err := s.exec.QueryContext(ctx, clientApplicationQuery+
+	rows, err := s.read().QueryContext(ctx, clientApplicationQuery+
 		` WHERE ((:owner IS NULL AND a.submitted_at IS NOT NULL) OR a.applicant_id = :owner)
 		ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC, a.id`,
 		sql.Named("owner", nullableInt64(applicantID)))
@@ -113,7 +113,7 @@ func (s *Store) LinkApplicationClient(ctx context.Context, id, clientID string) 
 // ActiveDomainOccupied 检查精确域名下是否已存在未删除（含管理员暂停）的客户端。
 func (s *Store) ActiveDomainOccupied(ctx context.Context, domain string) (bool, error) {
 	var exists int
-	err := s.exec.QueryRowContext(ctx,
+	err := s.read().QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM clients WHERE verified_domain = ? AND deleted_at IS NULL)`,
 		domain).Scan(&exists)
 	return exists == 1, err
@@ -122,7 +122,7 @@ func (s *Store) ActiveDomainOccupied(ctx context.Context, domain string) (bool, 
 // CountPendingClientApplications 返回指定申请人当前处于待核验状态的申请数量。
 func (s *Store) CountPendingClientApplications(ctx context.Context, applicantID int64) (int, error) {
 	var count int
-	err := s.exec.QueryRowContext(ctx,
+	err := s.read().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM client_applications WHERE applicant_id = ? AND status = 'pending'`,
 		applicantID).Scan(&count)
 	return count, err

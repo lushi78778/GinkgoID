@@ -37,7 +37,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		return err
 	}
 	var version int
-	if err := s.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if err := s.read().QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	switch version {
@@ -57,7 +57,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		return s.verifyAccountSchema(ctx)
 	case 0:
 		var shape string
-		if err := s.exec.QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM pragma_table_info('users')").Scan(&shape); err != nil {
+		if err := s.read().QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM pragma_table_info('users')").Scan(&shape); err != nil {
 			return err
 		}
 		if shape != "id,subject,username,password_hash,is_admin,terms_version,terms_accepted_at,totp_secret,totp_enabled,disabled_at,created_at,legacy_subject,is_demo" {
@@ -121,7 +121,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		return err
 	}
 	var legacy bool
-	if err = s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE totp_enabled<>0 OR length(totp_secret)>0)").Scan(&legacy); err != nil {
+	if err = s.read().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE totp_enabled<>0 OR length(totp_secret)>0)").Scan(&legacy); err != nil {
 		return err
 	}
 	if legacy {
@@ -131,7 +131,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 		return fmt.Errorf("升级账号模型: %w", err)
 	}
 	var broken bool
-	if err = s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+	if err = s.read().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
 		return err
 	}
 	if broken {
@@ -143,7 +143,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 // AccountClientAllowed 仅检查显式授权，空名单默认拒绝。
 func (s *Store) AccountClientAllowed(ctx context.Context, userID int64, clientID string) (bool, error) {
 	var ok bool
-	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM account_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
+	err := s.read().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM account_allowed_clients WHERE user_id=? AND client_id=?)", userID, clientID).Scan(&ok)
 	return ok, err
 }
 
@@ -192,7 +192,7 @@ func (s *Store) QuarantinePolicy(ctx context.Context, id, revision, now int64) e
 
 // AllowedClients 返回账号配置的完整名单，实际签发还要复核客户端是否有效。
 func (s *Store) AllowedClients(ctx context.Context, id int64) ([]string, error) {
-	rows, err := s.exec.QueryContext(ctx, "SELECT client_id FROM account_allowed_clients WHERE user_id=? ORDER BY client_id", id)
+	rows, err := s.read().QueryContext(ctx, "SELECT client_id FROM account_allowed_clients WHERE user_id=? ORDER BY client_id", id)
 	if err != nil {
 		return nil, err
 	}

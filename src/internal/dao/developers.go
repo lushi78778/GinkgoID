@@ -18,7 +18,7 @@ const developerProfileSelect = `SELECT d.user_id, u.username, COALESCE(e.address
 
 // DeveloperProfile 根据账户查找开发者申请和审核状态。
 func (s *Store) DeveloperProfile(ctx context.Context, userID int64) (model.DeveloperProfile, error) {
-	profile, err := scanDeveloperProfile(s.exec.QueryRowContext(ctx, developerProfileSelect+" WHERE d.user_id = ?", userID))
+	profile, err := scanDeveloperProfile(s.read().QueryRowContext(ctx, developerProfileSelect+" WHERE d.user_id = ?", userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.DeveloperProfile{}, ErrNotFound
 	}
@@ -27,7 +27,7 @@ func (s *Store) DeveloperProfile(ctx context.Context, userID int64) (model.Devel
 
 // ListDeveloperProfiles 先列出待审核的申请，再列出已处理记录。
 func (s *Store) ListDeveloperProfiles(ctx context.Context) ([]model.DeveloperProfile, error) {
-	rows, err := s.exec.QueryContext(ctx, developerProfileSelect+`
+	rows, err := s.read().QueryContext(ctx, developerProfileSelect+`
 		ORDER BY d.status = 'pending' DESC, d.submitted_at DESC, d.user_id`)
 	if err != nil {
 		return nil, err

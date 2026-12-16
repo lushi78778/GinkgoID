@@ -63,7 +63,7 @@ func (s *Store) CodeByHash(ctx context.Context, hash [32]byte) (model.CodeGrant,
 	var g model.CodeGrant
 	var used, invalidated, userDisabled sql.NullInt64
 	var offlineEventID []byte
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&g.ID, &g.ClientID, &g.UserID, &g.SessionID, &g.RedirectURI, &g.Scope, &g.Nonce,
 		&g.CodeChallenge, &offlineEventID, &g.AuthTime, &g.CreatedAt, &g.ExpiresAt,
 		&used, &invalidated, &g.Subject, &g.PrivacySubject, &userDisabled,
@@ -213,7 +213,7 @@ func (s *Store) AccessIdentityByHash(ctx context.Context, hash [32]byte) (model.
 	var domains string
 	var id model.AccessIdentity
 	var revoked, clientDisabled, userDisabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, accessIdentitySQL, sql.Named("hash", hash[:])).Scan(
+	err := s.read().QueryRowContext(ctx, accessIdentitySQL, sql.Named("hash", hash[:])).Scan(
 		&id.Scope, &id.ExpiresAt, &revoked,
 		&id.AuthorizedScope, &clientDisabled, &id.Subject, &id.Username, &userDisabled, &id.EmailDomain, &domains,
 	)
@@ -263,7 +263,7 @@ func (s *Store) RefreshByHash(ctx context.Context, hash [32]byte) (model.Refresh
 		WHERE r.token_hash = :hash` + grantSessionSQL + ` AND u.policy_id IN ('standard','protected')`
 	var g model.RefreshGrant
 	var rotated, revoked, userDisabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&g.CodeID, &g.ClientID, &g.UserID, &g.SessionID, &g.Scope,
 		&rotated, &revoked, &g.ExpiresAt, &g.GrantExpiresAt, &userDisabled,
 	)

@@ -181,6 +181,17 @@ func verifyApplicationLifecycle(t *testing.T,
 	if !strings.Contains(page.Body.String(), secretHeading) {
 		t.Fatal("获批申请未展示客户端凭据")
 	}
+	if strings.Contains(secretURL, "?") || strings.Contains(page.Body.String(), "credential-secret") {
+		t.Fatal("GET 暴露凭据")
+	}
+	expect(get(secretURL, owner), 200)
+	pickup := url.Values{"once": {extractInputValue(t, page.Body.String(), "once")}, "csrf": {formCSRF(page, secretURL)}}
+	shown := post(secretURL, pickup, owner)
+	expect(shown, 200)
+	if !strings.Contains(shown.Body.String(), "credential-secret") {
+		t.Fatal("领取未展示密钥")
+	}
+	expect(post(secretURL, pickup, owner), 410)
 	expect(get(secretURL, owner), http.StatusGone)
 	expect(post(actionPath, credentials, owner), http.StatusConflict)
 

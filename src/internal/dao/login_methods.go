@@ -14,7 +14,7 @@ import (
 // LoginTOTP 读取指定账号的动态验证码配置。
 func (s *Store) LoginTOTP(ctx context.Context, userID int64) (model.LoginTOTP, error) {
 	var row model.LoginTOTP
-	err := s.exec.QueryRowContext(ctx, `SELECT key_version, secret, last_step, failed_attempts,cooldown_until FROM login_totp WHERE user_id = ?`, userID).
+	err := s.read().QueryRowContext(ctx, `SELECT key_version, secret, last_step, failed_attempts,cooldown_until FROM login_totp WHERE user_id = ?`, userID).
 		Scan(&row.KeyVersion, &row.Secret, &row.LastStep, &row.FailedAttempts, &row.CooldownUntil)
 	return row, loginMethodNotFound(err)
 }
@@ -65,7 +65,7 @@ func (s *Store) ListManagedPasskeys(ctx context.Context, userID int64) ([]model.
 }
 
 func (s *Store) listLoginPasskeys(ctx context.Context, userID int64, includeFrozen bool) ([]model.LoginPasskey, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT id, credential, created_at, cloned_at FROM login_passkeys WHERE user_id = ? AND (? OR cloned_at IS NULL) ORDER BY created_at, id`, userID, includeFrozen)
+	rows, err := s.read().QueryContext(ctx, `SELECT id, credential, created_at, cloned_at FROM login_passkeys WHERE user_id = ? AND (? OR cloned_at IS NULL) ORDER BY created_at, id`, userID, includeFrozen)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (s *Store) DeleteLoginPasskey(ctx context.Context, userID int64, id []byte)
 // LoginRecoveryCount 返回指定账号有效的恢复码数量。
 func (s *Store) LoginRecoveryCount(ctx context.Context, userID int64) (int, error) {
 	var count int
-	err := s.exec.QueryRowContext(ctx, `SELECT count(*) FROM login_recovery_codes WHERE user_id = ?`, userID).Scan(&count)
+	err := s.read().QueryRowContext(ctx, `SELECT count(*) FROM login_recovery_codes WHERE user_id = ?`, userID).Scan(&count)
 	return count, err
 }
 
@@ -133,7 +133,7 @@ func (s *Store) InsertLoginRecoveryCode(ctx context.Context, userID int64, hash 
 // HasLoginRecoveryCode 只读检查账号是否持有指定摘要的恢复码，用于避免在无效请求上消耗 bcrypt 并发槽位。
 func (s *Store) HasLoginRecoveryCode(ctx context.Context, userID int64, hash [32]byte) (bool, error) {
 	var exists int
-	err := s.exec.QueryRowContext(ctx, `SELECT 1 FROM login_recovery_codes WHERE user_id = ? AND code_hash = ?`, userID, hash[:]).Scan(&exists)
+	err := s.read().QueryRowContext(ctx, `SELECT 1 FROM login_recovery_codes WHERE user_id = ? AND code_hash = ?`, userID, hash[:]).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

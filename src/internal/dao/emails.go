@@ -18,7 +18,7 @@ func (s *Store) UserEmailByUserID(ctx context.Context, userID int64) (model.User
 		FROM user_emails WHERE user_id = :user_id`
 	var e model.UserEmail
 	var bindingBytes []byte
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("user_id", userID)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("user_id", userID)).Scan(
 		&e.UserID, &bindingBytes, &e.Address, &e.Domain, &e.PolicyVersion, &e.VerifiedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -34,7 +34,7 @@ func (s *Store) UserEmailByUserID(ctx context.Context, userID int64) (model.User
 // UserEmailExistsByAddress 检查规范化邮箱地址是否已被任意账户占用。
 func (s *Store) UserEmailExistsByAddress(ctx context.Context, address string) (bool, error) {
 	var exists int
-	if err := s.exec.QueryRowContext(ctx,
+	if err := s.read().QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM user_emails WHERE address = :address COLLATE NOCASE)`,
 		sql.Named("address", address),
 	).Scan(&exists); err != nil {
@@ -151,7 +151,7 @@ func (s *Store) EmailChallengeByHash(ctx context.Context, hash [32]byte) (model.
 	var ch model.EmailChallenge
 	var browserHashBytes, codeMACBytes []byte
 	var userID, sessionID, usedAt sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("hash", hash[:])).Scan(
 		&browserHashBytes, &ch.Address, &ch.Domain, &ch.Purpose, &ch.PolicyVersion,
 		&userID, &sessionID, &ch.ExpectedBindingID, &ch.FlowTxHash, &codeMACBytes,
 		&ch.Placeholder, &ch.FailedAttempts, &ch.IssuedAt, &ch.ExpiresAt, &usedAt,

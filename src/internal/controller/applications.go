@@ -173,16 +173,19 @@ func (h *Handler) ApplicationCredentialsPost(w http.ResponseWriter, r *http.Requ
 	clientID := created.Client.ClientID
 	h.publishSecret(once, clientID, created.ClientSecret)
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/account/apps/credentials/"+url.PathEscape(clientID)+"?once="+url.QueryEscape(once), http.StatusSeeOther)
+	http.Redirect(w, r, "/account/apps/credentials/"+url.PathEscape(clientID), http.StatusSeeOther)
 }
 
-// ApplicationCredentialsGet 消费绑定当前会话的一次性凭据。
-func (h *Handler) ApplicationCredentialsGet(w http.ResponseWriter, r *http.Request) {
-	_, _, sess, ok := h.resolveFormalSessionOrRedirect(w, r, "")
+// ApplicationCredentials 确认并领取当前会话的凭据。
+func (h *Handler) ApplicationCredentials(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" && !h.requireFormOrigin(w, r) {
+		return
+	}
+	session, _, sess, ok := h.resolveFormalSessionOrRedirect(w, r, "")
 	if !ok {
 		return
 	}
-	h.renderOnceSecret(w, r, sess.SessionID, true)
+	h.renderOnceSecret(w, r, session, sess.SessionID, true)
 }
 
 // AdminApplicationsGet 渲染管理员审核队列。

@@ -51,8 +51,8 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 连接: %w", err)
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	if err := verifyPragmas(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -116,8 +116,23 @@ func (s *Store) Close(ctx context.Context) error {
 	return s.db.Close()
 }
 
+// read 仅将事务外的查询交给只读池。事务内必须沿用原连接，带 RETURNING 的写语句仍走 exec。
+func (s *Store) read() sqlExecutor {
+	if s.tx == nil && s.readers != nil {
+		return s.readers
+	}
+	return s.exec
+}
+
 // Ping 执行轻量只读探活，供 /readyz 健康检查使用。
 func (s *Store) Ping(ctx context.Context) error {
+	if s.readers != nil {
+		return s.readers.PingContext(ctx)
+	}
+	if s.tx != nil {
+		var n int
+		return s.tx.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+	}
 	if s.db == nil {
 		return errors.New("store is not initialized")
 	}
@@ -127,7 +142,7 @@ func (s *Store) Ping(ctx context.Context) error {
 // SQLiteVersion 返回运行时 SQLite 内核版本字符串，供启动及发布验收核对。
 func (s *Store) SQLiteVersion(ctx context.Context) (string, error) {
 	var ver string
-	if err := s.exec.QueryRowContext(ctx, `SELECT sqlite_version()`).Scan(&ver); err != nil {
+	if err := s.read().QueryRowContext(ctx, `SELECT sqlite_version()`).Scan(&ver); err != nil {
 		return "", fmt.Errorf("查询 SQLite 版本: %w", err)
 	}
 	return ver, nil
@@ -136,13 +151,13 @@ func (s *Store) SQLiteVersion(ctx context.Context) (string, error) {
 // CheckIntegrity 在恢复期间检查数据库完整性和外键。
 func (s *Store) CheckIntegrity(ctx context.Context) error {
 	var result string
-	if err := s.exec.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+	if err := s.read().QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
 		return fmt.Errorf("检查 SQLite 完整性: %w", err)
 	}
 	if result != "ok" {
 		return errors.New("SQLite 完整性检查失败")
 	}
-	rows, err := s.exec.QueryContext(ctx, "PRAGMA foreign_key_check")
+	rows, err := s.read().QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
 		return fmt.Errorf("检查 SQLite 外键: %w", err)
 	}
@@ -258,7 +273,7 @@ func (s *Store) Initialize(ctx context.Context) error {
 // PolicyVersion 读取上一次生效的 OP 隐私规则版本，首次启动尚未初始化时返回 ErrNotFound。
 func (s *Store) PolicyVersion(ctx context.Context) (string, error) {
 	var ver string
-	err := s.exec.QueryRowContext(ctx, `SELECT policy_version FROM privacy_policy_state WHERE id = 1`).Scan(&ver)
+	err := s.read().QueryRowContext(ctx, `SELECT policy_version FROM privacy_policy_state WHERE id = 1`).Scan(&ver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -290,7 +305,7 @@ func (s *Store) RequireRestoreReview(ctx context.Context, now int64) error {
 // RestoreReviewPending 返回当前数据库是否仍待完成恢复验收。
 func (s *Store) RestoreReviewPending(ctx context.Context) (bool, error) {
 	var pending bool
-	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM restore_review WHERE reviewed_at IS NULL)`).Scan(&pending)
+	err := s.read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM restore_review WHERE reviewed_at IS NULL)`).Scan(&pending)
 	return pending, err
 }
 

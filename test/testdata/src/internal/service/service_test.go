@@ -331,7 +331,7 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("第二次换码失败: %v", err)
 	}
-	// 请求仍须满足回调和 PKCE 绑定，才能触发对派生凭据的撤销。
+	// 归属已确认的已用码即使换了回调或验证器，也应撤销派生凭据。
 	for _, binding := range []struct{ redirect, verifier string }{
 		{"https://notes.example.org/different", verifier},
 		{"https://notes.example.org/callback", "aBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"},
@@ -342,8 +342,8 @@ func TestTokenService_FullFlowCodeReplayAndRefreshReuse(t *testing.T) {
 		}); !errors.Is(err, ErrInvalidGrant) {
 			t.Fatalf("绑定不符的重放应拒绝，实际 %v", err)
 		}
-		if _, err := env.svcs.Token.UserInfo(ctx, tok3.AccessToken); err != nil {
-			t.Fatalf("绑定不符的重放撤销了派生凭据: %v", err)
+		if _, err := env.svcs.Token.UserInfo(ctx, tok3.AccessToken); !errors.Is(err, ErrInvalidAccessToken) {
+			t.Fatalf("绑定不符的重放未撤销派生凭据: %v", err)
 		}
 	}
 	// 重放已消费的 step3.Code。

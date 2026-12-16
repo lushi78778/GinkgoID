@@ -50,7 +50,7 @@ func (t cleanupTarget) selectSQL() string {
 
 // 先读候选，释放游标后才申请写锁。空表或没有到期数据时不进入写事务。
 func (s *Store) cleanupCandidates(ctx context.Context, t cleanupTarget) ([]int64, error) {
-	rows, err := s.exec.QueryContext(ctx, t.selectSQL(), append(t.args, cleanupBatchSize)...)
+	rows, err := s.read().QueryContext(ctx, t.selectSQL(), append(t.args, cleanupBatchSize)...)
 	if err != nil {
 		return nil, err
 	}

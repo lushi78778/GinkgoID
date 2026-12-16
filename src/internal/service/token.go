@@ -61,7 +61,7 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 		if err != nil {
 			return err
 		}
-		if grant.ClientID != client.ID || grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
+		if grant.ClientID != client.ID {
 			return ErrInvalidGrant
 		}
 
@@ -76,6 +76,9 @@ func (s *TokenService) ExchangeCode(ctx context.Context, in CodeInput) (TokenRes
 			return nil
 		}
 
+		if grant.RedirectURI != in.RedirectURI || !oidc.VerifyS256(in.CodeVerifier, grant.CodeChallenge) {
+			return ErrInvalidGrant
+		}
 		if !allowsScope(client.AuthorizedScope, grant.Scope) || grant.InvalidatedAt != nil || grant.ExpiresAt <= now || grant.UserDisabledAt != nil ||
 			!hasRedirectURI(client.RedirectURIs, in.RedirectURI) || !s.rt.isRedirectHostAllowed(in.RedirectURI) {
 			return ErrInvalidGrant

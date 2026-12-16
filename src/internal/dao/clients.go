@@ -16,7 +16,7 @@ import (
 // ActiveClientSecretHash 仅供锁外预检。写事务仍须读取当前配置并复核密钥与启停状态。
 func (s *Store) ActiveClientSecretHash(ctx context.Context, id string) ([32]byte, error) {
 	var digest []byte
-	err := s.exec.QueryRowContext(ctx, `SELECT secret_hash FROM clients WHERE id=? AND disabled_at IS NULL AND deleted_at IS NULL`, id).Scan(&digest)
+	err := s.read().QueryRowContext(ctx, `SELECT secret_hash FROM clients WHERE id=? AND disabled_at IS NULL AND deleted_at IS NULL`, id).Scan(&digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return [32]byte{}, ErrNotFound
 	}
@@ -41,7 +41,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (model.Client, error)
 	var urisJSON, domainsJSON string
 	var sep, pausedByAdmin int
 	var disabled sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("id", id)).Scan(
 		&c.ID, &c.Name, &secretBytes, &urisJSON, &c.Purpose, &c.Contact,
 		&c.PrivacyPolicyURL, &sep, &c.NoticeVersion, &c.CreatedAt, &c.UpdatedAt, &disabled, &domainsJSON, &c.AuthorizedScope, &c.VerifiedDomain, &pausedByAdmin,
 	)
@@ -72,7 +72,7 @@ func (s *Store) ListClients(ctx context.Context) ([]model.Client, error) {
 		FROM clients c LEFT JOIN client_email_policies p ON p.client_id = c.id
 		WHERE c.deleted_at IS NULL
 		ORDER BY c.created_at DESC, c.id`
-	rows, err := s.exec.QueryContext(ctx, q)
+	rows, err := s.read().QueryContext(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("列出 RP: %w", err)
 	}
@@ -244,7 +244,7 @@ func (s *Store) FlowByHash(ctx context.Context, txHash, browserHash [32]byte) (m
 		FROM authorization_requests WHERE tx_hash = :tx_hash AND browser_hash = :browser_hash`
 	var f model.AuthorizationRequest
 	var browserID, maxAge, reauthID, finished sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q,
+	err := s.read().QueryRowContext(ctx, q,
 		sql.Named("tx_hash", txHash[:]),
 		sql.Named("browser_hash", browserHash[:]),
 	).Scan(
@@ -357,7 +357,7 @@ func (s *Store) ConsentByPair(ctx context.Context, userID int64, clientID string
 		FROM consents WHERE user_id = :user_id AND client_id = :client_id`
 	c := model.Consent{UserID: userID, ClientID: clientID}
 	var granted sql.NullInt64
-	err := s.exec.QueryRowContext(ctx, q, sql.Named("user_id", userID), sql.Named("client_id", clientID)).Scan(
+	err := s.read().QueryRowContext(ctx, q, sql.Named("user_id", userID), sql.Named("client_id", clientID)).Scan(
 		&c.Scope, &c.NoticeVersion, &c.PolicyVersion, &c.Revision, &granted,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -396,7 +396,7 @@ func (s *Store) ActiveConsentSummaries(ctx context.Context, userID, now int64, l
 		        AND rt.expires_at > :now AND rt.grant_expires_at > :now
 		  ))
 		ORDER BY p.name, p.id LIMIT :limit`
-	rows, err := s.exec.QueryContext(ctx, q, sql.Named("user_id", userID), sql.Named("now", now), sql.Named("limit", limit))
+	rows, err := s.read().QueryContext(ctx, q, sql.Named("user_id", userID), sql.Named("now", now), sql.Named("limit", limit))
 	if err != nil {
 		return nil, fmt.Errorf("列出用户已授权 RP: %w", err)
 	}
@@ -514,7 +514,7 @@ func (s *Store) InsertConsentEvent(ctx context.Context, event model.ConsentEvent
 // ConsentEventExistsByRequestID 查询指定人工办理编号是否已完成证据登记，保证 CLI 命令幂等重试。
 func (s *Store) ConsentEventExistsByRequestID(ctx context.Context, requestID string) (bool, error) {
 	var exists int
-	if err := s.exec.QueryRowContext(ctx,
+	if err := s.read().QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM consent_events WHERE request_id = :request_id)`,
 		sql.Named("request_id", requestID),
 	).Scan(&exists); err != nil {
@@ -531,7 +531,7 @@ func (s *Store) HasValidOfflineConsentEvent(ctx context.Context, id [16]byte, cl
 		  AND key_version = :key_version AND subject_mac = :subject_mac AND retain_until > :now
 	)`
 	var exists int
-	if err := s.exec.QueryRowContext(ctx, q,
+	if err := s.read().QueryRowContext(ctx, q,
 		sql.Named("id", id[:]),
 		sql.Named("client_id", clientID),
 		sql.Named("key_version", keyVersion),

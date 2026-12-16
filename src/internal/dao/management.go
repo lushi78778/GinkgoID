@@ -8,7 +8,7 @@ import (
 
 // ManagedAccounts 按稳定内部编号倒序，邮箱只在查询时使用明文。
 func (s *Store) ManagedAccounts(ctx context.Context, q, state, sub string, offset, limit int, now int64) ([]model.ManagedAccount, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT count(*) OVER(),u.subject,u.username,coalesce(e.address,''),u.is_admin,u.policy_id,u.closure_due>0,u.disabled_at IS NOT NULL,
+	rows, err := s.read().QueryContext(ctx, `SELECT count(*) OVER(),u.subject,u.username,coalesce(e.address,''),u.is_admin,u.policy_id,u.closure_due>0,u.disabled_at IS NOT NULL,
  EXISTS(SELECT 1 FROM login_totp WHERE user_id=u.id),u.policy_revision,u.created_at,coalesce(l.latest_at,0),
  (SELECT count(*) FROM login_passkeys WHERE user_id=u.id),(SELECT count(*) FROM login_recovery_codes WHERE user_id=u.id),
  (SELECT count(*) FROM sessions WHERE user_id=u.id AND security_revision=u.security_revision AND revoked_at IS NULL AND expires_at>?)
@@ -73,7 +73,7 @@ func (s *Store) AppendAdminEvent(ctx context.Context, id string, e model.AdminEv
 
 // AdminEvents 按最近写入顺序返回有限的记录。
 func (s *Store) AdminEvents(ctx context.Context, actor, target, action string, from, until int64) ([]model.AdminEvent, error) {
-	rows, err := s.exec.QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,result,created_at FROM admin_audit_events WHERE (?='' OR actor_subject=?) AND (?='' OR target_subject=?) AND (?='' OR action=?) AND created_at>=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT 50", actor, actor, target, target, action, action, from, until)
+	rows, err := s.read().QueryContext(ctx, "SELECT actor_subject,target_subject,action,reason,result,created_at FROM admin_audit_events WHERE (?='' OR actor_subject=?) AND (?='' OR target_subject=?) AND (?='' OR action=?) AND created_at>=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT 50", actor, actor, target, target, action, action, from, until)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (s *Store) AdminEvents(ctx context.Context, actor, target, action string, f
 // SameAdminRequest 仅在原处理记录与操作参数完全一致时允许重试。
 func (s *Store) SameAdminRequest(ctx context.Context, id, actor, target, action, reason string) (bool, error) {
 	var ok bool
-	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_audit_events WHERE request_id=? AND actor_subject=? AND target_subject=? AND action=? AND reason=? AND result='success')`, id, actor, target, action, reason).Scan(&ok)
+	err := s.read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_audit_events WHERE request_id=? AND actor_subject=? AND target_subject=? AND action=? AND reason=? AND result='success')`, id, actor, target, action, reason).Scan(&ok)
 	return ok, err
 }
 

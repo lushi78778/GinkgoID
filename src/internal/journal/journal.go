@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,6 +160,10 @@ func (j *Journal) ReadAll(ctx context.Context) ([]model.PrivacyJournalEntry, err
 	f, err := os.Open(j.path)
 	if err != nil {
 		return nil, fmt.Errorf("读取处置日志: %w", err)
+	}
+	// 旧快照恢复依赖完整历史，仅提示容量，不自动截断。
+	if info, statErr := f.Stat(); statErr == nil && info.Size() >= 64<<20 {
+		slog.Warn("独立处置日志达到 64 MiB，请核查备份窗口与可用空间", "bytes", info.Size())
 	}
 	defer func() {
 		_ = flockRetry(int(f.Fd()), syscall.LOCK_UN)

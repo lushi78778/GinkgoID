@@ -20,7 +20,7 @@ PRAGMA user_version=132;`
 // ClosureBlocked 检查未结申请和未删除的客户端，暂停的客户端仍需处理。
 func (s *Store) ClosureBlocked(ctx context.Context, id int64) (bool, error) {
 	var blocked bool
-	err := s.exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM client_applications a LEFT JOIN clients c ON c.id=a.client_id WHERE applicant_id=? AND (status='pending' OR c.id IS NOT NULL AND c.deleted_at IS NULL)) OR EXISTS(SELECT 1 FROM developer_profiles WHERE user_id=? AND status='pending')`, id, id).Scan(&blocked)
+	err := s.read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM client_applications a LEFT JOIN clients c ON c.id=a.client_id WHERE applicant_id=? AND (status='pending' OR c.id IS NOT NULL AND c.deleted_at IS NULL)) OR EXISTS(SELECT 1 FROM developer_profiles WHERE user_id=? AND status='pending')`, id, id).Scan(&blocked)
 	return blocked, err
 }
 
@@ -65,7 +65,7 @@ func (s *Store) SetClosure(ctx context.Context, u model.User, id string, due, re
 
 // DueClosures 仅选取一批候选，释放读游标后由每个写事务复核申请编号。
 func (s *Store) DueClosures(ctx context.Context, now, afterDue, afterID int64) ([]model.User, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT subject,closure_id,closure_due,id FROM account_closures JOIN users ON users.id=user_id WHERE closure_due<=? AND (closure_due,user_id)>(?,?) ORDER BY closure_due,user_id LIMIT 32`, now, afterDue, afterID)
+	rows, err := s.read().QueryContext(ctx, `SELECT subject,closure_id,closure_due,id FROM account_closures JOIN users ON users.id=user_id WHERE closure_due<=? AND (closure_due,user_id)>(?,?) ORDER BY closure_due,user_id LIMIT 32`, now, afterDue, afterID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,6 @@ func (s *Store) DueClosures(ctx context.Context, now, afterDue, afterID int64) (
 // ClosureCodeExpiry 查询最近一次成功发码的截止时间，重启后也能计算重发间隔。
 func (s *Store) ClosureCodeExpiry(ctx context.Context, id int64) (int64, error) {
 	var expiry int64
-	err := s.exec.QueryRowContext(ctx, "SELECT COALESCE(MAX(expires_at),0) FROM closure_codes WHERE user_id=?", id).Scan(&expiry)
+	err := s.read().QueryRowContext(ctx, "SELECT COALESCE(MAX(expires_at),0) FROM closure_codes WHERE user_id=?", id).Scan(&expiry)
 	return expiry, err
 }

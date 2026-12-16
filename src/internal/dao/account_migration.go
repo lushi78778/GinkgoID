@@ -92,7 +92,7 @@ func (s *Store) RecordDeletion(ctx context.Context, id string, now int64) error 
 // DeletionCommitted 核对待办是否确实已在该数据库提交。
 func (s *Store) DeletionCommitted(ctx context.Context, id string) (bool, error) {
 	var ok bool
-	err := s.exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deletion_receipts WHERE attempt_id=?)", id).Scan(&ok)
+	err := s.read().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deletion_receipts WHERE attempt_id=?)", id).Scan(&ok)
 	return ok, err
 }
 

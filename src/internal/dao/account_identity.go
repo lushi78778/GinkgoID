@@ -15,7 +15,7 @@ import (
 // LastSubjectNumber 读取数据库记录的主体编号高水位。
 func (s *Store) LastSubjectNumber(ctx context.Context) (int64, error) {
 	var number int64
-	err := s.exec.QueryRowContext(ctx, `SELECT last_issued FROM account_subject_sequence WHERE id = 1`).Scan(&number)
+	err := s.read().QueryRowContext(ctx, `SELECT last_issued FROM account_subject_sequence WHERE id = 1`).Scan(&number)
 	return number, err
 }
 
@@ -57,7 +57,7 @@ func (s *Store) LoginActivity(ctx context.Context, userID int64) (model.LoginAct
 	var activity model.LoginActivity
 	var previousAt sql.NullInt64
 	var previousIP sql.NullString
-	err := s.exec.QueryRowContext(ctx, `SELECT latest_at, latest_ip, previous_at, previous_ip
+	err := s.read().QueryRowContext(ctx, `SELECT latest_at, latest_ip, previous_at, previous_ip
 		FROM user_login_activity WHERE user_id = ?`, userID).Scan(
 		&activity.Latest.At, &activity.Latest.IP, &previousAt, &previousIP,
 	)
