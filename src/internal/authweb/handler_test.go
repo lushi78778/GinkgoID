@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,47 +53,8 @@ func TestBrowserFlow(t *testing.T) {
 			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
 			return nil
 		})
-		jar := map[string]*http.Cookie{}
-		request := func(path, body, from, content string, status int) *httptest.ResponseRecorder {
-			t.Helper()
-			method := "GET"
-			if body != "" {
-				method = "POST"
-			}
-			r := httptest.NewRequest(method, origin+path, strings.NewReader(body))
-			r.Header.Set("Origin", from)
-			r.Header.Set("Content-Type", content)
-			for _, cookie := range jar {
-				r.AddCookie(cookie)
-			}
-			w := httptest.NewRecorder()
-			app.ServeHTTP(w, r)
-			if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("%s %s: %d want %d", method, path, w.Code, status)
-			}
-			for _, c := range w.Result().Cookies() {
-				if !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode {
-					t.Fatal("Cookie 属性不符")
-				}
-				if c.MaxAge < 0 {
-					delete(jar, c.Name)
-				} else {
-					jar[c.Name] = c
-				}
-			}
-			return w
-		}
-		get := func(path string, status int) string { return request(path, "", "", "", status).Body.String() }
+		jar, get, post, request := browserRequests(t, app, origin)
 		const form = "application/x-www-form-urlencoded"
-		post := func(html, path string, v url.Values, status int) *httptest.ResponseRecorder {
-			t.Helper()
-			match := regexp.MustCompile(fmt.Sprintf(`(?s)action="%s".*?name="csrf" value="([^"]+)"`, path)).FindStringSubmatch(html)
-			if match == nil {
-				t.Fatal("缺少表单", path)
-			}
-			v.Set("csrf", match[1])
-			return request(path, v.Encode(), origin, form, status)
-		}
 		adminSetup := func() {
 			st := app.(*handler).st
 			ctx := context.Background()
@@ -210,6 +172,168 @@ func TestBrowserFlow(t *testing.T) {
 		if len(jar) != 0 {
 			t.Fatal("退出未清空 Cookie")
 		}
+		get("/account", 303)
+	})
+}
+
+func browserRequests(t *testing.T, app http.Handler, origin string) (map[string]*http.Cookie, func(string, int) string, func(string, string, url.Values, int) *httptest.ResponseRecorder, func(string, string, string, string, int) *httptest.ResponseRecorder) {
+	jar := map[string]*http.Cookie{}
+	request := func(path, body, from, content string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(body))
+		r.Header.Set("Origin", from)
+		r.Header.Set("Content-Type", content)
+		for _, cookie := range jar {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s: %d want %d", method, path, w.Code, status)
+		}
+		for _, c := range w.Result().Cookies() {
+			if !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode {
+				t.Fatal("Cookie 属性不符")
+			}
+			if c.MaxAge < 0 {
+				delete(jar, c.Name)
+			} else {
+				jar[c.Name] = c
+			}
+		}
+		return w
+	}
+	get := func(path string, status int) string { return request(path, "", "", "", status).Body.String() }
+	const form = "application/x-www-form-urlencoded"
+	post := func(html, path string, v url.Values, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		match := regexp.MustCompile(fmt.Sprintf(`(?s)action="%s".*?name="csrf" value="([^"]+)"`, path)).FindStringSubmatch(html)
+		if match == nil {
+			t.Fatal("缺少表单", path)
+		}
+		v.Set("csrf", match[1])
+		return request(path, v.Encode(), origin, form, status)
+	}
+	return jar, get, post, request
+}
+
+// 该测试独占默认传输层，禁止与并行网络测试共享。
+type fakeTransport struct{}
+
+func (fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body string
+	switch r.URL.Host + r.URL.Path {
+	case "github.com/login/oauth/access_token":
+		if r.FormValue("code_verifier") == "" {
+			return nil, fmt.Errorf("缺少 PKCE")
+		}
+		body = `{"access_token":"test-only"}`
+	case "api.github.com/user":
+		if r.Header.Get("Authorization") != "Bearer test-only" {
+			return nil, fmt.Errorf("缺少授权")
+		}
+		body = `{"id":77,"login":"example"}`
+	default:
+		return nil, fmt.Errorf("意外上游")
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestExternalBrowser(t *testing.T) {
+	original := http.DefaultTransport
+	http.DefaultTransport = fakeTransport{}
+	t.Cleanup(func() { http.DefaultTransport = original })
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		const origin = "https://id.example.org"
+		var code string
+		app := testApp(t, d, origin, func(_ context.Context, msg mailer.Message) error {
+			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
+			return nil
+		})
+		a := app.(*handler)
+		env := map[string]string{"GINKGOID_GITHUB_CLIENT_ID": "demo"}
+		lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
+		if _, err := config.CoreBrowserConfig(lookup); err == nil {
+			t.Fatal("接受了不完整的应用凭据")
+		}
+		env["GINKGOID_GITHUB_CLIENT_SECRET"] = "demo-secret"
+		cfg, err := config.CoreBrowserConfig(lookup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.cfg.External = cfg.External
+		if err := a.initProviders(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		_, get, post, _ := browserRequests(t, app, origin)
+		authorize := func(mode, html string) string {
+			t.Helper()
+			base := "/auth/github/" + mode
+			page := post(html, base+"/start", url.Values{}, 200).Body.String()
+			m := regexp.MustCompile("state=([A-Za-z0-9_-]{43})").FindStringSubmatch(page)
+			if m == nil || strings.Contains(page, "demo-secret") {
+				t.Fatal("授权链接错误")
+			}
+			cb := "/auth/github/callback?code=mock&state=" + m[1]
+			get(cb+"&state=again", 400)
+			get(cb, 303)
+			get(cb, 400)
+			get("/auth/github/other/confirm", 400)
+			return get(base+"/confirm", 200)
+		}
+		signup := authorize("signup", get("/register", 200))
+		v := url.Values{"email": {"sample@example.org"}}
+		confirm := post(signup, "/auth/github/signup/send", v, 200).Body.String()
+		const password = "local-example-password"
+		v.Set("code", code)
+		v.Set("username", "example")
+		v.Set("password", password)
+		post(confirm, "/auth/github/signup/confirm", v, 400)
+		v.Set("terms", "on")
+		v.Set("privacy", "on")
+		post(confirm, "/auth/github/signup/confirm", v, 303)
+		login := authorize("login", get("/login", 200))
+		post(login, "/auth/github/login/confirm", url.Values{}, 303)
+		account := get("/account", 200)
+		post(account, "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 400)
+		post(account, "/logout", url.Values{}, 303)
+		local := func() {
+			t.Helper()
+			name := url.Values{"username": {"example"}}
+			page := post(get("/login", 200), "/identify", name, 200).Body.String()
+			name.Set("password", password)
+			post(page, "/login", name, 303)
+		}
+		local()
+		enroll := post(get("/account", 200), "/enroll", url.Values{}, 200).Body.String()
+		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(regexp.MustCompile(`id="secret">([^<]+)`).FindStringSubmatch(enroll)[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet := regexp.MustCompile(`name="packet" value="([^"]+)"`).FindStringSubmatch(enroll)[1]
+		saved := regexp.MustCompile(`<li><code>([^<]+)`).FindStringSubmatch(enroll)[1]
+		step := time.Now().Unix() / 30
+		post(enroll, "/activate", url.Values{"saved": {saved}, "packet": {packet}, "code": {model.TOTPCode(secret, step-1)}}, 303)
+		verify := func() {
+			t.Helper()
+			local()
+			if now := time.Now().Unix() / 30; now > step {
+				step = now
+			}
+			post(get("/verify", 200), "/verify", url.Values{"code": {model.TOTPCode(secret, step)}}, 303)
+			step++
+		}
+		verify()
+		post(get("/account", 200), "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 303)
+		get("/account", 303)
+		verify()
+		bind := authorize("bind", get("/account", 200))
+		post(bind, "/auth/github/bind/confirm", url.Values{"password": {"wrong"}}, 400)
+		post(bind, "/auth/github/bind/confirm", url.Values{"password": {password}}, 303)
 		get("/account", 303)
 	})
 }

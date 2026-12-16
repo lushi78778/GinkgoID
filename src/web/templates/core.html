@@ -18,6 +18,21 @@
 <button type="submit" class="btn btn-primary">下一步</button></form>
 {{template "passkey" .}}
 {{if .Registration}}<a class="link" href="/register">注册新账号</a>{{end}}
+{{range $name, $_ := .Providers}}
+<form method="post" action="/auth/{{$name}}/login/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/login/start" $name)}}"><button class="btn btn-secondary">使用 {{$name}} 登录</button></form>{{end}}
+{{else if eq .Screen "upstream"}}
+<h1 class="page-title">前往 {{.Provider}}</h1>
+<p>请核对即将授权的账号。授权后还需返回本站确认。</p><a class="btn btn-primary" rel="noreferrer noopener" href="{{.Next}}">继续授权</a>
+{{else if eq .Screen "external"}}
+{{if eq .Mode "signup"}}
+<h1 class="page-title">通过 {{.Provider}} 注册</h1><p>请验证自己的邮箱。注册成功后会关联此次授权的账号。</p>
+<form method="post" action="/auth/{{.Provider}}/signup/send"><input type="hidden" name="csrf" value="{{call .CSRF (printf "/auth/%s/signup/send" .Provider)}}">
+<label class="field">邮箱<input name="email" type="email" value="{{.Email}}" autocomplete="email" required></label><button class="btn btn-primary">发送验证码</button></form>
+{{else}}
+<h1 class="page-title">确认 {{.Provider}} {{if eq .Mode "bind"}}绑定{{else}}登录{{end}}</h1>
+<form method="post" action="{{.Submit}}" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF .Submit}}">
+{{if eq .Mode "bind"}}<p>绑定后此第三方账号可用于登录。完成后需重新登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>{{end}}
+<button class="btn btn-primary">确认并继续</button></form>{{end}}
 {{else if eq .Screen "password"}}
 <h1 class="page-title">输入密码</h1><p>{{.Name}} · <a class="link" href="/login">切换账号</a></p>
 <form action="/login" method="post" class="space-y-4">
@@ -28,6 +43,10 @@
 <h1 class="page-title">我的账号</h1><p>{{.Name}}</p><p class="muted">主体标识 <code>{{.Subject}}</code></p>
 <div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
 {{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
+{{if .Providers}}<section class="panel space-y-4"><h2 class="section-title">第三方账号</h2><p>请在本地强认证后 5 分钟内操作，完成后需重新登录。</p>
+{{range $name,$bound:=.Providers}}{{if $bound}}
+<form method="post" action="/auth/{{$name}}/unbind/remove"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}"><label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label><button class="btn btn-secondary">解除绑定</button></form>
+{{else}}<form method="post" action="/auth/{{$name}}/bind/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}"><button class="btn btn-secondary">绑定 {{$name}}</button></form>{{end}}{{end}}</section>{{end}}
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
 {{if .CanEnroll}}<p class="muted">请先登记验证器并保存恢复码，完成后重新登录。</p>{{template "enroll" .}}{{else}}
@@ -84,9 +103,10 @@
 <form method="post" action="/register/send" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register/send"}}">
 <label class="field">邮箱<input name="email" type="email" value="{{.Email}}" autocomplete="email" required></label>
 <button type="submit" class="btn btn-primary">发送验证码</button></form>
+{{range $name,$_:=.Providers}}<form method="post" action="/auth/{{$name}}/signup/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/signup/start" $name)}}"><button class="btn btn-secondary">使用 {{$name}} 注册</button></form>{{end}}
 {{else if eq .Screen "confirm"}}
-<h1 class="page-title">验证邮箱并注册</h1><p>{{.Email}} · <a class="link" href="/register">重新发送或更换邮箱</a></p>
-<form method="post" action="/register" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register"}}"><input type="hidden" name="email" value="{{.Email}}">
+<h1 class="page-title">验证邮箱并注册</h1><p>{{.Email}} · <a class="link" href="{{.Resend}}">重新发送或更换邮箱</a></p>
+<form method="post" action="{{.Submit}}" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF .Submit}}"><input type="hidden" name="email" value="{{.Email}}">
 <label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>
 {{template "username"}}<label class="field">新密码（至少 12 个字符）<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
 <p><label><input name="terms" type="checkbox" required> 同意</label> <a class="link" href="/terms" target="_blank" rel="noopener">账号服务协议</a></p>

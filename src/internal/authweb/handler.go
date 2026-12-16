@@ -33,6 +33,7 @@ const (
 )
 
 type handler struct {
+	providers    map[string]provider
 	st           *storage.Store
 	cfg          config.Config
 	origin, host string
@@ -45,6 +46,8 @@ type handler struct {
 }
 
 type page struct {
+	Providers                             map[string]bool
+	Provider, Mode, Next, Submit, Resend  string
 	Admin, CanRecover                     bool
 	CanEnroll                             bool
 	Screen, Name, Message, Email, Subject string
@@ -77,6 +80,9 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 		return nil, err
 	}
 	if a.h, err = identity.NewHasher(identity.DefaultPasswordParams, 2, nil); err != nil {
+		return nil, err
+	}
+	if err = a.initProviders(ctx); err != nil {
 		return nil, err
 	}
 	if a.tmpl, err = template.ParseFS(web.FS, "templates/core.html"); err != nil {
@@ -117,7 +123,11 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Referrer-Policy", "same-origin")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
-	if r.Host != a.host || r.URL.RawQuery != "" || r.URL.RawPath != "" {
+	callback := r.Method == "GET" && (r.URL.Path == "/auth/github/callback" || r.URL.Path == "/auth/gitee/callback")
+	if callback {
+		hdr.Set("Referrer-Policy", "no-referrer")
+	}
+	if r.Host != a.host || (!callback && r.URL.RawQuery != "") || r.URL.RawPath != "" {
 		http.Error(w, "请求地址无效", 400)
 		return
 	}
@@ -131,8 +141,14 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		browser = identity.NewBrowserToken()
 		put(w, browserCookie, browser, 90*86400)
 	}
-	p := page{Registration: a.cfg.AllowRegistration}
+	p := page{Providers: make(map[string]bool), Submit: "/register", Resend: "/register", Registration: a.cfg.AllowRegistration}
+	for name := range a.providers {
+		p.Providers[name] = false
+	}
 	p.CSRF = func(route string) string {
+		if strings.HasPrefix(route, "/auth/") && (strings.HasSuffix(route, "/confirm") || strings.HasSuffix(route, "/send")) {
+			route += ":" + read(r, flowCookie)
+		}
 		if route == "/login" {
 			route += ":" + p.Name
 		}
@@ -227,6 +243,9 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
 	ctx, now := r.Context(), time.Now().Unix()
 	path := r.URL.Path
+	if strings.HasPrefix(path, "/auth/") {
+		return a.external(w, r, p, browser, token)
+	}
 	if r.Method == "GET" {
 		switch path {
 		case "/", "/login", "/account", "/register":
@@ -246,6 +265,13 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
 				if err != nil {
 					return err
+				}
+				for name := range p.Providers {
+					linked, err := a.providers[name].client.Linked(ctx, id)
+					if err != nil {
+						return err
+					}
+					p.Providers[name] = linked
 				}
 				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
 			} else if path == "/register" && p.Registration {
@@ -351,7 +377,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err := identity.LogoutBrowser(ctx, a.st, browser); err != nil {
 			return err
 		}
-		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie} {
+		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie, stateCookie, flowCookie} {
 			put(w, name, "", -1)
 		}
 		redirect(w, r, "/login")
@@ -433,11 +459,14 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		http.NotFound(w, r)
 		return nil
 	}
+	finishLogin(w, r, result, now)
+	return nil
+}
+func finishLogin(w http.ResponseWriter, r *http.Request, result identity.LoginResult, now int64) {
 	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
 	if result.FirstOnly {
 		redirect(w, r, "/verify")
 	} else {
 		redirect(w, r, "/account")
 	}
-	return nil
 }

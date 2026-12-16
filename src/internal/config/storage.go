@@ -201,5 +201,9 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
+	clients, err := externalClients(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{External: clients, TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
 }

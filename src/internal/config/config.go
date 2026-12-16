@@ -166,16 +166,8 @@ func Load(lookup func(string) (string, bool), requireServe bool) (Config, error)
 	if cfg.TrustedProxyCIDRs, err = parseCIDRList(get("GINKGOID_TRUSTED_PROXY_CIDRS", "")); err != nil {
 		return Config{}, fmt.Errorf("GINKGOID_TRUSTED_PROXY_CIDRS: %w", err)
 	}
-	cfg.External = map[string]ExternalClient{}
-	for _, p := range []string{"github", "gitee"} {
-		prefix := "GINKGOID_" + strings.ToUpper(p) + "_CLIENT_"
-		id, secret := strings.TrimSpace(get(prefix+"ID", "")), strings.TrimSpace(get(prefix+"SECRET", ""))
-		if (id == "") != (secret == "") {
-			return Config{}, fmt.Errorf("%s 应用凭据须成对配置", p)
-		}
-		if id != "" {
-			cfg.External[p] = ExternalClient{ID: id, Secret: secret}
-		}
+	if cfg.External, err = externalClients(lookup); err != nil {
+		return Config{}, err
 	}
 	if cfg.AllowRegistration, err = parseStrictBool(get("GINKGOID_ALLOW_REGISTRATION", "false")); err != nil {
 		return Config{}, fmt.Errorf("GINKGOID_ALLOW_REGISTRATION: %w", err)
@@ -556,3 +548,20 @@ func (v PrivacyKeyRing) GoString() string { return v.String() }
 
 // LogValue 避免结构化日志展开配置字段。
 func (v PrivacyKeyRing) LogValue() slog.Value { return slog.StringValue(v.String()) }
+
+func externalClients(lookup func(string) (string, bool)) (map[string]ExternalClient, error) {
+	clients := map[string]ExternalClient{}
+	for _, p := range []string{"github", "gitee"} {
+		prefix := "GINKGOID_" + strings.ToUpper(p) + "_CLIENT_"
+		id, _ := lookup(prefix + "ID")
+		secret, _ := lookup(prefix + "SECRET")
+		id, secret = strings.TrimSpace(id), strings.TrimSpace(secret)
+		if (id == "") != (secret == "") {
+			return nil, fmt.Errorf("%s 应用凭据须成对配置", p)
+		}
+		if id != "" {
+			clients[p] = ExternalClient{ID: id, Secret: secret}
+		}
+	}
+	return clients, nil
+}
