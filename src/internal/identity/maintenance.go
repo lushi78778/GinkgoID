@@ -58,7 +58,7 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 	}
 	var total int64
 	for _, target := range []struct{ table, key string }{
-		{"op_grants", "grant_hash"}, {"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
+		{"privacy_outbox", "event_id"}, {"op_grants", "grant_hash"}, {"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
 		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"},
 	} {
 		rows, err := st.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE expires_at<=? ORDER BY expires_at,%s LIMIT ?", target.key, target.table, target.key), now, limit)

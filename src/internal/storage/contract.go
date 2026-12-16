@@ -22,6 +22,11 @@ type tableSpec struct {
 }
 
 var logicalContract = []tableSpec{
+	{Name: "closures", Columns: []columnSpec{{"user_id", true}, {"ticket", true}, {"started", true}, {"due_at", true}, {"rule", true}}, UniqueKeys: [][]string{{"user_id"}, {"ticket"}}},
+	{Name: "privacy_events", Columns: []columnSpec{{"event_id", true}, {"user_id", true}, {"kind", true}, {"outcome", true}, {"created_at", true}}, UniqueKeys: [][]string{{"event_id"}}},
+	{Name: "privacy_outbox", Columns: []columnSpec{{"event_id", true}, {"user_id", true}, {"kind", true}, {"available_at", true}, {"attempts", true}, {"expires_at", true}}, UniqueKeys: [][]string{{"event_id"}}},
+	{Name: "offline_guards", Columns: []columnSpec{{"purpose", true}, {"detail", true}}, UniqueKeys: [][]string{{"purpose"}}},
+
 	{Name: "portal_apps", Columns: []columnSpec{{"app_id", true}, {"owner_id", true}, {"revision", true}, {"title", true}, {"domain", true}, {"reserved_domain", false}, {"privacy_uri", true}, {"redirect_uri", true}, {"logout_uri", true}, {"offline", true}, {"introspect", true}, {"stage", true}, {"proof", true}, {"deadline", true}, {"reason", true}}, UniqueKeys: [][]string{{"app_id"}, {"reserved_domain"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"owner_id"}, ReferencedTable: "users"}}},
 	{Name: "management_events", Columns: []columnSpec{{"event_id", true}, {"actor_id", true}, {"target", true}, {"operation", true}, {"reason", true}, {"happened_at", true}}, UniqueKeys: [][]string{{"event_id"}}, ForeignKeys: []foreignKeySpec{}},
 

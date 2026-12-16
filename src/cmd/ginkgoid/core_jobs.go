@@ -50,6 +50,9 @@ func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error
 	if err := rt.lock.Check(ctx); err != nil {
 		return err
 	}
+	if err := identity.RunPrivacyJobs(ctx, rt.Store, j.send, now); err != nil {
+		slog.Warn("注销处置或通知投递失败，下一轮重试")
+	}
 	if _, err := identity.CleanupExpired(ctx, rt.Store, now, 128); err != nil {
 		slog.Warn("身份流程清理失败，下一轮重试")
 	}
