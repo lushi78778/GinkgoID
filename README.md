@@ -1,5 +1,7 @@
 # GinkgoID
 
+> **2.0 开发预览**　[技术方案](docs/GinkgoID-2.0-技术改革方案.md) · [双库试运行](docs/部署与运维.md#v2-core)。显式选择引擎后进入 2.0 核心服务，目前仅开放探针。下方完整 OP 使用说明适用于 1.x，切勿用旧配置或数据卷试装 2.0。
+
 ![GinkgoID 银杏标志](src/web/static/logo.png)
 
 GinkgoID 是一个自托管的统一登录服务。用户用一个账号登录多个网站，在账户页管理登录方式、查看授权、下载资料或申请注销。网站通过 OpenID Connect 接入，由自己的服务器校验身份并建立本站会话。
@@ -67,10 +69,12 @@ test -e .env || cp .env.example .env
 使用 [go.mod](go.mod) 指定的 Go 工具链。下面的测试使用隔离数据，无需填写真实平台凭据。
 
 ```sh
-go run ./test -run 'TestExternalLifecycle|TestRouter_FullOIDCCodeFlowAndRefreshReuse' -count=1 -v
+go test -run 'TestExternalLifecycle|TestRouter_FullOIDCCodeFlowAndRefreshReuse' -count=1 -v ./src/internal/...
 make check
 ```
 
-`make check` 检查格式、公开文档、静态分析和完整竞态测试。项目通过测试工具加载业务用例，单独执行 `go test ./...` 覆盖不全。改动代码前可从[工程设计](docs/工程设计.md)定位模块，修改页面或文档时参照[维护说明](docs/README.md#维护文档)。
+2.0 技术改革方案见 [GinkgoID 2.0 技术改革方案](docs/GinkgoID-2.0-技术改革方案.md)。当前工作区已加入 2.0 起步：双引擎存储（`GINKGOID_DB_DRIVER=sqlite|mysql`）、`init` / `migrate` / `doctor` 命令、路由安全域注册表与双库纵向原型；1.x 服务入口在迁移完成前保持不变。
+
+`make check` 检查格式、公开文档、静态分析和完整竞态测试。包内测试可直接执行 `go test ./...`。改动代码前可从[工程设计](docs/工程设计.md)定位模块，修改页面或文档时参照[维护说明](docs/README.md#维护文档)。
 
 [账号服务协议](docs/GinkgoID-账号服务协议.md) · [个人信息处理规则](docs/GinkgoID-个人信息处理规则.md)

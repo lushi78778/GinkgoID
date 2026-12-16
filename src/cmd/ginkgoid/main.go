@@ -61,10 +61,20 @@ func runFromConfig(args []string) error {
 
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("缺少子命令（支持 serve、healthcheck、admin、user、maintenance）")
+		return errors.New("缺少子命令（支持 serve、healthcheck、init、migrate、doctor、admin、user、maintenance）")
+	}
+	driver, hasDriver := lookup("GINKGOID_DB_DRIVER")
+	if hasDriver && (args[0] == "admin" || args[0] == "user" || args[0] == "maintenance") {
+		return errors.New("2.0 配置禁止调用旧版管理命令")
 	}
 	switch args[0] {
 	case "serve":
+		if hasDriver {
+			if len(args) != 1 || strings.TrimSpace(driver) == "" {
+				return errors.New("2.0 服务需要显式数据库类型，不接受旧版参数")
+			}
+			return runCore(ctx, lookup)
+		}
 		validation := len(args) == 2 && args[1] == "--restore-validation"
 		if len(args) > 1 && !validation {
 			return fmt.Errorf("serve 参数无效: %v", args[1:])
@@ -81,6 +91,12 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 		return runUserCLI(ctx, args[1:], lookup, stdin, stdout)
 	case "maintenance":
 		return runMaintenanceCLI(ctx, args[1:], lookup, stdout)
+	case "init":
+		return runInit(ctx, args[1:], lookup, stdout)
+	case "migrate":
+		return runMigrate(ctx, args[1:], lookup, stdout)
+	case "doctor":
+		return runDoctor(ctx, args[1:], lookup, stdout)
 	default:
 		return fmt.Errorf("未知子命令 %q", args[0])
 	}

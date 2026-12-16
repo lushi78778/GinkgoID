@@ -1,0 +1,103 @@
+package storage
+
+// 实现实例与维护互斥锁：同一数据库同一时刻只允许一个服务实例或迁移程序占用。
+// SQLite 使用数据文件旁的 flock 文件锁；MySQL 使用固定连接上的 GET_LOCK 命名锁。
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"syscall"
+	"time"
+)
+
+// Lock 表示已持有的实例或维护锁。Release 可重复调用，第二次为空操作。
+type Lock struct {
+	release func() error
+}
+
+// Release 释放锁。进程异常退出时由操作系统或数据库连接断开自动释放。
+func (l *Lock) Release() error {
+	if l == nil || l.release == nil {
+		return nil
+	}
+	release := l.release
+	l.release = nil
+	return release()
+}
+
+// AcquireInstanceLock 供服务进程启动时占用实例锁，与迁移维护锁互斥。
+func (s *Store) AcquireInstanceLock(ctx context.Context) (*Lock, error) {
+	return s.acquireLock(ctx, "服务启动")
+}
+
+// acquireLock 获取数据库级互斥锁。purpose 只用于错误提示，不参与锁标识。
+func (s *Store) acquireLock(ctx context.Context, purpose string) (*Lock, error) {
+	if s.tx != nil {
+		return nil, errors.New("事务内不能获取实例锁")
+	}
+	switch s.driver {
+	case DriverSQLite:
+		if s.sqlitePath == "" {
+			return nil, errors.New("缺少 SQLite 路径，无法获取实例锁")
+		}
+		lockPath := s.sqlitePath + ".lock"
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("打开实例锁文件: %w", err)
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
+		}
+		return &Lock{release: func() error {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			return f.Close()
+		}}, nil
+	case DriverMySQL:
+		if s.mysqlDBName == "" {
+			return nil, errors.New("缺少数据库名，无法获取实例锁")
+		}
+		// 命名锁最长 64 字符，用库名摘要固定长度，避免长库名越界。
+		sum := sha256.Sum256([]byte(s.mysqlDBName))
+		name := "ginkgoid:instance:" + hex.EncodeToString(sum[:20])
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("获取 MySQL 维护连接: %w", err)
+		}
+		var got sql.NullInt64
+		if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 0)", name).Scan(&got); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("获取 MySQL 命名锁: %w", err)
+		}
+		if !got.Valid || got.Int64 != 1 {
+			_ = conn.Close()
+			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
+		}
+		return &Lock{release: func() error {
+			relCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, relErr := conn.ExecContext(relCtx, "SELECT RELEASE_LOCK(?)", name)
+			closeErr := conn.Close()
+			return errors.Join(relErr, closeErr)
+		}}, nil
+	default:
+		return nil, errors.New("不支持的存储驱动")
+	}
+}
+
+// EngineVersion 返回当前引擎版本字符串，供启动与诊断记录。
+func (s *Store) EngineVersion(ctx context.Context) (string, error) {
+	switch s.driver {
+	case DriverSQLite:
+		return sqliteVersion(ctx, s)
+	case DriverMySQL:
+		return mysqlVersion(ctx, s)
+	default:
+		return "", errors.New("不支持的存储驱动")
+	}
+}

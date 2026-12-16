@@ -23,9 +23,13 @@ func TestLayerImports(t *testing.T) {
 		"controller": {"api", "config", "model", "oidc", "service"},
 		"service":    {"config", "dao", "mailer", "model", "oidc"},
 		"dao":        {"model"},
-		"journal":    {"model"},
-		"config":     {"model"},
-		"model":      {}, "oidc": {}, "mailer": {}, "web": {},
+		"storage":    {"config", "model", "migrations"},
+		"identity":   {"model", "storage"},
+		"migrations": {},
+
+		"journal": {"model"},
+		"config":  {"model"},
+		"model":   {}, "oidc": {}, "mailer": {}, "web": {},
 	}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -56,7 +60,7 @@ func TestLayerImports(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if layer != "dao" && (name == "database/sql" || name == "modernc.org/sqlite") {
+			if layer != "dao" && layer != "storage" && (name == "database/sql" || name == "modernc.org/sqlite") {
 				t.Errorf("%s 直接依赖数据库 %s", path, name)
 			}
 			if strings.HasPrefix(name, "github.com/yuin/goldmark") {

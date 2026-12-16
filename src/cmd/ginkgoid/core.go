@@ -1,0 +1,84 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+// openRuntime 先锁定实例再校验结构。服务入口不初始化或升级业务库。
+func openRuntime(ctx context.Context, lookup func(string) (string, bool)) (*storage.Store, func(), error) {
+	cfg, st, err := openCoreStore(ctx, lookup, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	lock, err := st.AcquireInstanceLock(ctx)
+	if err != nil {
+		_ = st.Close(ctx)
+		return nil, nil, err
+	}
+	closeRuntime := func() { _ = lock.Release(); _ = st.Close(context.Background()) }
+	plan, err := storage.Plan(ctx, st)
+	if err == nil {
+		if blocked, why := planBlocked(cfg.Issuer, plan); blocked {
+			err = errors.New(why)
+		} else if len(plan.Pending) > 0 {
+			err = errors.New("需先执行 migrate apply")
+		} else {
+			err = storage.VerifyStructure(ctx, st)
+		}
+	}
+	if err != nil {
+		closeRuntime()
+		return nil, nil, fmt.Errorf("启动核对失败: %w", err)
+	}
+	return st, closeRuntime, nil
+}
+
+// coreProbe 预览阶段只表明存储核心可用，不能据此宣布认证服务可用。
+func coreProbe(st *storage.Store) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if err := st.Ping(ctx); err != nil {
+			http.Error(w, "not ready", 503)
+			return
+		}
+		w.WriteHeader(200)
+	})
+	return mux
+}
+func runCore(parent context.Context, lookup func(string) (string, bool)) error {
+	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	st, closeRuntime, err := openRuntime(ctx, lookup)
+	if err != nil {
+		return err
+	}
+	defer closeRuntime()
+	addr, _ := lookup("GINKGOID_LISTEN_ADDR")
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := http.Server{Addr: addr, Handler: coreProbe(st), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(timeout)
+	}
+}

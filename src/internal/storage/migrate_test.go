@@ -1,0 +1,370 @@
+package storage
+
+// 验证双引擎迁移器：空库初始化、重复初始化拒绝、误指向旧库拒绝、校验和与中断检测、
+// 站点 issuer 核对，以及两种引擎的逻辑结构等价。
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixedNow() time.Time {
+	return time.Unix(1_800_000_000, 0).UTC()
+}
+
+func TestInitAndPlan(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+
+		plan, err := Plan(ctx, st)
+		if err != nil {
+			t.Fatalf("空库计划失败: %v", err)
+		}
+		if plan.Initialized || plan.Latest != 1 || len(plan.Pending) != 1 || len(plan.ForeignTables) != 0 {
+			t.Fatalf("空库计划不符: %+v", plan)
+		}
+
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		plan, err = Plan(ctx, st)
+		if err != nil {
+			t.Fatalf("初始化后计划失败: %v", err)
+		}
+		if !plan.Initialized || plan.Current != 1 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+			t.Fatalf("初始化后计划不符: %+v", plan)
+		}
+		if len(plan.InstanceID) != 16 {
+			t.Fatalf("实例标识长度应为 16，实际 %d", len(plan.InstanceID))
+		}
+
+		// 重复初始化必须拒绝，且不破坏已有数据。
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err == nil {
+			t.Fatal("重复 init 应失败")
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("无待应用迁移时 apply 应成功: %v", err)
+		}
+
+		// 基线行标记为 baseline=1，后续迁移真实执行并记录 baseline=0。
+		var rows, baseline int
+		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
+			t.Fatalf("读取迁移记录失败: %v", err)
+		}
+		if rows != 1 || baseline != 1 {
+			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
+		}
+	})
+}
+
+func TestInitRejectsUnrecognizedDatabase(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if _, err := st.exec.ExecContext(ctx, `CREATE TABLE legacy_users (id INTEGER PRIMARY KEY, username TEXT)`); err != nil {
+			t.Fatalf("创建旧表失败: %v", err)
+		}
+		err := Init(ctx, st, "https://id.example.org", fixedNow())
+		if err == nil || !strings.Contains(err.Error(), "不是空库") {
+			t.Fatalf("非空库应拒绝初始化，实际 %v", err)
+		}
+		has, err := st.hasTable(ctx, "schema_migrations")
+		if err != nil || has {
+			t.Fatalf("拒绝初始化后不应创建迁移表: has=%v err=%v", has, err)
+		}
+		if ok, err := st.hasTable(ctx, "legacy_users"); err != nil || !ok {
+			t.Fatalf("旧表不得被删除: ok=%v err=%v", ok, err)
+		}
+	})
+}
+
+func TestApplyRejectsIssuerMismatch(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		err := Apply(ctx, st, "https://other.example.org", fixedNow())
+		if err == nil || !strings.Contains(err.Error(), "issuer") {
+			t.Fatalf("issuer 不一致应拒绝，实际 %v", err)
+		}
+	})
+}
+
+func TestPlanDetectsTamperedChecksum(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		if err := st.WithTx(ctx, func(tx *Store) error {
+			_, err := tx.exec.ExecContext(ctx, `UPDATE schema_migrations SET checksum = ? WHERE version = 1`, strings.Repeat("0", 64))
+			return err
+		}); err != nil {
+			t.Fatalf("篡改校验和失败: %v", err)
+		}
+		plan, err := Plan(ctx, st)
+		if err != nil {
+			t.Fatalf("计划失败: %v", err)
+		}
+		if len(plan.ChecksumMismatch) != 1 || plan.ChecksumMismatch[0] != 1 {
+			t.Fatalf("应检出校验和不一致: %+v", plan.ChecksumMismatch)
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "校验和") {
+			t.Fatalf("校验和不一致时 apply 应拒绝，实际 %v", err)
+		}
+	})
+}
+
+func TestPlanDetectsInterruptedAndUnknownMigrations(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		if err := st.WithTx(ctx, func(tx *Store) error {
+			_, err := tx.exec.ExecContext(ctx, `UPDATE schema_migrations SET status = 'running', finished_at = NULL WHERE version = 1`)
+			return err
+		}); err != nil {
+			t.Fatalf("构造中断状态失败: %v", err)
+		}
+		plan, err := Plan(ctx, st)
+		if err != nil {
+			t.Fatalf("计划失败: %v", err)
+		}
+		if len(plan.Interrupted) != 1 || plan.Interrupted[0] != 1 {
+			t.Fatalf("应识别未完成迁移: %+v", plan.Interrupted)
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "未完成") {
+			t.Fatalf("存在未完成迁移时 apply 应拒绝，实际 %v", err)
+		}
+
+		// 恢复完成后插入一条高于当前程序的版本记录。
+		if err := st.WithTx(ctx, func(tx *Store) error {
+			_, err := tx.exec.ExecContext(ctx, `UPDATE schema_migrations SET status = 'completed', finished_at = 1 WHERE version = 1`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WithTx(ctx, func(tx *Store) error {
+			_, err := tx.exec.ExecContext(ctx,
+				`INSERT INTO schema_migrations(version, engine, name, checksum, baseline, status, started_at, finished_at) VALUES(99, ?, 'future', ?, 0, 'completed', 1, 1)`,
+				string(driver), strings.Repeat("a", 64))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		plan, err = Plan(ctx, st)
+		if err != nil {
+			t.Fatalf("计划失败: %v", err)
+		}
+		if len(plan.Unknown) != 1 || plan.Unknown[0] != 99 {
+			t.Fatalf("应识别更高版本记录: %+v", plan.Unknown)
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "高于当前程序") {
+			t.Fatalf("数据库版本更高时 apply 应拒绝，实际 %v", err)
+		}
+	})
+}
+
+// schemaShape 读取引擎元数据，返回 表名 → 排序列名，用于跨引擎逻辑契约比较。
+func schemaShape(t *testing.T, st *Store) map[string][]string {
+	t.Helper()
+	ctx := context.Background()
+	tables, err := st.listTables(ctx)
+	if err != nil {
+		t.Fatalf("列出表失败: %v", err)
+	}
+	shape := make(map[string][]string, len(tables))
+	for _, table := range tables {
+		var query string
+		if st.Driver() == DriverSQLite {
+			query = `SELECT name FROM pragma_table_info(?) ORDER BY name`
+		} else {
+			query = `SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY column_name`
+		}
+		rows, err := st.read().QueryContext(ctx, query, table)
+		if err != nil {
+			t.Fatalf("读取 %s 列失败: %v", table, err)
+		}
+		var cols []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			cols = append(cols, strings.ToLower(name))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+		sort.Strings(cols)
+		shape[table] = cols
+	}
+	return shape
+}
+
+func TestLogicalContractMatchesAcrossEngines(t *testing.T) {
+	ctx := context.Background()
+	sqlite := openTestStore(t, DriverSQLite)
+	if err := Init(ctx, sqlite, "https://id.example.org", fixedNow()); err != nil {
+		t.Fatalf("SQLite 初始化失败: %v", err)
+	}
+	mysqlStore := openTestStore(t, DriverMySQL)
+	if err := Init(ctx, mysqlStore, "https://id.example.org", fixedNow()); err != nil {
+		t.Fatalf("MySQL 初始化失败: %v", err)
+	}
+	want, got := schemaShape(t, sqlite), schemaShape(t, mysqlStore)
+	if len(want) != len(got) {
+		t.Fatalf("表数量不一致: sqlite=%d mysql=%d\nsqlite=%v\nmysql=%v", len(want), len(got), want, got)
+	}
+	for table, cols := range want {
+		other, ok := got[table]
+		if !ok {
+			t.Fatalf("MySQL 缺少表 %s", table)
+		}
+		if strings.Join(cols, ",") != strings.Join(other, ",") {
+			t.Fatalf("表 %s 列不一致:\nsqlite=%v\nmysql=%v", table, cols, other)
+		}
+	}
+}
+
+func TestVerifyStructureDetectsDrift(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		if err := VerifyStructure(ctx, st); err != nil {
+			t.Fatalf("基线结构应与契约一致: %v", err)
+		}
+
+		// 遗漏唯一索引与外部键：两种引擎用各自方式制造漂移。
+		if driver == DriverSQLite {
+			if _, err := st.Exec(ctx, `DROP TABLE user_emails`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Exec(ctx, `CREATE TABLE user_emails (
+				user_id INTEGER PRIMARY KEY,
+				binding_id BLOB NOT NULL,
+				address TEXT NOT NULL,
+				address_key TEXT NOT NULL,
+				verified_at INTEGER NOT NULL
+			) STRICT`); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := st.Exec(ctx, `ALTER TABLE user_emails DROP INDEX user_emails_address_key_uq`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Exec(ctx, `ALTER TABLE user_emails DROP FOREIGN KEY user_emails_user_fk`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := VerifyStructure(ctx, st)
+		if err == nil || !strings.Contains(err.Error(), "缺少唯一约束 (address_key)") {
+			t.Fatalf("应检出遗漏的唯一索引: %v", err)
+		}
+		if driver == DriverSQLite && !strings.Contains(err.Error(), "缺少外键 (user_id->users)") {
+			t.Fatalf("SQLite 应同时检出遗漏的外键: %v", err)
+		}
+		if driver == DriverMySQL && !strings.Contains(err.Error(), "缺少外键 (user_id->users)") {
+			t.Fatalf("MySQL 应同时检出遗漏的外键: %v", err)
+		}
+
+		// 契约外列：结构漂移同样必须被报告。
+		if _, err := st.Exec(ctx, `ALTER TABLE clients ADD COLUMN extra_flag INTEGER`); err != nil {
+			t.Fatal(err)
+		}
+		err = VerifyStructure(ctx, st)
+		if err == nil || !strings.Contains(err.Error(), "契约外列 extra_flag") {
+			t.Fatalf("应检出契约外列: %v", err)
+		}
+	})
+}
+
+func TestApplyRefusedWhileInstanceLockHeld(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		lock, err := st.AcquireInstanceLock(ctx)
+		if err != nil {
+			t.Fatalf("获取实例锁失败: %v", err)
+		}
+		defer func() { _ = lock.Release() }()
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "被拒绝") {
+			t.Fatalf("实例锁被占用时 apply 应拒绝，实际 %v", err)
+		}
+	})
+}
+
+func TestMigrationFailureLeavesRecoverableState(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		if err := Init(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("初始化失败: %v", err)
+		}
+		// 使用高于当前内嵌最新版本的编号，模拟未来迁移执行到一半失败。
+		broken := Migration{
+			Version:  3,
+			Name:     "broken",
+			Checksum: strings.Repeat("b", 64),
+			SQL:      "CREATE TABLE probe_migrate (id INTEGER PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);",
+		}
+		if err := st.applyMigration(ctx, broken, false, fixedNow()); err == nil {
+			t.Fatal("损坏的迁移应失败")
+		}
+
+		if driver == DriverSQLite {
+			// SQLite 单事务回滚：表与迁移记录都不留下，修复后可直接重新应用。
+			has, err := st.hasTable(ctx, "probe_migrate")
+			if err != nil || has {
+				t.Fatalf("SQLite 失败迁移应整体回滚: has=%v err=%v", has, err)
+			}
+			plan, err := Plan(ctx, st)
+			if err != nil || len(plan.Interrupted) != 0 {
+				t.Fatalf("SQLite 不应留下中断记录: %+v err=%v", plan.Interrupted, err)
+			}
+			if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+				t.Fatalf("回滚后 apply 应成功: %v", err)
+			}
+			return
+		}
+
+		// MySQL DDL 自动提交：已执行语句保留，记录停在 running，后续 apply 被阻断，人工核对后才能恢复。
+		has, err := st.hasTable(ctx, "probe_migrate")
+		if err != nil || !has {
+			t.Fatalf("MySQL 已执行的 DDL 应保留: has=%v err=%v", has, err)
+		}
+		plan, err := Plan(ctx, st)
+		if err != nil || len(plan.Interrupted) != 1 || plan.Interrupted[0] != 3 {
+			t.Fatalf("MySQL 应保留 running 记录: %+v err=%v", plan.Interrupted, err)
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err == nil || !strings.Contains(err.Error(), "未完成") {
+			t.Fatalf("存在中断迁移时 apply 应拒绝，实际 %v", err)
+		}
+		// 人工核对：清理已执行对象并撤销中断记录，随后恢复可重复。
+		if _, err := st.Exec(ctx, `DROP TABLE probe_migrate`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 3`); err != nil {
+			t.Fatal(err)
+		}
+		if err := Apply(ctx, st, "https://id.example.org", fixedNow()); err != nil {
+			t.Fatalf("人工核对后 apply 应成功: %v", err)
+		}
+	})
+}

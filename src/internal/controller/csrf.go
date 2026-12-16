@@ -56,3 +56,18 @@ func (h *Handler) requireFormOrigin(w http.ResponseWriter, r *http.Request) bool
 	h.renderLocalError(w, http.StatusForbidden, "csrf_failed", "请求来源校验失败")
 	return false
 }
+
+// BrowserWrite 在路由分发前校验浏览器写操作来源。具体操作的 CSRF 和业务权限仍由处理器复核。
+func (h *Handler) BrowserWrite(next http.HandlerFunc, api bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.checkSameOrigin(r) {
+			if api {
+				writeJSON(w, 403, true, map[string]string{"error": "csrf_failed"})
+			} else {
+				h.renderLocalError(w, 403, "csrf_failed", "请求来源校验失败")
+			}
+			return
+		}
+		next(w, r)
+	}
+}

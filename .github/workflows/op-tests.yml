@@ -8,7 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,10 +30,64 @@ jobs:
       - name: 核对公开文档与内嵌页面
         run: cd docs && go run ./internal/docgen -check
       - run: go vet ./...
-      - name: 运行 OP 竞态测试并检查实际执行了用例
+      - name: 启动 MySQL 8.4 与 8.0 真实测试实例
         shell: bash
         run: |
+          set -euo pipefail
+          certdir="$RUNNER_TEMP/mysql-certs"
+          mkdir -p "$certdir"
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$certdir/server-key.pem" -out "$certdir/server-cert.pem" \
+            -days 2 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" >/dev/null 2>&1
+          chmod 644 "$certdir/server-key.pem" "$certdir/server-cert.pem"
+          for spec in "ginkgoid-mysql84:8.4:33306" "ginkgoid-mysql80:8.0:33307"; do
+            IFS=: read -r name tag port <<< "$spec"
+            docker run -d --name "$name" \
+              -e MYSQL_ROOT_PASSWORD=rootpass -e MYSQL_DATABASE=ginkgoid_test \
+              -e MYSQL_USER=ginkgo -e MYSQL_PASSWORD=ginkgopass \
+              -p "127.0.0.1:${port}:3306" \
+              -v "$certdir:/etc/mysql/certs:ro" \
+              "mysql:${tag}" \
+              --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci \
+              --ssl-ca=/etc/mysql/certs/server-cert.pem \
+              --ssl-cert=/etc/mysql/certs/server-cert.pem \
+              --ssl-key=/etc/mysql/certs/server-key.pem >/dev/null
+          done
+          for spec in "ginkgoid-mysql84:33306" "ginkgoid-mysql80:33307"; do
+            IFS=: read -r name port <<< "$spec"
+            ready=0
+            for i in $(seq 1 60); do
+              if docker exec "$name" mysqladmin ping -h127.0.0.1 -uroot -prootpass --silent >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != 1 ]; then
+              echo "MySQL 测试实例 $name 未就绪"
+              docker logs "$name" | tail -50
+              exit 1
+            fi
+            docker exec "$name" mysql -uroot -prootpass -e "GRANT ALL ON \`gidtest%\`.* TO 'ginkgo'@'%'"
+          done
+      - name: 运行 OP 竞态测试并检查实际执行了用例
+        shell: bash
+        env:
+          GINKGOID_TEST_MYSQL_DSN: ginkgo:ginkgopass@tcp(127.0.0.1:33306)/ginkgoid_test?tls=true
+          GINKGOID_TEST_MYSQL_CA_FILE: ${{ runner.temp }}/mysql-certs/server-cert.pem
+        run: |
+          set -euo pipefail
           make -s test-race TEST_FLAGS=-json | tee "$RUNNER_TEMP/ginkgoid-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and .Test != null)' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
+          jq -e -n 'any(inputs; .Action == "pass" and (.Test // "" | test("/mysql$")))' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
+      - name: 用 MySQL 8.0 系列复测双引擎
+        shell: bash
+        env:
+          GINKGOID_TEST_MYSQL_DSN: ginkgo:ginkgopass@tcp(127.0.0.1:33307)/ginkgoid_test?tls=true
+          GINKGOID_TEST_MYSQL_CA_FILE: ${{ runner.temp }}/mysql-certs/server-cert.pem
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -json ./src/internal/storage/... ./src/cmd/ginkgoid | tee "$RUNNER_TEMP/mysql80-tests.jsonl"
+          jq -e -n 'any(inputs; .Action == "pass" and (.Test // "" | test("/mysql$")))' "$RUNNER_TEMP/mysql80-tests.jsonl"
       - name: 核对 Go 依赖安全公告
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

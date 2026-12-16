@@ -11,7 +11,7 @@ vet:
 	go vet ./...
 
 test:
-	go run ./test op -count=1
+	go test -count=1 ./...
 
 test-race:
-	go run ./test op -race -count=1 $(TEST_FLAGS)
+	go test -race -count=1 $(TEST_FLAGS) ./...
