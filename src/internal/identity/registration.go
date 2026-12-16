@@ -17,6 +17,7 @@ import (
 	"io"
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -367,4 +368,22 @@ func confirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher,
 		return User{}, ErrUsernameTaken
 	}
 	return User{}, ErrSubjectCollision
+}
+
+// ConfirmWebRegistration 只接受页面所展示的服务端协议版本，与建号一起提交接受记录。
+func ConfirmWebRegistration(ctx context.Context, st *storage.Store, h *Hasher, key []byte, challenge, terms, privacy string, in SignupInput) (User, error) {
+	if !in.AcceptedTerms || !in.AcceptedPrivacy || terms == "" || privacy == "" || len(key) < 32 {
+		return User{}, ErrInvalidInput
+	}
+	if _, ok := decodeToken32(challenge); !ok {
+		return User{}, ErrInvalidCode
+	}
+	addr, _, err := model.NormalizeEmail(in.Email)
+	if err != nil {
+		return User{}, ErrInvalidInput
+	}
+	return confirmRegistration(ctx, st, h, key, digestKey(challenge), lowerASCII(addr), in.Code, in.Username, in.Password, func() int64 { return time.Now().Unix() }, func(tx *storage.Store, id, now int64) error {
+		_, err := tx.Exec(ctx, "INSERT INTO signup_agreements(user_id,terms_version,privacy_version,accepted_at) VALUES(?,?,?,?)", id, terms, privacy, now)
+		return err
+	})
 }

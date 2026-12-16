@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/lushi78778/GinkgoID/src/internal/authweb"
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+)
+
+// coreHandler 保留默认探针模式。试用入口要求 HTTPS 反代，原始 Host 必须与 issuer 一致。
+func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup func(string) (string, bool)) (http.Handler, error) {
+	probes := coreProbe(rt)
+	mode, _ := lookup("GINKGOID_CORE_WEB")
+	switch mode {
+	case "", "false":
+		return probes, nil
+	case "true":
+	default:
+		return nil, errors.New("GINKGOID_CORE_WEB 只接受 true 或 false")
+	}
+	if !jobs.enabled {
+		return nil, errors.New("2.0 Web 需要开启 cleanup 或 cleanup-mail")
+	}
+	cfg, err := config.CoreBrowserConfig(lookup)
+	if err != nil {
+		return nil, err
+	}
+	decode := func(name string) []byte {
+		raw, _ := lookup(name)
+		key, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(raw))
+		if err != nil {
+			return nil
+		}
+		return key
+	}
+	app, err := authweb.New(ctx, rt.Store, cfg, decode("GINKGOID_MFA_KEY_B64"), decode("GINKGOID_EMAIL_HMAC_KEY_B64"), jobs.send)
+	if err != nil {
+		return nil, err
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
+			probes.ServeHTTP(w, r)
+			return
+		}
+		if rt.lock.Check(r.Context()) != nil {
+			http.Error(w, "服务不可用", 503)
+			return
+		}
+		app.ServeHTTP(w, r)
+	}), nil
+}

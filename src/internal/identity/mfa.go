@@ -10,6 +10,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -353,4 +354,17 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 		return LoginResult{}, ErrInvalidCode
 	}
 	return out, nil
+}
+
+// EnrollmentState 供页面选择设置或验证入口。提交时仍由具体操作在事务内复核。
+func EnrollmentState(ctx context.Context, s *storage.Store, token, browser string, now int64) (first, canEnroll bool, err error) {
+	p, err := proof(ctx, s, token, browser, now)
+	if err != nil {
+		return false, false, err
+	}
+	err = p.canEnroll(ctx, s, now)
+	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrInvalidCredentials) {
+		return p.first, false, nil
+	}
+	return p.first, err == nil, err
 }

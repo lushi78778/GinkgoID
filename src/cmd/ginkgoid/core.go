@@ -79,7 +79,11 @@ func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := http.Server{Addr: addr, Handler: coreProbe(st), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	handler, err := coreHandler(ctx, st, jobs, lookup)
+	if err != nil {
+		return err
+	}
+	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	var worker chan error

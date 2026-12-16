@@ -185,3 +185,21 @@ func (v StorageConfig) Summary() string {
 		return "未配置"
 	}
 }
+
+// CoreBrowserConfig 供 2.0 Web 入口复用可信代理解析和由文档生成的协议版本。
+func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
+	raw, _ := lookup("GINKGOID_TRUSTED_PROXY_CIDRS")
+	proxies, err := parseCIDRList(raw)
+	if err != nil {
+		return Config{}, err
+	}
+	v, ok := lookup("GINKGOID_ALLOW_REGISTRATION")
+	if !ok {
+		v = "false"
+	}
+	allow, err := parseStrictBool(v)
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
+}

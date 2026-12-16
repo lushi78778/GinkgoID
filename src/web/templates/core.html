@@ -1,0 +1,63 @@
+{{define "username"}}<label class="field">用户名<input name="username" autocomplete="username" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label><p class="muted">3–32 位，以字母或数字开头，可包含点、下划线和短横线。</p>{{end}}
+{{define "enroll"}}<form method="post" action="/enroll"><input type="hidden" name="csrf" value="{{call .CSRF "/enroll"}}"><button class="btn btn-secondary" type="submit">设置动态验证码</button></form>{{end}}
+{{define "otp"}}<label class="field">动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>{{end}}
+{{define "passkey"}}<form method="post" class="space-y-4" data-passkey="{{if eq .Screen "account"}}register{{else}}login{{end}}" action="{{if eq .Screen "account"}}/passkey/register{{else}}/passkey/login{{end}}">
+<input type="hidden" name="csrf" value="{{if eq .Screen "account"}}{{call .CSRF "/passkey/register"}}{{else}}{{call .CSRF "/passkey/login"}}{{end}}">
+<input type="hidden" name="challenge"><input type="hidden" name="response">
+<button type="submit" class="btn btn-secondary">{{if eq .Screen "account"}}添加通行密钥{{else}}使用通行密钥登录{{end}}</button>
+<p class="muted" role="status" data-passkey-status hidden></p></form>{{end}}
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GinkgoID · 账号中心</title><link rel="stylesheet" href="/static/app.css"><script src="/static/passkeys.js" defer></script></head>
+<body><header class="site-header"><nav class="shell site-nav"><a class="site-name" href="/"><img src="/static/logo.png" alt="" width="28" height="28">GinkgoID</a><span class="muted">2.0 测试站</span></nav></header>
+<main class="shell main-content"><section class="narrow space-y-5">
+{{if .Message}}<p role="alert" class="error-box">{{.Message}}</p>{{end}}
+{{if eq .Screen "login"}}
+<h1 class="page-title">登录 GinkgoID</h1>
+<form action="/identify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">{{template "username"}}
+<button type="submit" class="btn btn-primary">下一步</button></form>
+{{template "passkey" .}}
+{{if .Registration}}<a class="link" href="/register">注册新账号</a>{{end}}
+{{else if eq .Screen "password"}}
+<h1 class="page-title">输入密码</h1><p>{{.Name}} · <a class="link" href="/login">切换账号</a></p>
+<form action="/login" method="post" class="space-y-4">
+<input type="hidden" name="username" value="{{.Name}}"><input type="hidden" name="csrf" value="{{call .CSRF "/login"}}">
+<label class="field">密码<input type="password" name="password" required autocomplete="current-password"></label>
+<button class="btn btn-primary" type="submit">登录</button></form>
+{{else if eq .Screen "account"}}
+<h1 class="page-title">我的账号</h1><p>{{.Name}}</p><p class="muted">主体标识 <code>{{.Subject}}</code></p>
+<div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
+{{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
+{{else if eq .Screen "verify"}}
+<h1 class="page-title">验证身份</h1>
+{{if .CanEnroll}}<p class="muted">首次启用双重验证时，请先完成设置。</p>{{template "enroll" .}}{{else}}
+<form action="/verify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/verify"}}">{{template "otp"}}<button type="submit" class="btn btn-primary">验证并登录</button></form>
+{{end}}
+{{else if eq .Screen "retry"}}
+<h1 class="page-title">设置未完成</h1><p>请重新生成密钥和恢复码，丢弃刚才保存的材料。</p>{{template "enroll" .}}
+{{else if eq .Screen "enroll"}}
+<h1 class="page-title">设置动态验证码</h1>
+<p>在验证器中手动添加以下密钥，选择 6 位、每 30 秒更新。</p><code id="secret">{{.Enroll.Secret}}</code>
+<h2 class="section-title">保存恢复码</h2><p class="muted">仅展示一次，请离线保存。用于确认的那枚恢复码会立即失效。</p>
+<ul class="panel-muted">{{range .Enroll.Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
+<form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}">
+{{template "otp"}}<label class="field">任意一枚已保存的恢复码<input name="saved" autocomplete="off" required></label>
+<button type="submit" class="btn btn-primary">确认启用并重新登录</button></form>
+{{else if eq .Screen "register"}}
+<h1 class="page-title">注册账号</h1>
+<form method="post" action="/register/send" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register/send"}}">
+<label class="field">邮箱<input name="email" type="email" value="{{.Email}}" autocomplete="email" required></label>
+<button type="submit" class="btn btn-primary">发送验证码</button></form>
+{{else if eq .Screen "confirm"}}
+<h1 class="page-title">验证邮箱并注册</h1><p>{{.Email}} · <a class="link" href="/register">重新发送或更换邮箱</a></p>
+<form method="post" action="/register" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register"}}"><input type="hidden" name="email" value="{{.Email}}">
+<label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>
+{{template "username"}}<label class="field">新密码（至少 12 个字符）<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<p><label><input name="terms" type="checkbox" required> 同意</label> <a class="link" href="/terms" target="_blank" rel="noopener">账号服务协议</a></p>
+<p><label><input name="privacy" type="checkbox" required> 已阅读并同意</label> <a class="link" href="/privacy" target="_blank" rel="noopener">个人信息处理规则</a></p>
+<button type="submit" class="btn btn-primary">完成注册</button></form>
+{{else if eq .Screen "article"}}<p class="notice">测试站文档 · {{.Version}}</p><article class="policy-body">{{.Article}}</article>{{end}}
+{{if or (eq .Screen "account") (eq .Screen "verify") (eq .Screen "enroll") (eq .Screen "retry")}}
+<form action="/logout" method="post" class="panel"><input type="hidden" name="csrf" value="{{call .CSRF "/logout"}}"><button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>
+{{else if ne .Screen "login"}}<p><a class="link" href="/login">返回登录</a></p>{{end}}
+</section></main></body></html>

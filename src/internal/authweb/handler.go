@@ -1,0 +1,427 @@
+// Package authweb 提供 2.0 隔离试用入口，不接入旧版会话和业务库。
+package authweb
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/docs"
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+	"github.com/lushi78778/GinkgoID/src/web"
+)
+
+const (
+	browserCookie = "__Host-gid2-browser"
+	sessionCookie = "__Host-gid2-session"
+	signupCookie  = "__Host-gid2-signup"
+)
+
+type handler struct {
+	st           *storage.Store
+	cfg          config.Config
+	origin, host string
+	key          []byte
+	h            *identity.Hasher
+	m            *identity.MFA
+	keys         *identity.Passkeys
+	send         identity.SendMail
+	tmpl         *template.Template
+}
+
+type page struct {
+	CanEnroll                             bool
+	Screen, Name, Message, Email, Subject string
+	Enroll                                identity.Enrollment
+	Registration                          bool
+	Article                               template.HTML
+	Version                               string
+	CSRF                                  func(string) string
+}
+
+// New 只从已校验的实例读取来源。站点密钥须跨重启保留，不能与邮件验证码密钥共用。
+func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emailKey []byte, send identity.SendMail) (http.Handler, error) {
+	if len(emailKey) < 32 || hmac.Equal(mfaKey, emailKey) || cfg.AllowRegistration && send == nil {
+		return nil, errors.New("请配置独立密钥和注册邮件通道")
+	}
+	a := &handler{st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
+	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&a.origin); err != nil {
+		return nil, err
+	}
+	if err := config.ValidateIssuer(a.origin); err != nil {
+		return nil, err
+	}
+	u, _ := url.Parse(a.origin)
+	a.host = u.Host
+	var err error
+	if a.m, err = identity.NewMFA(mfaKey); err != nil {
+		return nil, err
+	}
+	if a.keys, err = identity.NewPasskeys(ctx, st); err != nil {
+		return nil, err
+	}
+	if a.h, err = identity.NewHasher(identity.DefaultPasswordParams, 2, nil); err != nil {
+		return nil, err
+	}
+	if a.tmpl, err = template.ParseFS(web.FS, "templates/core.html"); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func put(w http.ResponseWriter, name, value string, seconds int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: seconds})
+}
+func read(r *http.Request, name string) string {
+	cs := r.CookiesNamed(name)
+	if len(cs) != 1 || len(cs[0].Value) != 43 {
+		return ""
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(cs[0].Value)
+	if err != nil || len(b) != 32 {
+		return ""
+	}
+	return cs[0].Value
+}
+
+func (a *handler) mac(parts ...string) []byte {
+	b, _ := json.Marshal(parts)
+	m := hmac.New(sha256.New, a.key)
+	m.Write(b)
+	return m.Sum(nil)
+}
+func redirect(w http.ResponseWriter, r *http.Request, path string) {
+	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+
+func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	hdr := w.Header()
+	hdr.Set("Cache-Control", "no-store")
+	// 表单 POST 需要保留同源 Origin，跨站导航不发送引用地址。
+	hdr.Set("Referrer-Policy", "same-origin")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+	if r.Host != a.host || r.URL.RawQuery != "" || r.URL.RawPath != "" {
+		http.Error(w, "请求地址无效", 400)
+		return
+	}
+	path := r.URL.Path
+	if r.Method == "GET" && (path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js") {
+		http.ServeFileFS(w, r, web.FS, path[1:])
+		return
+	}
+	browser, token := read(r, browserCookie), read(r, sessionCookie)
+	if r.Method == "GET" && browser == "" {
+		browser = identity.NewBrowserToken()
+		put(w, browserCookie, browser, 90*86400)
+	}
+	p := page{Registration: a.cfg.AllowRegistration}
+	p.CSRF = func(route string) string {
+		if route == "/login" {
+			route += ":" + p.Name
+		}
+		return base64.RawURLEncoding.EncodeToString(a.mac("form", browser, token, route, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion))
+	}
+	if r.Method == "POST" {
+		if browser == "" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != a.origin {
+			http.Error(w, "请求来源无效", 403)
+			return
+		}
+		typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || typ != "application/x-www-form-urlencoded" {
+			http.Error(w, "需要表单请求", 415)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 96<<10)
+		if err := r.ParseForm(); err != nil {
+			var size *http.MaxBytesError
+			if errors.As(err, &size) {
+				http.Error(w, "表单过大", 413)
+			} else {
+				http.Error(w, "表单无效", 400)
+			}
+			return
+		}
+		for _, v := range r.PostForm {
+			if len(v) != 1 {
+				http.Error(w, "重复字段", 400)
+				return
+			}
+		}
+		if path == "/login" {
+			p.Name = r.PostForm.Get("username")
+		}
+		if !hmac.Equal([]byte(p.CSRF(path)), []byte(r.PostForm.Get("csrf"))) {
+			http.Error(w, "页面已过期，请重新打开", 403)
+			return
+		}
+	} else if r.Method != "GET" {
+		http.Error(w, "不支持此方法", 405)
+		return
+	}
+	err := a.dispatch(w, r, &p, browser, token)
+	if err != nil {
+		status := 400
+		var budget *identity.BudgetExceededError
+		switch {
+		case errors.As(err, &budget):
+			status = 429
+			hdr.Set("Retry-After", strconv.FormatInt(budget.RetryAfter, 10))
+			p.Message = "操作过于频繁，请稍后重试。"
+		case errors.Is(err, identity.ErrUsernameTaken):
+			p.Message = "用户名已被使用，请换一个。"
+		case errors.Is(err, identity.ErrInvalidInput):
+			p.Message = "请检查用户名、密码和必填项。"
+		case errors.Is(err, identity.ErrInvalidCode):
+			p.Message = "验证码无效或已过期。"
+		case errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
+			p.Message = "验证未通过，请检查输入或重新登录。"
+		default:
+			status = 503
+			p.Message = "服务暂时不可用，请稍后重试。"
+		}
+		if r.Header.Get("Accept") == "application/json" {
+			hdr.Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": p.Message})
+			return
+		}
+		if p.Screen == "" {
+			p.Screen = "login"
+		}
+		a.render(w, p, status)
+		return
+	}
+	if p.Screen != "" {
+		a.render(w, p, 200)
+	}
+}
+
+func (a *handler) render(w http.ResponseWriter, p page, status int) {
+	var b bytes.Buffer
+	if err := a.tmpl.Execute(&b, p); err != nil {
+		http.Error(w, "页面暂不可用", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(b.Bytes())
+}
+
+func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
+	ctx, now := r.Context(), time.Now().Unix()
+	path := r.URL.Path
+	if r.Method == "GET" {
+		switch path {
+		case "/", "/login", "/account", "/register":
+			id, err := identity.SessionUser(ctx, a.st, token, browser, now)
+			if err != nil && !errors.Is(err, identity.ErrInvalidCredentials) {
+				return err
+			}
+			if id != 0 {
+				if path != "/account" {
+					redirect(w, r, "/account")
+					return nil
+				}
+				u, err := identity.UserByID(ctx, a.st, id)
+				if err != nil {
+					return err
+				}
+				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
+				if err != nil {
+					return err
+				}
+				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
+			} else if path == "/register" && p.Registration {
+				p.Screen = "register"
+			} else if path == "/login" {
+				p.Screen = "login"
+			} else {
+				redirect(w, r, "/login")
+			}
+		case "/verify":
+			first, setup, err := identity.EnrollmentState(ctx, a.st, token, browser, now)
+			if errors.Is(err, identity.ErrInvalidCredentials) {
+				redirect(w, r, "/login")
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !first {
+				redirect(w, r, "/account")
+				return nil
+			}
+			p.CanEnroll = setup
+			p.Screen = "verify"
+		case "/passkey/register":
+			redirect(w, r, "/login")
+		case "/terms", "/privacy":
+			name := "GinkgoID-账号服务协议.md"
+			p.Version = a.cfg.TermsVersion
+			if path == "/privacy" {
+				name = "GinkgoID-个人信息处理规则.md"
+				p.Version = a.cfg.PrivacyPolicyVersion
+			}
+			body, err := docs.RenderArticle(name)
+			if err != nil {
+				return err
+			}
+			p.Screen, p.Article = "article", body
+		default:
+			http.NotFound(w, r)
+		}
+		return nil
+	}
+	f := r.PostForm.Get
+	source, err := config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), a.cfg.TrustedProxyCIDRs)
+	if err != nil {
+		return identity.ErrInvalidInput
+	}
+	var result identity.LoginResult
+	switch path {
+	case "/identify":
+		name, err := model.NormalizeUsername(f("username"))
+		if err != nil {
+			return identity.ErrInvalidInput
+		}
+		p.Screen, p.Name = "password", name
+		return nil
+	case "/login":
+		p.Name = f("username")
+		result, err = identity.LoginPassword(ctx, a.st, a.h, p.Name, f("password"), source, browser, now)
+		if err != nil {
+			p.Screen = "password"
+			return err
+		}
+	case "/verify":
+		result, err = a.m.VerifyTOTP(ctx, a.st, token, browser, f("code"), now)
+		if err != nil {
+			p.Screen = "verify"
+			return err
+		}
+	case "/enroll":
+		p.Enroll, err = a.m.BeginEnrollment(ctx, a.st, token, browser, now)
+		if err != nil {
+			return err
+		}
+		p.Screen = "enroll"
+		return nil
+	case "/activate":
+		err = a.m.Activate(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
+		if err != nil {
+			p.Screen = "retry"
+			return err
+		}
+		put(w, sessionCookie, "", -1)
+		redirect(w, r, "/login")
+		return nil
+	case "/logout":
+		if err := identity.LogoutBrowser(ctx, a.st, browser); err != nil {
+			return err
+		}
+		for _, name := range []string{browserCookie, sessionCookie, signupCookie} {
+			put(w, name, "", -1)
+		}
+		redirect(w, r, "/login")
+		return nil
+	case "/passkey/login", "/passkey/register":
+		register := path == "/passkey/register"
+		if f("method") == "passkey-begin" && !register || f("action") == "passkey-register-begin" && register {
+			var options any
+			var challenge []byte
+			if register {
+				o, startErr := a.keys.BeginRegistration(ctx, token, browser, now)
+				if startErr != nil {
+					return startErr
+				}
+				options = o
+				challenge = o.Response.Challenge
+			} else {
+				o, startErr := a.keys.BeginLogin(ctx, browser, source, now)
+				if startErr != nil {
+					return startErr
+				}
+				options = o
+				challenge = o.Response.Challenge
+			}
+			w.Header().Set("Content-Type", "application/json")
+			return json.NewEncoder(w).Encode(map[string]any{"options": options, "challenge": base64.RawURLEncoding.EncodeToString(challenge)})
+		}
+		if register {
+			if err := a.keys.FinishRegistration(ctx, token, browser, []byte(f("response")), now); err != nil {
+				return err
+			}
+			put(w, sessionCookie, "", -1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{}"))
+			return nil
+		}
+		result, err = a.keys.FinishLogin(ctx, browser, []byte(f("response")), now)
+		if err != nil {
+			return err
+		}
+	case "/register", "/register/send":
+		if !p.Registration {
+			http.NotFound(w, r)
+			return nil
+		}
+		p.Screen = "register"
+		p.Email = strings.TrimSpace(f("email"))
+		key := a.mac("signup", browser, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion)
+		if path == "/register/send" {
+			addr, _, err := model.NormalizeEmail(p.Email)
+			if err != nil {
+				return identity.ErrInvalidInput
+			}
+			req, err := identity.RequestRegistrationEmail(ctx, a.st, nil, key, identity.DefaultBudgetLimits(), addr, source, now)
+			if err != nil {
+				return err
+			}
+			body := "GinkgoID 注册验证码为 " + req.Code + "，有效期 10 分钟。请勿转发。"
+			if req.Placeholder {
+				body = "该邮箱已关联现有账号，不能重复注册。"
+			}
+			if err := a.send(ctx, mailer.Message{To: addr, Subject: "GinkgoID 注册验证", Body: body}); err != nil {
+				return err
+			}
+			put(w, signupCookie, req.Challenge, 600)
+			p.Screen = "confirm"
+			return nil
+		}
+		p.Screen = "confirm"
+		_, err := identity.ConfirmWebRegistration(ctx, a.st, a.h, key, read(r, signupCookie), a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion, identity.SignupInput{Email: p.Email, Username: f("username"), Password: f("password"), Code: f("code"), AcceptedTerms: f("terms") == "on", AcceptedPrivacy: f("privacy") == "on"})
+		if err != nil {
+			return err
+		}
+		p.Screen = ""
+		put(w, signupCookie, "", -1)
+		redirect(w, r, "/login")
+		return nil
+	default:
+		http.NotFound(w, r)
+		return nil
+	}
+	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
+	if result.FirstOnly {
+		redirect(w, r, "/verify")
+	} else {
+		redirect(w, r, "/account")
+	}
+	return nil
+}
