@@ -113,6 +113,30 @@ function otp(secret) {
   await fill('saved',await page.locator('li code').first().textContent());
   await fill('code',otp(replacement));await click('确认启用并重新登录');await wait('/login');
   console.log('Chromium: administrator recovery and replacement OK');
+  // 两个独立浏览器上下文，等待新验证器进入下一个时间步。
+  const enrolledStep=Math.floor(Date.now()/30000);
+  const successor=await browser.newPage({ignoreHTTPSErrors:true});
+  await successor.goto(origin+'/login');
+  await successor.fill('[name=username]','webuser');
+  await successor.getByRole('button',{name:'下一步'}).click();
+  await successor.fill('[name=password]',password);
+  await successor.getByRole('button',{name:'登录',exact:true}).click();
+  await successor.waitForURL(origin+'/verify');
+  await fill('username','siteowner');await click('下一步');
+  await fill('password',password);await click('登录');await wait('/verify');
+  while(Math.floor(Date.now()/30000)<=enrolledStep)await page.waitForTimeout(500);
+  await successor.fill('[name=code]',otp(next));
+  await successor.getByRole('button',{name:'验证并登录'}).click();
+  await successor.waitForURL(origin+'/account');
+  const subject=await successor.locator('main code').first().textContent();
+  await fill('code',otp(replacement));await click('验证并登录');await wait('/account');
+  await page.getByText('交接管理员权限',{exact:true}).click();
+  await fill('target',subject);await fill('repeat_target',subject);
+  await page.check('form[action="/account/transfer"] [name=confirm]');
+  await click('确认交接');await wait('/login');
+  await successor.goto(origin+'/account');await successor.waitForURL(origin+'/login');
+  await successor.close();
+  console.log('Chromium: last administrator transfer and session invalidation OK');
   console.log('Chromium: TOTP, first-only isolation, logout, mobile and desktop widths OK');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e.message);process.exit(1)});

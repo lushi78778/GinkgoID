@@ -1,6 +1,6 @@
 # GinkgoID
 
-> **2.0 开发预览**　[技术方案](docs/GinkgoID-2.0-技术改革方案.md) · [双库试运行](docs/部署与运维.md#v2-core)。显式选择引擎后进入 2.0 核心服务，目前仅开放探针。下方完整 OP 使用说明适用于 1.x，切勿用旧配置或数据卷试装 2.0。
+> **2.0 开发预览**　[技术方案](docs/GinkgoID-2.0-技术改革方案.md) · [双库试运行](docs/部署与运维.md#v2-core)。显式选择 SQLite 或 MySQL 8 后进入 2.0 核心服务，默认仅开放探针。alpha.4 可按部署手册启用隔离账号试用站。下方完整 OP 使用说明适用于 1.x，切勿用旧配置或数据卷试装 2.0。
 
 ![GinkgoID 银杏标志](src/web/static/logo.png)
 
@@ -73,7 +73,7 @@ go test -run 'TestExternalLifecycle|TestRouter_FullOIDCCodeFlowAndRefreshReuse' 
 make check
 ```
 
-2.0 技术改革方案见 [GinkgoID 2.0 技术改革方案](docs/GinkgoID-2.0-技术改革方案.md)。当前工作区已加入 2.0 起步：双引擎存储（`GINKGOID_DB_DRIVER=sqlite|mysql`）、`init` / `migrate` / `doctor` 命令、路由安全域注册表与双库纵向原型；1.x 服务入口在迁移完成前保持不变。
+2.0 技术改革方案见 [GinkgoID 2.0 技术改革方案](docs/GinkgoID-2.0-技术改革方案.md)。2.0 支持通过 `GINKGOID_DB_DRIVER=sqlite|mysql` 选择存储引擎，提供 `init`、`migrate` 和 `doctor` 命令。账号试用站支持邮箱注册与换绑、通行密钥、动态码、第三方登录、恢复通知和管理员交接。新版 OIDC 端点尚未开放，1.x 服务入口保持不变。
 
 `make check` 检查格式、公开文档、静态分析和完整竞态测试。包内测试可直接执行 `go test ./...`。改动代码前可从[工程设计](docs/工程设计.md)定位模块，修改页面或文档时参照[维护说明](docs/README.md#维护文档)。
 

@@ -133,23 +133,28 @@ func GrantAdmin(ctx context.Context, st *storage.Store, actorID, targetID int64,
 		if has {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, ?)`, targetID, now, actorID); err != nil {
-			return err
-		}
-		policy, err := PolicyOf(ctx, tx, targetID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if errors.Is(err, ErrNotFound) {
-			policy = DefaultPolicy()
-		}
-		policy.RequireMFA = true
-		policy.UpdatedAt = now
-		if err := writePolicy(ctx, tx, targetID, policy); err != nil {
-			return err
-		}
-		return bumpSecurityVersion(ctx, tx, targetID)
+		return grantAdminRole(ctx, tx, actorID, targetID, now)
 	})
+}
+
+// 调用方持有管理状态锁与目标行锁，并已核对接任资格。
+func grantAdminRole(ctx context.Context, tx *storage.Store, actorID, targetID, now int64) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, ?)`, targetID, now, actorID); err != nil {
+		return err
+	}
+	policy, err := PolicyOf(ctx, tx, targetID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if errors.Is(err, ErrNotFound) {
+		policy = DefaultPolicy()
+	}
+	policy.RequireMFA = true
+	policy.UpdatedAt = now
+	if err := writePolicy(ctx, tx, targetID, policy); err != nil {
+		return err
+	}
+	return bumpSecurityVersion(ctx, tx, targetID)
 }
 
 // RevokeAdmin 撤销管理员角色。不得移除最后一名可用管理员；被撤销者旧凭据随安全版本失效。

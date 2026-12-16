@@ -27,7 +27,7 @@ func TestChromium(t *testing.T) {
 	srv := httptest.NewUnstartedServer(nil)
 	defer srv.Close()
 	origin := "https://localhost:" + strings.Split(srv.Listener.Addr().String(), ":")[1]
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 125*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/browser.cjs", origin)
 	pipe, err := cmd.StdinPipe()

@@ -192,3 +192,48 @@ func TestPasskeyLifecycle(t *testing.T) {
 		}
 	})
 }
+
+// 即使在历史数据缺少本地密码时，也不能移除账号最后的登录方式。
+func TestKeepLastPasskey(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
+		bootstrapUsableAdmin(t, st, h, "siteowner", "owner@example.org", now)
+		u := registerUser(t, st, h, "visitor", "visitor@example.org", "src", now)
+		browser := NewBrowserToken()
+		id := []byte("synthetic-key")
+		hash := sha256.Sum256(id)
+		keys, err := NewPasskeys(ctx, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var session LoginResult
+		err = st.WithTx(ctx, func(tx *storage.Store) error {
+			if err := tx.LockUser(ctx, u.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO login_passkeys(key_hash,user_id,credential,created_at) VALUES(?,?,?,?)", hash[:], u.ID, []byte("{}"), now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "DELETE FROM user_passwords WHERE user_id=?", u.ID); err != nil {
+				return err
+			}
+			p := factorProof{id: u.ID, browser: digestKey(browser)}
+			if err := tx.QueryRow(ctx, "SELECT security_version FROM users WHERE id=?", u.ID).Scan(&p.version); err != nil {
+				return err
+			}
+			var issueErr error
+			session, issueErr = issueVerifiedSession(ctx, tx, p, now)
+			return issueErr
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := keys.Remove(ctx, session.Token, browser, id, now); !errors.Is(err, ErrForbidden) {
+			t.Fatal("未拒绝移除最后登录方式", err)
+		}
+		if list, err := keys.Summaries(ctx, u.ID); err != nil || len(list) != 1 {
+			t.Fatal("凭据丢失", err)
+		}
+	})
+}

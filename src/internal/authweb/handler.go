@@ -46,6 +46,7 @@ type handler struct {
 }
 
 type page struct {
+	TransferAction                        string
 	CanChangeEmail                        bool
 	emailHandle                           string
 	Passkeys                              []identity.PasskeySummary
@@ -283,6 +284,13 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					}
 					p.Providers[name] = linked
 				}
+				admin, err := identity.IsUsableAdmin(ctx, a.st, id)
+				if err != nil {
+					return err
+				}
+				if admin {
+					p.TransferAction = identity.NewBrowserToken()
+				}
 				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
 			} else if path == "/register" && p.Registration {
 				p.Screen = "register"
@@ -377,6 +385,19 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		err = a.m.Activate(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
 		if err != nil {
 			p.Screen = "retry"
+			return err
+		}
+		put(w, sessionCookie, "", -1)
+		redirect(w, r, "/login")
+		return nil
+	case "/account/transfer":
+		if f("confirm") != "on" || f("target") != f("repeat_target") {
+			p.Screen = "security-error"
+			return identity.ErrInvalidInput
+		}
+		in := identity.AdminTransfer{Action: f("action_id"), Subject: f("target"), Token: token, Browser: browser}
+		if err := identity.TransferAdmin(ctx, a.st, in); err != nil {
+			p.Screen = "security-error"
 			return err
 		}
 		put(w, sessionCookie, "", -1)

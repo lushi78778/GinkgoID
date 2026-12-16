@@ -49,6 +49,14 @@
 <p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
 <label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
 <button class="btn btn-secondary">移除通行密钥</button></form>{{end}}
+{{if .TransferAction}}<details class="panel"><summary>交接管理员权限</summary>
+<form method="post" action="/account/transfer" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/account/transfer"}}"><input type="hidden" name="action_id" value="{{.TransferAction}}">
+<p>请先核对接任人的主体标识。双方需在五分钟内完成强认证，接任人须已设置本站密码、动态码并保留恢复码。</p>
+<label class="field">接任人主体标识<input name="target" required pattern="[A-Za-z0-9_\-]{22}" autocomplete="off"></label>
+<label class="field">再次输入主体标识<input name="repeat_target" required autocomplete="off"></label>
+<label><input type="checkbox" name="confirm" required> 确认交出我的管理员权限，双方都需重新登录</label>
+<button class="btn btn-secondary">确认交接</button></form></details>{{end}}
 {{if .CanChangeEmail}}<details class="panel"><summary>更换邮箱</summary>
 <form method="post" action="/account/email/send" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
