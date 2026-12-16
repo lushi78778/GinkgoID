@@ -1,0 +1,80 @@
+// 浏览器只持有登录 Cookie。模拟 RP 后端通过独立请求上下文换码和验签。
+const { chromium, request } = require('playwright-core');
+const { createHash, randomBytes, createPublicKey, verify } = require('node:crypto');
+const assert = require('node:assert/strict');
+const [op,rp,token,browserID,secret,second,other] = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+let stage='启动';
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+ const api=await request.newContext({ignoreHTTPSErrors:true});
+ try {
+  async function session(t,b){
+   const ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});
+   await ctx.addCookies(['session','browser'].map((n,i)=>({name:'__Host-gid2-'+n,value:[t,b][i],url:op+'/',secure:true,httpOnly:true,sameSite:'Lax'})));
+   const page=await ctx.newPage();
+   page.setDefaultTimeout(6500);
+   return page;
+  }
+  const page=await session(token,browserID);
+  const peer=await session(second,other);
+  const keys=async()=> (await (await api.get(op+'/jwks.json')).json()).keys;
+  const before=await keys();
+  assert.equal(before.length,2);
+  const nav=async url=>{
+   await page.goto(rp);
+   await page.evaluate(href=>{const a=document.createElement('a');a.href=href;a.textContent='Go';document.body.append(a)},url);
+   await page.getByRole('link',{name:'Go'}).click();
+  };
+  const callback=async(path,state)=>{
+   await page.waitForURL(rp+path+'?*');
+   const u=new URL(page.url());
+   assert.equal(u.searchParams.get('state'),state);
+   assert.equal(await page.locator('main').textContent(),'RP');
+   return u.searchParams;
+  };
+  const grant=async allow=>{
+   stage='授权导航';
+   const verifier=randomBytes(32).toString('base64url');
+   const state=randomBytes(16).toString('hex');
+   const q=new URLSearchParams({response_type:'code',client_id:'alpha',redirect_uri:rp+'/cb',state,nonce:state,scope:'openid profile offline_access',code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+   await nav(op+'/authorize?'+q);
+   await page.waitForURL(op+'/consent');
+   stage='同意回调';
+   await page.getByRole('button',{name:allow?'同意授权':'拒绝授权'}).click();
+   const params=await callback('/cb',state);
+   if(!allow){assert.equal(params.get('error'),'access_denied');return;}
+   stage='换码';
+   const response=await api.post(op+'/token',{maxRedirects:0,headers:{Authorization:'Basic '+Buffer.from('alpha:'+secret).toString('base64')},form:{grant_type:'authorization_code',code:params.get('code'),redirect_uri:rp+'/cb',code_verifier:verifier}});
+   assert.equal(response.status(),200);
+   const result=await response.json();
+   const [h,p,s]=result.id_token.split('.');
+   const decode=x=>JSON.parse(Buffer.from(x,'base64url'));
+   const {kid,alg}=decode(h);
+   stage='轮换验签';
+   assert.equal(alg,'RS256');
+   for(const set of [before,await keys()]){
+    const key=createPublicKey({key:set.find(k=>k.kid===kid),format:'jwk'});
+    assert(verify('RSA-SHA256',Buffer.from(h+'.'+p),key,Buffer.from(s,'base64url')));
+   }
+   assert.equal(decode(p).nonce,state);
+   assert.equal(decode(p).iss,op);
+   assert.deepEqual(decode(p).aud,['alpha']);
+   return {...result,kid};
+  };
+  await grant(false);
+  const first=await grant(true),next=await grant(true);
+  assert.notEqual(first.kid,next.kid);
+  const status=async t=>(await api.get(op+'/userinfo',{headers:{Authorization:'Bearer '+t.access_token}})).status();
+  stage='退出确认';
+  await nav(op+'/end-session?'+new URLSearchParams({state:'bye',id_token_hint:first.id_token,post_logout_redirect_uri:rp+'/logout'}));
+  assert.equal(await status(first),200);
+  await page.getByRole('button',{name:'确认退出'}).click();
+  await callback('/logout','bye');
+  stage='退出隔离';
+  assert.equal(await status(first),401);
+  assert.equal(await status(next),401);
+  await page.goto(op+'/account');await page.waitForURL(op+'/login');
+  await peer.goto(op+'/account');await peer.waitForURL(op+'/account');
+  console.log('跨站拒绝、授权、双 kid 验签、旧签名退出及另一浏览器隔离通过');
+ }finally{await api.dispose();await browser.close()}
+})().catch(e=>{console.error(stage,e.name);process.exit(1)});
