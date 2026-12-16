@@ -187,6 +187,14 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 		if _, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix()); err != nil {
 			return err
 		}
+		// 受限账号不能通过旧表单处置其他使用者的授权。
+		allowed, _, err := identity.CheckAccountAction(ctx, tx, id, identity.ActionEditIdentity)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return identity.ErrForbidden
+		}
 		_, err = tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND client_id=? AND phase IN ('pending','code','issued')", id, client)
 		return err
 	})

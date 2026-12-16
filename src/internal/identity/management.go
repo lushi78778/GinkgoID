@@ -13,18 +13,19 @@ import (
 type ManagedUser struct {
 	Subject, Name, Email, Status string
 	Version                      int64
-	Admin, Restricted            bool
+	Admin, Restricted, Self      bool
 }
 
 // Users 按稳定主键分页，查询结果仅返回掩码邮箱。
 func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]ManagedUser, error) {
-	if _, err := o.actor(ctx, s, true, false); err != nil {
+	actor, err := o.actor(ctx, s, true, false)
+	if err != nil {
 		return nil, err
 	}
 	if offset < 0 {
 		return nil, ErrInvalidInput
 	}
-	rows, err := s.Query(ctx, `SELECT u.subject,u.username,e.address,u.status,u.security_version,a.can_edit_identity=0,
+	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,e.address,u.status,u.security_version,a.can_edit_identity=0,
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
  FROM users u JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
 	if err != nil {
@@ -35,10 +36,12 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 	for rows.Next() {
 		var u ManagedUser
 		var sub []byte
-		if err := rows.Scan(&sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Admin); err != nil {
+		var id int64
+		if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Admin); err != nil {
 			return nil, err
 		}
 		u.Subject = base64.RawURLEncoding.EncodeToString(sub)
+		u.Self = id == actor.id
 		u.Email = model.MaskEmail(u.Email)
 		out = append(out, u)
 	}
@@ -169,7 +172,7 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 	})
 }
 
-// 双方通知与授权撤销必须和角色变化一起提交。
+// 双方通知与角色变更在同一事务入队，幂等重放不重复通知。
 func roleChanges(ctx context.Context, tx *storage.Store, from, to, now int64) error {
 	for _, id := range []int64{from, to} {
 		if err := queueSecurityNotice(ctx, tx, id, "role", now); err != nil {

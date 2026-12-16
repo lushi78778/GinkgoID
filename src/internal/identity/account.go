@@ -97,7 +97,8 @@ func setStatus(ctx context.Context, tx *storage.Store, userID int64, current, ne
 	if n != 1 {
 		return ErrInvalidState
 	}
-	return nil
+	// 状态变更已推进安全版本，授权也同步结束，避免重新启用后显示旧同意。
+	return revokeUserGrants(ctx, tx, userID)
 }
 
 func checkPasswordSettable(ctx context.Context, st *storage.Store, userID int64) error {

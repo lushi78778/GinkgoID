@@ -94,6 +94,12 @@ func TestLastAdminTransfer(t *testing.T) {
 		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM admin_transfers").Scan(&count); err != nil || count != 1 {
 			t.Fatal(count, err)
 		}
+		if err := s.QueryRow(ctx, "SELECT COUNT(DISTINCT address) FROM security_notices WHERE kind='role'").Scan(&count); err != nil || count != 2 {
+			t.Fatal("交接双方通知缺失", count, err)
+		}
+		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM security_notices WHERE kind='role'").Scan(&count); err != nil || count != 2 {
+			t.Fatal("幂等请求重复通知", count, err)
+		}
 		if n, err := CountUsableAdmins(ctx, s); err != nil || n != 1 {
 			t.Fatal(n, err)
 		}

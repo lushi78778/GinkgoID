@@ -17,6 +17,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
+	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
 )
 
 // TestChromium 使用独立 HTTPS 测试库和进程管道投递模拟验证码，不读取部署配置。
@@ -24,10 +25,13 @@ func TestChromium(t *testing.T) {
 	if os.Getenv("GINKGOID_TEST_BROWSER") != "1" {
 		t.Skip("需本地 Playwright 和 Chromium")
 	}
+	storagetest.EachDriver(t, runChromium)
+}
+func runChromium(t *testing.T, d storage.Driver) {
 	srv := httptest.NewUnstartedServer(nil)
 	defer srv.Close()
 	origin := "https://localhost:" + strings.Split(srv.Listener.Addr().String(), ":")[1]
-	ctx, cancel := context.WithTimeout(context.Background(), 125*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/browser.cjs", origin)
 	pipe, err := cmd.StdinPipe()
@@ -35,10 +39,21 @@ func TestChromium(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pipe.Close()
-	srv.Config.Handler = testApp(t, storage.DriverSQLite, origin, func(_ context.Context, msg mailer.Message) error {
+	srv.Config.Handler = testApp(t, d, origin, func(_ context.Context, msg mailer.Message) error {
 		_, err := fmt.Fprintln(pipe, regexp.MustCompile("[0-9]{8}").FindString(msg.Body))
 		return err
 	})
+	a := srv.Config.Handler.(*handler)
+	a.cfg.PortalEnabled = true
+	// 只替换 DNS 解析器，挑战仍由真实申请流程生成和校验。
+	a.lookupTXT = func(ctx context.Context, name string) ([]string, error) {
+		if name != "_ginkgoid.demo.example.org." {
+			return nil, identity.ErrInvalidInput
+		}
+		var proof string
+		err := a.st.QueryRow(ctx, "SELECT proof FROM portal_apps WHERE domain=? AND stage='dns'", "demo.example.org").Scan(&proof)
+		return []string{"ginkgoid=" + proof}, err
+	}
 	ticket, _, err := identity.BootstrapAdmin(ctx, srv.Config.Handler.(*handler).st, nil, "siteowner", time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)

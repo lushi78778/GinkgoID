@@ -79,9 +79,17 @@ func ensureUserExists(ctx context.Context, st *storage.Store, userID int64) erro
 	return nil
 }
 
+// revokeUserGrants 在账号写事务内终止待办、未消费授权码及已签发授权。
+func revokeUserGrants(ctx context.Context, st *storage.Store, userID int64) error {
+	if _, err := st.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND phase IN ('pending','code','issued')", userID); err != nil {
+		return err
+	}
+	return nil
+}
+
 // bumpSecurityVersion 抬高账号安全版本，使旧会话、授权码与令牌在后续校验中失效。
 func bumpSecurityVersion(ctx context.Context, st *storage.Store, userID int64) error {
-	if _, err := st.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND phase IN ('pending','code','issued')", userID); err != nil {
+	if err := revokeUserGrants(ctx, st, userID); err != nil {
 		return err
 	}
 	res, err := st.Exec(ctx, `UPDATE users SET security_version = security_version + 1 WHERE id = ?`, userID)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"html/template"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -35,6 +36,7 @@ const (
 )
 
 type handler struct {
+	lookupTXT    identity.TXTLookup
 	signing      *oidc.KeySet
 	providers    map[string]upstreamProvider
 	st           *storage.Store
@@ -49,6 +51,7 @@ type handler struct {
 }
 
 type page struct {
+	managementPage
 	Profile, Offline                      bool
 	Scope, Hint, ReturnURI, State         string
 	Applications                          []string
@@ -73,7 +76,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if len(emailKey) < 32 || hmac.Equal(mfaKey, emailKey) || cfg.AllowRegistration && send == nil {
 		return nil, errors.New("请配置独立密钥和注册邮件通道")
 	}
-	a := &handler{st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
+	a := &handler{lookupTXT: net.DefaultResolver.LookupTXT, st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
 	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&a.origin); err != nil {
 		return nil, err
 	}
@@ -101,7 +104,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if err = a.initProviders(ctx); err != nil {
 		return nil, err
 	}
-	if a.tmpl, err = template.ParseFS(web.FS, "templates/core.html"); err != nil {
+	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName}).ParseFS(web.FS, "templates/core.html", "templates/core_management.html"); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -161,7 +164,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
-	if r.Method == "GET" && (path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js") {
+	if r.Method == "GET" && (path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js" || path == "/static/core_portal.js" || path == "/static/core_portal.css") {
 		http.ServeFileFS(w, r, web.FS, path[1:])
 		return
 	}
@@ -230,7 +233,15 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := 400
 		var budget *identity.BudgetExceededError
+		var field identity.FieldError
 		switch {
+		case errors.As(err, &field):
+			p.Message = field.Error()
+		case errors.Is(err, identity.ErrInvalidState), errors.Is(err, identity.ErrLastAdmin):
+			p.Message = "状态已变化或当前条件不允许该操作，请刷新后核对。"
+		case errors.Is(err, identity.ErrForbidden) && p.Path != "":
+			status = 403
+			p.Message = "权限不足或强认证已过期，请在五分钟内完成操作。"
 		case errors.As(err, &budget):
 			status = 429
 			hdr.Set("Retry-After", strconv.FormatInt(budget.RetryAfter, 10))
@@ -280,6 +291,10 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
 	ctx, now := r.Context(), time.Now().Unix()
 	path := r.URL.Path
+	switch path {
+	case "/developer", "/admin/apps", "/admin/users":
+		return a.management(w, r, p, identity.Operator{Token: token, Browser: browser})
+	}
 	if a.signing != nil {
 		b := provider.Session{Token: token, Browser: browser}
 		switch path {
@@ -327,6 +342,16 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				u, err := identity.UserByID(ctx, a.st, id)
 				if err != nil {
 					return err
+				}
+				policy, err := identity.PolicyOf(ctx, a.st, id)
+				if err != nil {
+					return err
+				}
+				p.Portal = a.cfg.PortalEnabled
+				if !policy.CanEditIdentity {
+					p.Restricted = true
+					p.Screen, p.Name = "account", u.Username
+					return nil
 				}
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
 				if err != nil {

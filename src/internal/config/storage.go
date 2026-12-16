@@ -205,5 +205,12 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{External: clients, TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
+	portal := false
+	if raw, ok := lookup("GINKGOID_CORE_PORTAL"); ok {
+		portal, err = parseStrictBool(raw)
+		if err != nil {
+			return Config{}, err
+		}
+	}
+	return Config{PortalEnabled: portal, External: clients, TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
 }

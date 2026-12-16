@@ -429,3 +429,29 @@ func TestChangeEmailWeb(t *testing.T) {
 		get("/account", 303)
 	})
 }
+
+func TestPortalBoundaries(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		const origin = "https://op.example.org"
+		a := testApp(t, d, origin, func(context.Context, mailer.Message) error { return nil }).(*handler)
+		token, browser := identity.NewBrowserToken(), identity.NewBrowserToken()
+		storagetest.Synthetic(t, a.st, token, browser, identity.NewBrowserToken())
+		jar, get, post, _ := browserRequests(t, a, origin)
+		jar[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: token}
+		jar[browserCookie] = &http.Cookie{Name: browserCookie, Value: browser}
+		get("/developer", 404)
+		get("/admin/apps", 403)
+		get("/admin/users", 403)
+		a.cfg.PortalEnabled = true
+		html := get("/developer", 200)
+		// 模拟策略更新前打开的旧表单，校验后台不能只依赖页面隐藏按钮。
+		if _, err := a.st.Exec(context.Background(), "UPDATE account_policies SET can_edit_identity=0 WHERE user_id=1"); err != nil {
+			t.Fatal(err)
+		}
+		if account := get("/account", 200); !strings.Contains(account, "受管理策略限制") || strings.Contains(account, "/developer") || strings.Contains(account, "/account/transfer") {
+			t.Fatal("受限账号仍可见管理操作")
+		}
+		get("/developer", 403)
+		post(html, "/developer", url.Values{"op": {"save"}, "revision": {"0"}, "title": {"demo"}, "domain": {"demo.example.org"}, "privacy": {"https://demo.example.org/privacy"}, "redirect": {"https://demo.example.org/cb"}, "logout": {"https://demo.example.org/logout"}}, 403)
+	})
+}

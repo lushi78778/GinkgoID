@@ -130,6 +130,20 @@ func TestGrantLifecycle(t *testing.T) {
 		if result, err := Decide(ctx, s, b, pending, "allow"); err != nil || !result.Denied {
 			t.Fatal(err)
 		}
+		// 保持会话不变，独立验证共享策略会拦截旧表单和非白名单授权。
+		if _, err := s.Exec(ctx, "INSERT INTO account_allowed_clients(user_id,client_id,created_at) VALUES(1,?,?)", other.ID, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Exec(ctx, "UPDATE account_policies SET can_edit_identity=0,client_mode='allowlist' WHERE user_id=1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := Withdraw(ctx, s, b, other.ID); !errors.Is(err, identity.ErrForbidden) {
+			t.Fatal("受限账号可撤回授权", err)
+		}
+		if result, err := Decide(ctx, s, b, begin(a), "allow"); err != nil || !result.Denied || result.Code != "" {
+			t.Fatal("白名单外授权未拒绝", err)
+		}
+		active(issue(other).Access, other, true)
 		pending = begin(other)
 		if _, err := s.Exec(ctx, "UPDATE users SET status='disabled',security_version=security_version+1 WHERE id=1"); err != nil {
 			t.Fatal(err)

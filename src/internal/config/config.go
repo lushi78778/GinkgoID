@@ -42,6 +42,7 @@ type ExternalClient struct{ ID, Secret string }
 
 // Config 保存经校验的 GinkgoID 运行时与 CLI 配置。
 type Config struct {
+	PortalEnabled        bool
 	External             map[string]ExternalClient
 	DemoURL              string
 	Issuer               string

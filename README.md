@@ -73,7 +73,7 @@ go test -run 'TestExternalLifecycle|TestRouter_FullOIDCCodeFlowAndRefreshReuse' 
 make check
 ```
 
-2.0 技术改革方案见 [GinkgoID 2.0 技术改革方案](docs/GinkgoID-2.0-技术改革方案.md)。2.0 支持通过 `GINKGOID_DB_DRIVER=sqlite|mysql` 选择存储引擎，提供 `init`、`migrate` 和 `doctor` 命令。账号试用站支持邮箱注册与换绑、通行密钥、动态码、第三方登录、恢复通知和管理员交接。alpha.5 的 OIDC 入口默认关闭，仅供隔离测试，启用方式见部署手册。1.x 服务入口保持不变。
+2.0 技术改革方案见 [GinkgoID 2.0 技术改革方案](docs/GinkgoID-2.0-技术改革方案.md)。2.0 支持通过 `GINKGOID_DB_DRIVER=sqlite|mysql` 选择存储引擎，提供 `init`、`migrate` 和 `doctor` 命令。账号试用站支持邮箱注册与换绑、通行密钥、动态码、第三方登录、恢复通知和管理员交接。alpha.6 增加开发者门户、域名验证、接入审批、客户端管理和账号策略。2.0 OIDC 与开发者门户分别默认关闭，仅供隔离测试。参见[部署与运维](docs/部署与运维.md)和[验收手册](docs/验收手册.md)。1.x 服务入口保持不变。
 
 `make check` 检查格式、公开文档、静态分析和完整竞态测试。包内测试可直接执行 `go test ./...`。改动代码前可从[工程设计](docs/工程设计.md)定位模块，修改页面或文档时参照[维护说明](docs/README.md#维护文档)。
 

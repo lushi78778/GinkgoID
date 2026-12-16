@@ -25,7 +25,7 @@ func (Operator) GoString() string { return "<redacted>" }
 type Application struct {
 	ID, Title, Domain, Privacy, Redirect, Logout, Stage, Proof, Reason string
 	Owner, Revision, Deadline                                          int64
-	Offline, Introspect                                                bool
+	Offline, Introspect, Own                                           bool
 }
 type FieldError string
 
@@ -129,6 +129,8 @@ func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]App
 	if !admin {
 		q += " WHERE owner_id=?"
 		args = append(args, p.id)
+	} else {
+		q += " WHERE stage NOT IN ('draft','dns','withdrawn')"
 	}
 	rows, err := s.Query(ctx, q+" ORDER BY app_id", args...)
 	if err != nil {
@@ -141,6 +143,7 @@ func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]App
 		if err != nil {
 			return nil, err
 		}
+		a.Own = a.Owner == p.id
 		out = append(out, a)
 	}
 	return out, rows.Err()

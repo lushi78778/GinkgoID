@@ -8,11 +8,12 @@
 <p class="muted" role="status" data-passkey-status hidden></p></form>{{end}}
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GinkgoID · 账号中心</title><link rel="stylesheet" href="/static/app.css"><script src="/static/passkeys.js" defer></script></head>
+<title>GinkgoID · 账号中心</title><link rel="stylesheet" href="/static/app.css">{{if ne .Screen "secret"}}<script src="/static/passkeys.js" defer></script>{{end}}{{if .Path}}<link rel="stylesheet" href="/static/core_portal.css">{{if ne .Screen "secret"}}<script src="/static/core_portal.js" defer></script>{{end}}{{end}}</head>
 <body><header class="site-header"><nav class="shell site-nav"><a class="site-name" href="/"><img src="/static/logo.png" alt="" width="28" height="28">GinkgoID</a><span class="muted">2.0 测试站</span></nav></header>
 <main class="shell main-content"><section class="narrow space-y-5">
 {{if .Message}}<p role="alert" class="error-box">{{.Message}}</p>{{end}}
-{{if eq .Screen "login"}}
+{{if .Path}}{{template "management" .}}
+{{else if eq .Screen "login"}}
 <h1 class="page-title">登录 GinkgoID</h1>
 <form action="/identify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">{{template "username"}}
 <button type="submit" class="btn btn-primary">下一步</button></form>
@@ -58,7 +59,10 @@
 <input type="hidden" name="csrf" value="{{call $.CSRF "/account/withdraw"}}"><input type="hidden" name="client_id" value="{{.}}">
 <label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
 <button class="btn btn-secondary">撤回授权</button></form>{{end}}
-<h1 class="page-title">我的账号</h1><p>{{.Name}}</p><p class="muted">主体标识 <code>{{.Subject}}</code></p>
+<h1 class="page-title">我的账号</h1><p>{{.Name}}</p>{{if .Restricted}}<p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>{{else}}
+{{if .Portal}}<a class="link" href="/developer">开发者门户</a>{{end}}
+{{if .TransferAction}}<a class="link" href="/admin/apps">接入审核与客户端管理</a> · <a class="link" href="/admin/users">账号管理</a>{{end}}
+<p class="muted">主体标识 <code>{{.Subject}}</code></p>
 <div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
 {{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
 {{range .Passkeys}}
@@ -92,6 +96,7 @@
 {{range $name,$bound:=.Providers}}{{if $bound}}
 <form method="post" action="/auth/{{$name}}/unbind/remove"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}"><label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label><button class="btn btn-secondary">解除绑定</button></form>
 {{else}}<form method="post" action="/auth/{{$name}}/bind/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}"><button class="btn btn-secondary">绑定 {{$name}}</button></form>{{end}}{{end}}</section>{{end}}
+{{end}}
 {{else if eq .Screen "email-change"}}
 <h1 class="page-title">验证新邮箱</h1><p>{{.Email}}</p>
 <form method="post" action="/account/email" class="space-y-4">
