@@ -113,11 +113,11 @@ func TestClosureGuardsAndRetry(t *testing.T) {
 	e := newTestEnv(t, false, false)
 	session, browser, _ := e.setupVerifiedAdminAndRP(t)
 	a := e.svcs.Account
-	e.execTestSQL(t, "UPDATE users SET role='user',policy_id='protected',protected_at=1")
+	e.execTestSQL(t, "UPDATE users SET role='user',policy_id='protected'")
 	if err := a.SendClosureCode(ctx, session, browser, "", "192.0.2.1"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("受保护账号发码", err)
 	}
-	e.execTestSQL(t, "UPDATE users SET policy_id='standard',protected_at=NULL")
+	e.execTestSQL(t, "UPDATE users SET policy_id='standard'")
 	proof := closureProofForTest(t, a, session, browser)
 	if err := a.SendClosureCode(ctx, session, browser, proof, "192.0.2.1"); err != nil {
 		t.Fatal(err)
@@ -221,8 +221,8 @@ func TestClosureQueueProgress(t *testing.T) {
 	e := newTestEnv(t, false, false)
 	e.setupVerifiedAdminAndRP(t)
 	e.execTestSQL(t, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<33)
- INSERT INTO users(subject,username,created_at,policy_id,protected_at)
- SELECT printf('%06d',70000+i),'sample'||i,1,'protected',1 FROM ids; INSERT INTO account_closures SELECT id,'ticket'||id,1 FROM users WHERE policy_id='protected'`)
+ INSERT INTO users(subject,username,created_at,policy_id )
+ SELECT printf('%06d',70000+i),'sample'||i,1,'protected' FROM ids; INSERT INTO account_closures SELECT id,'ticket'||id,1 FROM users WHERE policy_id='protected'`)
 	ctx := context.Background()
 	m := e.svcs.Maintenance
 	for _, want := range []int64{32, 1, 32} {

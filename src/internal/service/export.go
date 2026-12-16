@@ -208,7 +208,7 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 		a := users[0]
 		files = map[string]any{
 			"account.json":      map[string]any{"sub": a.Subject, "username": a.Username, "email": email.Address, "created": a.Created, "exported": now, "closure_due": current.ClosureDue},
-			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Protected, "external": links},
+			"security.json":     map[string]any{"totp": a.TOTP, "passkeys": a.Passkeys, "recovery_count": a.Recovery, "protected": a.Policy.Protected(), "external": links},
 			"login_events.json": events, "login_activity.json": activity, "authorized_apps.json": grants, "developer_applications.json": apps, "consent_history.json": history,
 		}
 		return nil
@@ -225,7 +225,7 @@ func (s *AccountService) ExportRange(ctx context.Context, session, browser, pass
 		}
 		for _, r := range users {
 			b := strconv.FormatBool
-			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), string(r.Policy), b(r.Disabled), b(r.Closing), b(r.Protected), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
+			if err := w.Write([]string{"'" + r.Subject, csvText(r.Username), csvText(r.Email), b(r.Admin), string(r.Policy), b(r.Disabled), b(r.Closing), b(r.Policy.Protected()), exportTime(r.Created), exportTime(r.LastLogin), b(r.TOTP), strconv.FormatInt(r.Passkeys, 10)}); err != nil {
 				return nil, err
 			}
 		}

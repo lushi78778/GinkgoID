@@ -38,7 +38,7 @@ func (h *Handler) AdminUsers(w http.ResponseWriter, r *http.Request) {
 		type auditRow struct{ Actor, Target, Action, Reason, Time string }
 		var rows []auditRow
 		for _, event := range events {
-			label := map[string]string{"promote": "提升为管理员", "delete": "永久删除账号", "close": "发起注销", "cancel-closure": "撤销注销", "review-auth": "查阅认证事件", "disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "set-shared": "配置共享身份", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
+			label := map[string]string{"promote": "提升为管理员", "delete": "永久删除账号", "close": "发起注销", "cancel-closure": "撤销注销", "review-auth": "查阅认证事件", "disable": "禁用账号", "enable": "解禁账号", "protect": "开启保护", "unprotect": "解除保护", "revoke-sessions": "强制退出", "legacy-protection": "历史保护记录", "import-protection": "保护原因导入（原时间未知）", "set-shared": "配置共享身份", "set-demo": "配置演示身份", "personal-archive": "生成个人数据包", "account-csv": "生成用户清单"}[event.Action]
 			if label == "" {
 				label = event.Action
 			}

@@ -65,10 +65,10 @@ const (
 
 // User 表示持久化层中的本地账户记录。
 type User struct {
-	ClosureID       string
-	ClosureDue      int64
-	Policy          AccountPolicy
-	ProtectedAt     *int64
+	ClosureID  string
+	ClosureDue int64
+	Policy     AccountPolicy
+
 	PolicyRevision  int64
 	ID              int64
 	Subject         string

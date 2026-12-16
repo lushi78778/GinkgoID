@@ -45,7 +45,7 @@ func (h *Handler) writePasskeyOptions(w http.ResponseWriter, result service.Logi
 // LoginMethodsGet 展示正式会话所属账号已配置的登录方式。
 func (h *Handler) LoginMethodsGet(w http.ResponseWriter, r *http.Request) {
 	session, browser, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && user.Protected {
+	if ok && (user.Closing || !user.Policy.CanEditIdentity()) {
 		h.protectedAccountError(w)
 		return
 	}
@@ -60,7 +60,7 @@ func (h *Handler) LoginMethodsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, browser, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && user.Protected {
+	if ok && (user.Closing || !user.Policy.CanEditIdentity()) {
 		h.protectedAccountError(w)
 		return
 	}

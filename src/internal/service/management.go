@@ -246,7 +246,7 @@ func (s *AccountService) ManageAccount(ctx context.Context, a AdminActor, sub, a
 		if strings.HasPrefix(action, "disable-with-apps/") {
 			stateAction = "disable"
 		}
-		if err := tx.UpdateAccountPolicy(ctx, u, stateAction, reason, now); err != nil {
+		if err := tx.UpdateAccountPolicy(ctx, u, stateAction, now); err != nil {
 			return err
 		}
 		if action == "promote" {

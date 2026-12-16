@@ -11,7 +11,7 @@ type ManagedAccount struct {
 	Grants                                                     []UserConsentSummary
 	Subject, Username, Email                                   string
 	Policy                                                     AccountPolicy
-	Admin, Protected, Disabled, TOTP                           bool
+	Admin, Disabled, TOTP                                      bool
 	Revision, Created, LastLogin, Passkeys, Recovery, Sessions int64
 }
 

@@ -102,7 +102,7 @@ func (h *Handler) AccountGet(w http.ResponseWriter, r *http.Request) {
 		"Title":      "我的账户",
 		"Username":   sess.Username,
 		"Subject":    sess.Subject,
-		"IsAdmin":    sess.IsAdmin, "Policy": sess.Policy, "Protected": sess.Protected,
+		"IsAdmin":    sess.IsAdmin, "Policy": sess.Policy,
 		"Email":      emailView,
 		"CreatedAt":  localTime(createdAt),
 		"LatestAt":   localTime(activity.Latest.At),
@@ -228,7 +228,7 @@ func (h *Handler) AccountEmailGet(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if sess.Protected {
+	if sess.Closing || !sess.Policy.CanEditIdentity() {
 		h.protectedAccountError(w)
 		return
 	}

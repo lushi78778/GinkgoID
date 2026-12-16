@@ -42,6 +42,8 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 	}
 	switch version {
 	case 150:
+		return s.migrateAccount151(ctx)
+	case 151:
 		return s.verifyAccountSchema(ctx)
 	case 0:
 		var shape string
@@ -125,7 +127,7 @@ func (s *Store) migrateAccountPolicy(ctx context.Context) error {
 	if broken {
 		return fmt.Errorf("账号迁移后存在无效外键，已中止升级")
 	}
-	return s.verifyAccountSchema(ctx)
+	return s.migrateAccount151(ctx)
 }
 
 // AccountClientAllowed 仅检查显式授权，空名单默认拒绝。
@@ -173,7 +175,7 @@ func (s *Store) SetSharedClients(ctx context.Context, userID int64, ids []string
 // QuarantinePolicy 隔离策略过期的恢复记录。重复恢复相同版本不再变更账号。
 func (s *Store) QuarantinePolicy(ctx context.Context, id, revision, now int64) error {
 	_, err := s.exec.ExecContext(ctx, `UPDATE users SET disabled_at=coalesce(disabled_at,?1),
- security_revision=security_revision+1,policy_id=CASE WHEN policy_id='shared' THEN policy_id ELSE 'protected' END,protected_at=coalesce(protected_at,?1),protection_reason='备份策略过期，待人工核对',
+ security_revision=security_revision+1,policy_id=CASE WHEN policy_id='shared' THEN policy_id ELSE 'protected' END,
  policy_revision=?2 WHERE id=?3 AND policy_revision<?2 AND role='user'`, now, revision, id)
 	return err
 }

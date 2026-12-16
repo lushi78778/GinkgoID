@@ -383,7 +383,7 @@ func TestAccountPolicyMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		u, err := st.UserBySubject(ctx, "066001")
-		if err != nil || !u.AccountProtected() || u.ProtectedAt != nil || u.PolicyRevision != 0 {
+		if err != nil || !u.AccountProtected() || !u.Policy.Shared() || u.PolicyRevision != 0 {
 			t.Fatalf("演示身份迁移失败: %v", err)
 		}
 	}
@@ -409,7 +409,7 @@ func TestExternalMigrationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 150 {
+	if err := st.exec.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 151 {
 		t.Fatal(version, err)
 	}
 	a, err := st.UserBySubject(ctx, "066001")
@@ -555,5 +555,42 @@ func TestPasswordRevision(t *testing.T) {
 	var n int
 	if err = st.exec.QueryRowContext(ctx, "SELECT count(*) FROM grant_sessions WHERE id=?", sid).Scan(&n); err != nil || n != 0 {
 		t.Fatal("旧会话仍可用于授权", err)
+	}
+}
+
+func TestProtectionAuditMigration151(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "v150.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close(ctx)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.exec.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(initialSchema + accountPolicySchema + authSchema + closureSchema + authContextSchema + externalSchema + `ALTER TABLE email_challenges ADD COLUMN placeholder INTEGER NOT NULL DEFAULT 0;` + accountSchema150)
+	exec(`INSERT INTO users(subject,username,created_at,policy_id,protected_at,protection_reason) VALUES
+ ('a','a',1,'protected',2,'已有审计'),('b','b',1,'shared',3,'保留原因'),('c','c',1,'standard',NULL,'时间未知');
+ INSERT INTO admin_audit_events VALUES('e','r','operator','a','','protect','已有审计','success',2);
+ CREATE TRIGGER reject_import BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT,'rollback'); END;`)
+	if st.Initialize(ctx) == nil {
+		t.Fatal("审计失败应阻止升级")
+	}
+	exec("SELECT protected_at FROM users;DROP TRIGGER reject_import")
+	for range 2 {
+		if err := st.Initialize(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := st.exec.QueryRowContext(ctx, `SELECT (SELECT user_version FROM pragma_user_version)=151
+ AND NOT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name IN ('protected_at','protection_reason'))
+ AND (SELECT count(*) FROM admin_audit_events)=3
+ AND EXISTS(SELECT 1 FROM admin_audit_events WHERE target_subject='b' AND action='legacy-protection' AND reason='保留原因' AND created_at=3)
+ AND EXISTS(SELECT 1 FROM admin_audit_events WHERE target_subject='c' AND action='import-protection')`).Scan(&ok); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
 	}
 }

@@ -51,3 +51,23 @@ func (s *Store) verifyAccountSchema(ctx context.Context) error {
  FROM grant_sessions g,account_state u,user_passwords p,user_terms t,account_allowed_clients a,sessions s,email_challenges e LIMIT 0`)
 	return err
 }
+
+// 将缺失的历史保护原因归入管理审计。迁移记录使用系统身份，不推测原操作人。
+// 没有旧时间的记录用迁移时间，单独标记来源。
+func (s *Store) migrateAccount151(ctx context.Context) error {
+	_, err := s.exec.ExecContext(ctx, `
+ INSERT INTO admin_audit_events(event_id,request_id,actor_subject,target_subject,action,reason,result,created_at)
+ SELECT lower(hex(randomblob(16))),lower(hex(randomblob(16))),'migration-151',u.subject,
+ CASE WHEN u.protected_at IS NULL THEN 'import-protection' ELSE 'legacy-protection' END,
+ u.protection_reason,'success',coalesce(u.protected_at,unixepoch())
+ FROM users u WHERE (u.protected_at IS NOT NULL OR u.protection_reason<>'')
+ AND NOT EXISTS(SELECT 1 FROM admin_audit_events a WHERE a.target_subject=u.subject AND a.action='protect' AND a.result='success'
+ AND a.reason=u.protection_reason AND a.created_at=u.protected_at);
+ ALTER TABLE users DROP COLUMN protected_at;
+ ALTER TABLE users DROP COLUMN protection_reason;
+ PRAGMA user_version=151;`)
+	if err != nil {
+		return err
+	}
+	return s.verifyAccountSchema(ctx)
+}

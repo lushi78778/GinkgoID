@@ -15,7 +15,7 @@ const accountPasswordPath = "/account/password"
 // AccountUsernameGet 为有效正式会话展示改名表单，并把当前用户名纳入表单令牌。
 func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 	session, _, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && user.Protected {
+	if ok && (user.Closing || !user.Policy.CanEditIdentity()) {
 		h.protectedAccountError(w)
 		return
 	}
@@ -31,7 +31,7 @@ func (h *Handler) AccountUsernameGet(w http.ResponseWriter, r *http.Request) {
 // AccountPasswordGet 验证正式会话后渲染改密表单。
 func (h *Handler) AccountPasswordGet(w http.ResponseWriter, r *http.Request) {
 	session, _, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && user.Protected {
+	if ok && (user.Closing || !user.Policy.CanEditIdentity()) {
 		h.protectedAccountError(w)
 		return
 	}
@@ -46,7 +46,7 @@ func (h *Handler) AccountPasswordPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, browser, user, ok := h.resolveFormalSessionOrRedirect(w, r, "")
-	if ok && user.Protected {
+	if ok && (user.Closing || !user.Policy.CanEditIdentity()) {
 		h.protectedAccountError(w)
 		return
 	}

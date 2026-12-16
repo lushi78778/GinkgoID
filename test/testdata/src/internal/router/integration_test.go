@@ -333,7 +333,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 	}
 	loginUser()
 	// 策略变更先使旧会话失效；用新会话单独验证受保护账号的页面权限。
-	if err := st.UpdateAccountPolicy(ctx, totpUser, "protect", "测试", now.Unix()); err != nil {
+	if err := st.UpdateAccountPolicy(ctx, totpUser, "protect", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if rec := doReq(httptest.NewRequest("GET", "https://id.example.org/account/password", nil), userJar); rec.Code != 303 || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
@@ -346,7 +346,7 @@ func TestRouter_FullOIDCCodeFlowAndRefreshReuse(t *testing.T) {
 		}
 	}
 	totpUser.PolicyRevision++
-	if err := st.UpdateAccountPolicy(ctx, totpUser, "unprotect", "测试", now.Unix()); err != nil {
+	if err := st.UpdateAccountPolicy(ctx, totpUser, "unprotect", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	loginUser()

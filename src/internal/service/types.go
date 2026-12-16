@@ -136,9 +136,9 @@ type AdminActor struct {
 
 // SessionResult 描述会话校验与登录后的公开状态与 Cookie 决策。
 type SessionResult struct {
-	Closing           bool
-	Policy            model.AccountPolicy
-	Protected         bool
+	Closing bool
+	Policy  model.AccountPolicy
+
 	SessionID         int64
 	UserID            int64
 	Subject           string

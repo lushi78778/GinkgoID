@@ -355,7 +355,7 @@ func TestProtectedAccountWrites(t *testing.T) {
 	env := newTestEnv(t, false, false)
 	session, browser, _ := env.setupVerifiedAdminAndRP(t)
 	a := env.svcs.Account
-	for _, q := range []string{"UPDATE users SET role='user',policy_id='protected',protected_at=100", "UPDATE users SET protected_at=NULL,policy_id='shared'"} {
+	for _, q := range []string{"UPDATE users SET role='user',policy_id='protected'", "UPDATE users SET policy_id='shared'"} {
 		env.execTestSQL(t, q)
 		if _, err := a.LoginMethods(ctx, session, browser); err != nil {
 			t.Fatal(err)

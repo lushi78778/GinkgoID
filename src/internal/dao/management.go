@@ -8,7 +8,7 @@ import (
 
 // ManagedAccounts 按稳定内部编号倒序，邮箱只在查询时使用明文。
 func (s *Store) ManagedAccounts(ctx context.Context, q, state, sub string, offset, limit int, now int64) ([]model.ManagedAccount, error) {
-	rows, err := s.exec.QueryContext(ctx, `SELECT count(*) OVER(),u.subject,u.username,coalesce(e.address,''),u.is_admin,u.policy_id,u.closure_due>0,u.policy_id<>'standard',u.disabled_at IS NOT NULL,
+	rows, err := s.exec.QueryContext(ctx, `SELECT count(*) OVER(),u.subject,u.username,coalesce(e.address,''),u.is_admin,u.policy_id,u.closure_due>0,u.disabled_at IS NOT NULL,
  EXISTS(SELECT 1 FROM login_totp WHERE user_id=u.id),u.policy_revision,u.created_at,coalesce(l.latest_at,0),
  (SELECT count(*) FROM login_passkeys WHERE user_id=u.id),(SELECT count(*) FROM login_recovery_codes WHERE user_id=u.id),
  (SELECT count(*) FROM sessions WHERE user_id=u.id AND security_revision=u.security_revision AND revoked_at IS NULL AND expires_at>?)
@@ -27,7 +27,7 @@ func (s *Store) ManagedAccounts(ctx context.Context, q, state, sub string, offse
 	var out []model.ManagedAccount
 	for rows.Next() {
 		var a model.ManagedAccount
-		if err := rows.Scan(&a.Matches, &a.Subject, &a.Username, &a.Email, &a.Admin, &a.Policy, &a.Closing, &a.Protected, &a.Disabled, &a.TOTP, &a.Revision, &a.Created, &a.LastLogin, &a.Passkeys, &a.Recovery, &a.Sessions); err != nil {
+		if err := rows.Scan(&a.Matches, &a.Subject, &a.Username, &a.Email, &a.Admin, &a.Policy, &a.Closing, &a.Disabled, &a.TOTP, &a.Revision, &a.Created, &a.LastLogin, &a.Passkeys, &a.Recovery, &a.Sessions); err != nil {
 			return nil, err
 		}
 		if a.Email != "" {
@@ -39,14 +39,12 @@ func (s *Store) ManagedAccounts(ctx context.Context, q, state, sub string, offse
 }
 
 // UpdateAccountPolicy 在同一写事务内对已复核的普通账号做条件更新。
-func (s *Store) UpdateAccountPolicy(ctx context.Context, u model.User, action, reason string, now int64) error {
+func (s *Store) UpdateAccountPolicy(ctx context.Context, u model.User, action string, now int64) error {
 	res, err := s.exec.ExecContext(ctx, `UPDATE users SET
  security_revision=security_revision+CASE WHEN ? LIKE 'revoke-rp/%' OR ?='promote' THEN 0 ELSE 1 END,
  disabled_at=CASE ? WHEN 'disable' THEN ? WHEN 'enable' THEN NULL ELSE disabled_at END,
  policy_id=CASE ? WHEN 'protect' THEN 'protected' WHEN 'unprotect' THEN 'standard' ELSE policy_id END,
- protected_at=CASE ? WHEN 'protect' THEN ? WHEN 'unprotect' THEN NULL ELSE protected_at END,
- protection_reason=CASE ? WHEN 'protect' THEN ? WHEN 'unprotect' THEN '' ELSE protection_reason END,
- policy_revision=policy_revision+1 WHERE id=? AND policy_revision=? AND role='user'`, action, action, action, now, action, action, now, action, reason, u.ID, u.PolicyRevision)
+ policy_revision=policy_revision+1 WHERE id=? AND policy_revision=? AND role='user'`, action, action, action, now, action, u.ID, u.PolicyRevision)
 	if err != nil {
 		return err
 	}
