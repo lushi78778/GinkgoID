@@ -22,6 +22,10 @@ type tableSpec struct {
 }
 
 var logicalContract = []tableSpec{
+	{Name: "op_clients", Columns: []columnSpec{{"client_id", true}, {"redirect_uri", true}, {"logout_uri", true}, {"introspection", true}, {"offline", true}}, UniqueKeys: [][]string{{"client_id"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"client_id"}, ReferencedTable: "clients"}}},
+	{Name: "op_grants", Columns: []columnSpec{{"grant_hash", true}, {"client_id", true}, {"user_id", true}, {"security_version", true}, {"browser_hash", true}, {"session_hash", true}, {"redirect_uri", true}, {"scope", true}, {"nonce", true}, {"rp_state", true}, {"challenge", true}, {"auth_time", true}, {"phase", true}, {"code_hash", false}, {"consent_at", false}, {"expires_at", true}}, UniqueKeys: [][]string{{"grant_hash"}, {"code_hash"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"client_id"}, ReferencedTable: "op_clients"}, {Columns: []string{"user_id"}, ReferencedTable: "users"}}},
+	{Name: "op_tokens", Columns: []columnSpec{{"token_hash", true}, {"grant_hash", true}, {"kind", true}, {"expires_at", true}, {"used_at", false}}, UniqueKeys: [][]string{{"token_hash"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"grant_hash"}, ReferencedTable: "op_grants"}}},
+
 	{Name: "admin_transfers", Columns: []columnSpec{{"action_hash", true}, {"request_hash", true}, {"source_subject", true}, {"target_subject", true}, {"completed_at", true}}, UniqueKeys: [][]string{{"action_hash"}}},
 	{Name: "security_notices", Columns: []columnSpec{{"event_id", true}, {"kind", true}, {"address", true}, {"available_at", true}, {"expires_at", true}, {"attempts", true}}, UniqueKeys: [][]string{{"event_id"}}},
 	{

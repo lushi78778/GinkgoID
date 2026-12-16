@@ -19,7 +19,8 @@ func TestLayerImports(t *testing.T) {
 	// 每行列出该包允许直接依赖的内部包。装配入口负责连接所有层。
 	allowed := map[string][]string{
 		"api":        {},
-		"authweb":    {"config", "identity", "storage", "mailer", "web", "model", "docs"},
+		"provider":   {"identity", "storage", "model", "oidc"},
+		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs"},
 		"router":     {"controller"},
 		"controller": {"api", "config", "model", "oidc", "service"},
 		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
