@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
@@ -35,6 +36,13 @@ func TestChromium(t *testing.T) {
 		_, err := fmt.Fprintln(pipe, regexp.MustCompile("[0-9]{8}").FindString(msg.Body))
 		return err
 	})
+	ticket, _, err := identity.BootstrapAdmin(ctx, srv.Config.Handler.(*handler).st, nil, "siteowner", time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(pipe, ticket); err != nil {
+		t.Fatal(err)
+	}
 	srv.StartTLS()
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Chromium 验收失败 %v %s", err, b)

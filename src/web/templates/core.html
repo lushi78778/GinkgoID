@@ -30,9 +30,45 @@
 {{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
-{{if .CanEnroll}}<p class="muted">首次启用双重验证时，请先完成设置。</p>{{template "enroll" .}}{{else}}
+{{if .CanEnroll}}<p class="muted">请先登记验证器并保存恢复码，完成后重新登录。</p>{{template "enroll" .}}{{else}}
 <form action="/verify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/verify"}}">{{template "otp"}}<button type="submit" class="btn btn-primary">验证并登录</button></form>
 {{end}}
+{{if .CanRecover}}<a class="link" href="/recover">无法使用验证器？使用恢复码</a>{{end}}
+{{else if eq .Screen "setup"}}
+<h1 class="page-title">初始化管理员</h1>
+<p class="muted">请使用本地运维命令签发的引导票据。完成邮箱和密码设置后，还需登录并登记动态码。</p>
+<form method="post" action="/setup/send" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/setup/send"}}">
+<label class="field">引导票据<input type="password" name="ticket" autocomplete="off" required></label>
+<label class="field">邮箱<input type="email" name="email" autocomplete="email" required></label>
+<button type="submit" class="btn btn-primary">发送验证码</button>
+</form>
+{{else if eq .Screen "setup-confirm"}}
+<h1 class="page-title">设置管理员密码</h1>
+<p>{{.Email}} · <a href="/setup" class="link">重新发送或更换邮箱</a></p>
+<form method="post" action="/setup" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/setup"}}">
+<input type="hidden" name="email" value="{{.Email}}">
+<label class="field">再次输入引导票据<input type="password" name="ticket" autocomplete="off" required></label>
+<label class="field">邮箱验证码<input name="code" pattern="[0-9]{8}" inputmode="numeric" autocomplete="one-time-code" required></label>
+<label class="field">新密码（至少 12 个字符）<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<button class="btn btn-primary" type="submit">设置密码并继续登录</button>
+</form>
+{{else if eq .Screen "recover"}}
+<h1 class="page-title">恢复双重验证</h1>
+<form method="post" action="/recover" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/recover"}}">
+{{if .Admin}}
+<p class="notice">管理员须在密码验证后 5 分钟内提交运维批准票据和恢复码。新验证器确认成功时，原通行密钥、旧恢复码和会话才会失效。</p>
+<label class="field">恢复批准票据<input type="password" name="permit" autocomplete="off" required></label>
+{{else}}
+<p class="notice">确认后，原验证器、全部通行密钥和会话立即失效。请在 5 分钟内重新登记。中断后需使用另一枚恢复码。</p>
+{{end}}
+<label class="field">未使用的恢复码<input name="recovery" type="password" autocomplete="off" required></label>
+<label><input name="confirm" type="checkbox" required> 我已了解影响，确认更换验证器</label>
+<button type="submit" class="btn btn-primary">确认恢复</button>
+</form>
+<a class="link" href="/verify">返回身份验证</a>
 {{else if eq .Screen "retry"}}
 <h1 class="page-title">设置未完成</h1><p>请重新生成密钥和恢复码，丢弃刚才保存的材料。</p>{{template "enroll" .}}
 {{else if eq .Screen "enroll"}}

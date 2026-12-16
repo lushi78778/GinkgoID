@@ -368,3 +368,23 @@ func EnrollmentState(ctx context.Context, s *storage.Store, token, browser strin
 	}
 	return p.first, err == nil, err
 }
+
+// RecoveryRole 仅在本地密码首验通过后允许展示恢复入口。票据和恢复码仍由各自流程核验。
+func RecoveryRole(ctx context.Context, s *storage.Store, token, browser string, now int64) (bool, error) {
+	p, err := proof(ctx, s, token, browser, now)
+	if err != nil {
+		return false, err
+	}
+	if !p.first || p.method != "password" || p.admin && now-p.issued >= 300 {
+		return false, ErrForbidden
+	}
+	var eligible bool
+	err = s.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND (recovery_hash IS NULL OR recovery_hash<>?))`, p.id, p.token[:]).Scan(&eligible)
+	if err != nil {
+		return false, storage.Classify(err)
+	}
+	if !eligible {
+		return false, ErrForbidden
+	}
+	return p.admin, nil
+}

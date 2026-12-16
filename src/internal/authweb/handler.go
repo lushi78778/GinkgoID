@@ -45,6 +45,7 @@ type handler struct {
 }
 
 type page struct {
+	Admin, CanRecover                     bool
 	CanEnroll                             bool
 	Screen, Name, Message, Email, Subject string
 	Enroll                                identity.Enrollment
@@ -189,7 +190,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.Message = "请检查用户名、密码和必填项。"
 		case errors.Is(err, identity.ErrInvalidCode):
 			p.Message = "验证码无效或已过期。"
-		case errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
+		case errors.Is(err, identity.ErrInvalidToken), errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
 			p.Message = "验证未通过，请检查输入或重新登录。"
 		default:
 			status = 503
@@ -254,6 +255,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			} else {
 				redirect(w, r, "/login")
 			}
+		case "/setup":
+			return a.setup(w, r, p, browser, "")
+		case "/recover":
+			return a.recoverAccount(w, r, p, browser, token)
 		case "/verify":
 			first, setup, err := identity.EnrollmentState(ctx, a.st, token, browser, now)
 			if errors.Is(err, identity.ErrInvalidCredentials) {
@@ -266,6 +271,13 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			if !first {
 				redirect(w, r, "/account")
 				return nil
+			}
+			if !setup {
+				_, roleErr := identity.RecoveryRole(ctx, a.st, token, browser, now)
+				if roleErr != nil && !errors.Is(roleErr, identity.ErrForbidden) {
+					return roleErr
+				}
+				p.CanRecover = roleErr == nil
 			}
 			p.CanEnroll = setup
 			p.Screen = "verify"
@@ -295,6 +307,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	}
 	var result identity.LoginResult
 	switch path {
+	case "/setup", "/setup/send":
+		return a.setup(w, r, p, browser, source)
+	case "/recover":
+		return a.recoverAccount(w, r, p, browser, token)
 	case "/identify":
 		name, err := model.NormalizeUsername(f("username"))
 		if err != nil {
@@ -335,7 +351,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err := identity.LogoutBrowser(ctx, a.st, browser); err != nil {
 			return err
 		}
-		for _, name := range []string{browserCookie, sessionCookie, signupCookie} {
+		for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie} {
 			put(w, name, "", -1)
 		}
 		redirect(w, r, "/login")

@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"encoding/base32"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
 )
@@ -90,6 +93,77 @@ func TestBrowserFlow(t *testing.T) {
 			v.Set("csrf", match[1])
 			return request(path, v.Encode(), origin, form, status)
 		}
+		adminSetup := func() {
+			st := app.(*handler).st
+			ctx := context.Background()
+			ticket, _, err := identity.BootstrapAdmin(ctx, st, nil, "owner", time.Now().Unix())
+			if err != nil {
+				t.Fatal(err)
+			}
+			get("/setup?ticket=redacted", 400)
+			v := url.Values{"ticket": {ticket}, "email": {"owner@example.org"}}
+			confirm := post(get("/setup", 200), "/setup/send", v, 200).Body.String()
+			if strings.Contains(confirm, ticket) || strings.Contains(confirm, code) {
+				t.Fatal("页面包含票据或邮箱验证码")
+			}
+			v.Set("password", "administrator-password")
+			v.Set("code", "0000000")
+			post(confirm, "/setup", v, 400)
+			v.Set("code", code)
+			login := post(confirm, "/setup", v, 200).Body.String()
+			if strings.Contains(login, ticket) || jar[setupCookie] != nil {
+				t.Fatal("引导票据或子挑战残留")
+			}
+			post(confirm, "/setup", v, 400)
+			credentials := url.Values{"username": {"owner"}, "password": {"administrator-password"}}
+			post(login, "/login", credentials, 303)
+			get("/account", 303)
+			enroll := post(get("/verify", 200), "/enroll", url.Values{}, 200).Body.String()
+			activate := func(html string) string {
+				t.Helper()
+				secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(regexp.MustCompile(`id="secret">([^<]+)`).FindStringSubmatch(html)[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				packet := regexp.MustCompile(`name="packet" value="([^"]+)"`).FindStringSubmatch(html)[1]
+				codes := regexp.MustCompile(`<li><code>([^<]+)`).FindAllStringSubmatch(html, -1)
+				post(html, "/activate", url.Values{"saved": {codes[0][1]}, "packet": {packet}, "code": {model.TOTPCode(secret, time.Now().Unix()/30)}}, 303)
+				return codes[1][1]
+			}
+			recovery := activate(enroll)
+			var id int64
+			if err := st.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", "owner").Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			admin, err := identity.UserByID(ctx, st, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			permit, err := identity.ApproveAdminRecovery(ctx, st, admin.Subject, time.Now().Unix())
+			if err != nil {
+				t.Fatal(err)
+			}
+			login = post(get("/login", 200), "/identify", url.Values{"username": {"owner"}}, 200).Body.String()
+			post(login, "/login", credentials, 303)
+			recoverPage := get("/recover", 200)
+			if !strings.Contains(recoverPage, `name="permit"`) {
+				t.Fatal("缺少批准输入框")
+			}
+			form := url.Values{"recovery": {recovery}, "confirm": {"on"}}
+			post(recoverPage, "/recover", form, 400)
+			form.Set("permit", permit)
+			next := post(recoverPage, "/recover", form, 200).Body.String()
+			if strings.Contains(next, permit) || strings.Contains(next, recovery) {
+				t.Fatal("回显旧恢复凭据")
+			}
+			get("/account", 303)
+			activate(next)
+			get("/account", 303)
+			if n, err := identity.CountUsableAdmins(ctx, st); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+		}
+		adminSetup()
 		home := get("/login", 200)
 		request("/identify", "csrf=bad", origin, form, 403)
 		request("/identify", "csrf=bad", "https://other.example.org", form, 403)
