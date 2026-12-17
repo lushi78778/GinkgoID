@@ -16,7 +16,8 @@ import (
 
 type coreRuntime struct {
 	*storage.Store
-	lock *storage.Lock
+	lock  *storage.Lock
+	stats coreStats
 }
 
 // openRuntime 先锁定实例再校验结构。服务入口不初始化或升级业务库。
@@ -45,17 +46,17 @@ func openRuntime(ctx context.Context, lookup func(string) (string, bool), readOn
 		closeRuntime()
 		return nil, nil, fmt.Errorf("启动核对失败: %w", err)
 	}
-	return &coreRuntime{st, lock}, closeRuntime, nil
+	return &coreRuntime{Store: st, lock: lock}, closeRuntime, nil
 }
 
-// coreProbe 预览阶段只表明存储核心可用，不能据此宣布认证服务可用。
+// coreProbe 存活探针不访问存储。只读模式仅核对锁与读池，不声明认证能力。
 func coreProbe(st *coreRuntime) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		if st.lock.Check(ctx) != nil || st.Ping(ctx) != nil {
+		if !st.ready(ctx, time.Now()) {
 			http.Error(w, "not ready", 503)
 			return
 		}
@@ -98,7 +99,7 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 		app := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/setup", "/setup/send", "/enroll", "/activate", "/login", "/identify", "/verify", "/account", "/logout", "/static/app.css", "/static/logo.png", "/static/passkeys.js", "/terms", "/privacy":
+			case "/setup", "/setup/send", "/enroll", "/activate", "/login", "/identify", "/verify", "/account", "/logout", "/static/core.css", "/static/core.js", "/static/app.css", "/static/logo.png", "/static/passkeys.js", "/terms", "/privacy":
 				app.ServeHTTP(w, r)
 			default:
 				http.NotFound(w, r)
@@ -106,7 +107,15 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 		})
 	}
 	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second}
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+	if addr, _ := lookup("GINKGOID_METRICS_ADDR"); addr != "" && review == "" {
+		l, metrics, err := st.metrics(addr)
+		if err != nil {
+			return err
+		}
+		defer metrics.Close()
+		go func() { done <- metrics.Serve(l) }()
+	}
 	go func() { done <- srv.ListenAndServe() }()
 	var worker chan error
 	if jobs.enabled {
@@ -117,12 +126,13 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 	}
 	var cause error
 	select {
-	case err := <-done:
-		return err
+	case cause = <-done:
 	case cause = <-worker:
 	case <-ctx.Done():
 	}
-	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	st.stats.draining.Store(true)
+	stop()
+	timeout, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return errors.Join(cause, srv.Shutdown(timeout))
 }

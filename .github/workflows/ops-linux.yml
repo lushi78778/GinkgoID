@@ -1,0 +1,30 @@
+name: GinkgoID Linux 发布验收
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: 核对 Linux 内核与 Docker 存储
+        run: |
+          uname -srmo
+          test "$(uname -s)" = Linux
+          docker info --format '{{.OSType}} {{.Architecture}} {{.KernelVersion}} {{.Driver}}'
+          docker pull nginx:1.27-alpine
+          docker pull mysql:8.4
+      - name: 双库非 root 容器及断连恢复
+        run: bash test/ops/linux.sh
+      - name: HTTPS 超限响应
+        run: sh test/ops/nginx.sh

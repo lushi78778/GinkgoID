@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
@@ -167,6 +168,18 @@ func runDoctor(ctx context.Context, args []string, lookup func(string) (string, 
 			problems = append(problems, err.Error())
 		} else {
 			_, _ = fmt.Fprintln(stdout, "结构校验: 通过")
+			if err := identity.CheckOfflineState(ctx, st, offlineKey(lookup, "GINKGOID_MFA_KEY_B64"), ""); err != nil {
+				const reason = "离线维护或恢复隔离未解除，请检查轮换状态和当前密钥"
+				_, _ = fmt.Fprintln(stdout, reason)
+				problems = append(problems, reason)
+			}
+			var pending, expired int64
+			if err := st.QueryRow(ctx, "SELECT (SELECT COUNT(*) FROM privacy_outbox WHERE available_at<=?),(SELECT COUNT(*) FROM closures WHERE due_at<=?)", time.Now().Unix(), time.Now().Unix()).Scan(&pending, &expired); err != nil {
+				problems = append(problems, "治理任务检查失败")
+			} else {
+				fmt.Fprintf(stdout, "待投递隐私通知 %d，到期注销 %d\n", pending, expired)
+			}
+
 		}
 	}
 	if len(problems) > 0 {

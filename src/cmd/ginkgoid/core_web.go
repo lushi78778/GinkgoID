@@ -61,15 +61,18 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 	if err != nil {
 		return nil, err
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
-			probes.ServeHTTP(w, r)
-			return
-		}
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rt.lock.Check(r.Context()) != nil {
 			http.Error(w, "服务不可用", 503)
 			return
 		}
 		app.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
+			probes.ServeHTTP(w, r)
+			return
+		}
+		rt.stats.serve(w, r, guarded)
 	}), nil
 }

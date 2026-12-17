@@ -36,6 +36,7 @@ const (
 )
 
 type handler struct {
+	limits       *protocolLimits
 	lookupTXT    identity.TXTLookup
 	signing      *oidc.KeySet
 	providers    map[string]upstreamProvider
@@ -79,7 +80,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if len(emailKey) < 32 || hmac.Equal(mfaKey, emailKey) || cfg.AllowRegistration && send == nil {
 		return nil, errors.New("请配置独立密钥和注册邮件通道")
 	}
-	a := &handler{lookupTXT: net.DefaultResolver.LookupTXT, st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
+	a := &handler{limits: new(protocolLimits), lookupTXT: net.DefaultResolver.LookupTXT, st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
 	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&a.origin); err != nil {
 		return nil, err
 	}

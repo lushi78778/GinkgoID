@@ -58,6 +58,9 @@ func TestOfflineCommands(t *testing.T) {
 			if err := call(dst, "recover", "apply", file, hash); err != nil {
 				t.Fatal(err)
 			}
+			if err := call(dst, "doctor"); err == nil || !strings.Contains(out.String(), "隔离") {
+				t.Fatal("诊断未识别恢复隔离", err)
+			}
 			if err := call(dst, "recover", "confirm", hash, file+".new"); err == nil {
 				t.Fatal("未验证管理员就放行")
 			}

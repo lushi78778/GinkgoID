@@ -66,6 +66,9 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if !a.admit(w, r, "") {
+		return
+	}
 	if path == "/userinfo" {
 		if r.Method != "GET" && r.Method != "POST" {
 			protocolError(w, 405, "invalid_request")
@@ -83,6 +86,9 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			protocolError(w, 503, "temporarily_unavailable")
+			return
+		}
+		if !a.admit(w, r, i.Client) {
 			return
 		}
 		data := map[string]string{"sub": i.Subject}
@@ -125,6 +131,9 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		protocolError(w, 503, "temporarily_unavailable")
+		return
+	}
+	if !a.admit(w, r, c.ID) {
 		return
 	}
 	f := r.PostForm

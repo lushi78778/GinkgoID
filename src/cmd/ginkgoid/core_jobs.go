@@ -54,6 +54,7 @@ func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error
 		slog.Warn("注销处置或通知投递失败，下一轮重试")
 	}
 	if _, err := identity.CleanupExpired(ctx, rt.Store, now, 128); err != nil {
+		rt.stats.cleanupFailures.Add(1)
 		slog.Warn("身份流程清理失败，下一轮重试")
 	}
 	if j.send != nil {
@@ -61,12 +62,14 @@ func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error
 			return err
 		}
 		if _, err := identity.DeliverSecurityNotice(ctx, rt.Store, j.send, now); err != nil {
+			rt.stats.mailFailures.Add(1)
 			slog.Warn("账号安全通知投递失败，按队列退避重试")
 		}
 		if err := rt.lock.Check(ctx); err != nil {
 			return err
 		}
 		if _, err := identity.DeliverUnlinkNotice(ctx, rt.Store, j.send, now); err != nil {
+			rt.stats.mailFailures.Add(1)
 			slog.Warn("解绑通知投递失败，按队列退避重试")
 		}
 	}
