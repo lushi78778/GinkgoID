@@ -22,6 +22,13 @@ import (
 
 // TestChromium 使用独立 HTTPS 测试库和进程管道投递模拟验证码，不读取部署配置。
 func TestChromium(t *testing.T) {
+	runTestChromiumViewport(t, "390")
+}
+func TestChromiumDesktop(t *testing.T) {
+	runTestChromiumViewport(t, "1280")
+}
+func runTestChromiumViewport(t *testing.T, width string) {
+	t.Setenv("GINKGOID_VIEWPORT", width)
 	if os.Getenv("GINKGOID_TEST_BROWSER") != "1" {
 		t.Skip("需本地 Playwright 和 Chromium")
 	}

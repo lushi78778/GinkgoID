@@ -17,7 +17,7 @@ function otp(secret) {
 (async () => {
  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
  try {
-  const page = await browser.newPage({ignoreHTTPSErrors:true, viewport:{width:390,height:844}});
+  const page = await browser.newPage({ignoreHTTPSErrors:true, viewport:{width:Number(process.env.GINKGOID_VIEWPORT || 390),height:844}});
   page.setDefaultTimeout(8000);
   page.on('response', r => {
     if (r.request().isNavigationRequest() || r.status() >= 400) console.log(new URL(r.url()).pathname, r.status());
@@ -38,7 +38,12 @@ function otp(secret) {
   const lines = inbox[Symbol.asyncIterator]();
   const ticket = (await lines.next()).value;
   await page.goto(origin+'/register');
-  await fill('email','webuser@example.org');await click('发送验证码');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator(':focus').getAttribute('href'),'#main');
+  await page.keyboard.press('Enter');
+  await fill('email','bad');await click('发送验证码');
+  assert(await page.locator('[name=email]:invalid').count());
+  await fill('email','webuser@example.org');await page.keyboard.press('Enter');
   await page.waitForSelector('[name=code]');await fill('code',(await lines.next()).value);
   await fill('username','webuser');await fill('password',password);
   await page.check('[name=terms]');await page.check('[name=privacy]');await fits();
@@ -71,8 +76,8 @@ function otp(secret) {
   await page.goto(origin+'/account');await wait('/login');await login();await wait('/verify');
   while(Math.floor(Date.now()/30000)<=step)await page.waitForTimeout(500);
   await fill('code',otp(secret));await click('验证并登录');await wait('/account');
-  await page.setViewportSize({width:1280,height:800});await fits();
-  await page.goto(origin+'/account/privacy');
+  await fits();
+  await page.goto(origin+'/account/privacy');await fits();
   const download = async (name,file)=>{
     const [item]=await Promise.all([page.waitForEvent('download'),click(name)]);
     assert.equal(item.suggestedFilename(),file);
@@ -84,9 +89,11 @@ function otp(secret) {
   const receipt=await page.getByLabel('撤销票据').inputValue();
   await page.check('form[action="/account/close"] [name=confirm]');
   await click('进入注销冷静期');await wait('/closure');
+  await page.locator('time').waitFor();await fits();
+  assert.equal((await page.reload()).request().method(),'GET');
   await page.locator('time').waitFor();
   await page.goto(origin+'/account');await wait('/login');
-  const otherPage=await browser.newPage({ignoreHTTPSErrors:true});
+  const otherPage=await browser.newPage({ignoreHTTPSErrors:true,viewport:page.viewportSize()});
   await otherPage.goto(origin+'/closure');
   await otherPage.fill('[name=ticket]',receipt);
   await otherPage.getByRole('button',{name:'核对期限'}).click();
@@ -137,7 +144,7 @@ function otp(secret) {
   console.log('Chromium: administrator recovery and replacement OK');
   // 两个独立浏览器上下文，等待新验证器进入下一个时间步。
   const enrolledStep=Math.floor(Date.now()/30000);
-  const successor=await browser.newPage({ignoreHTTPSErrors:true});
+  const successor=await browser.newPage({ignoreHTTPSErrors:true,viewport:page.viewportSize()});
   await successor.goto(origin+'/login');
   await successor.fill('[name=username]','webuser');
   await successor.getByRole('button',{name:'下一步'}).click();
@@ -175,7 +182,8 @@ function otp(secret) {
   const readSecret=async()=>successor.locator('code[data-sensitive]').textContent();
   const initial=await readSecret();
   if(initial.length<40||successor.url().includes(initial))throw Error('claim');
-  await successor.goto(origin+'/developer');
+  assert.equal((await successor.reload()).request().method(),'GET');
+  assert.equal(await successor.locator('code[data-sensitive]').count(),0);
   await successor.check('[name=confirm]');await act(successor,'轮换密钥');
   if(await readSecret()===initial)throw Error('rotate');
   await page.reload();await act(page,'暂停应用');

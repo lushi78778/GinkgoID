@@ -9,7 +9,7 @@ let stage='启动';
  const api=await request.newContext({ignoreHTTPSErrors:true});
  try {
   async function session(t,b){
-   const ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});
+   const ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:Number(process.env.GINKGOID_VIEWPORT || 390),height:844}});
    await ctx.addCookies(['session','browser'].map((n,i)=>({name:'__Host-gid2-'+n,value:[t,b][i],url:op+'/',secure:true,httpOnly:true,sameSite:'Lax'})));
    const page=await ctx.newPage();
    page.setDefaultTimeout(6500);

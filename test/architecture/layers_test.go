@@ -101,7 +101,7 @@ func TestMachineLimitRoutes(t *testing.T) {
 	if !ok {
 		t.Fatal("应单独匹配规范化路径")
 	}
-	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/admin/api/clients", "/login", "/tokenized"} {
+	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/introspect", "/passkey/login", "/admin/api/clients", "/login", "/tokenized"} {
 		matched := false
 		for line := range strings.SplitSeq(rules, "\n") {
 			fields := strings.Fields(line)

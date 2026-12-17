@@ -24,6 +24,13 @@ import (
 
 // TestCrossSite 使用不同站点的两个 HTTPS 回环监听器。只有合成客户端获取测试秘密。
 func TestCrossSite(t *testing.T) {
+	runTestCrossSiteViewport(t, "390")
+}
+func TestCrossSiteDesktop(t *testing.T) {
+	runTestCrossSiteViewport(t, "1280")
+}
+func runTestCrossSiteViewport(t *testing.T, width string) {
+	t.Setenv("GINKGOID_VIEWPORT", width)
 	if os.Getenv("GINKGOID_TEST_BROWSER") != "1" {
 		t.Skip("需要 Chromium 和 playwright-core")
 	}

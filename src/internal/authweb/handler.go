@@ -51,6 +51,7 @@ type handler struct {
 }
 
 type page struct {
+	Restart           string
 	Receipt, Deadline string
 	ExportAllowed     bool
 	managementPage
@@ -166,7 +167,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
-	if r.Method == "GET" && (path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js" || path == "/static/core_portal.js" || path == "/static/core_portal.css") {
+	if r.Method == "GET" && (path == "/static/core.css" || path == "/static/core.js" || path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js" || path == "/static/core_portal.js" || path == "/static/core_portal.css") {
 		http.ServeFileFS(w, r, web.FS, path[1:])
 		return
 	}
@@ -232,6 +233,18 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.dispatch(w, r, &p, browser, token)
+	if r.Method == "POST" {
+		switch path {
+		case "/register/send", "/register":
+			p.Restart = "/register"
+		case "/identify":
+			p.Restart = "/login"
+		case "/setup/send":
+			p.Restart = "/setup"
+		case "/developer", "/admin/apps", "/admin/users", "/closure":
+			p.Restart = path
+		}
+	}
 	if err != nil {
 		status := 400
 		var budget *identity.BudgetExceededError
