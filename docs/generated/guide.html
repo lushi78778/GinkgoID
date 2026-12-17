@@ -1,368 +1,261 @@
-<p>读完本指南，你可以让服务端网站通过 GinkgoID 登录，校验用户身份，建立本站会话，并在用户退出或授权到期后停止访问。示例中身份提供方称为 OP，你的网站称为 RP。请将 <code>app.example.org</code> 替换为实际站点域名。</p>
-<h2 id="heading">接入前先确定三件事</h2>
-<ol>
-<li><strong>谁保管密钥。</strong> RP 后端负责保存 Client Secret、换码和验签。浏览器只负责跳转。纯前端应用和无法保密的原生客户端不适用。</li>
-<li><strong>用什么识别账号。</strong> 以 <code>(iss, sub)</code> 作为唯一键，按字符串保存，保留前导零。用户名可修改。GitHub 或 Gitee 由 OP 处理，RP 无需再向这些平台申请凭据。</li>
-<li><strong>需要哪些权限。</strong> 先用 <code>openid</code> 打通一次登录。需要用户名时增加 <code>profile</code>。只有后台确实需要持续访问时再评估离线授权。</li>
-</ol>
-<p>第一轮联调使用 HTTPS、授权码模式、S256 PKCE 和 <code>client_secret_basic</code>。先完成登记，再按下文顺序验证发现文档、授权、换码和身份校验。</p>
-<h2 id="1-">1. 登记与启用站点</h2>
-<ol>
-<li>
-<p><strong>完成开发者认证</strong>：登录并验证邮箱后，前往<a href="/account/developer">开发者认证</a>提交个人或组织资料，等待管理员审核通过。</p>
-</li>
-<li>
-<p><strong>填写应用资料</strong>：进入<a href="/account/apps">我的接入申请</a>，填写站点名称、精确域名、负责人、公开联系渠道、备案信息、信息处理地址、个人信息处理规则链接、接入用途与权限范围，并按行填写 HTTPS 回调地址。
-表单中带 * 的字段必填。填写时页面会检查完整域名、HTTPS 链接、重复回调和预留参数。输入阶段不会上传资料。请选择业务所需的最小权限，仅在需要用户名时申请 <code>openid profile</code>。页面提示无法确认备案真实性或域名归属，保存时还会检查站点准入限制。</p>
-</li>
-<li>
-<p><strong>DNS TXT 核验</strong>：保存申请后，按页面提示在对应域名下添加 TXT 记录（例如 <code>app.example.org</code> 对应 <code>_ginkgoid-verify.app.example.org</code>）。解析生效后点击「验证 DNS」，核验通过即自动批准。核验前可点击「修改草稿」回填资料，保存后请用新 TXT 记录替换旧记录。核验通过后不能再编辑原草稿。</p>
-</li>
-<li>
-<p><strong>启用并保管凭据</strong>：点击「启用应用并领取凭据」，将生成的 Client ID 与一次性显示的 Client Secret 写入 RP 后端的只读密钥文件或秘密管理系统。密钥轮换后需同步更新后端配置并验证换码链路。</p>
-</li>
-</ol>
-<blockquote>
-<p><strong>域名与回调约束</strong>：每份申请仅对应一个精确域名（根域与子域分别申请）。授权与换码请求中的 <code>redirect_uri</code> 必须与登记值<strong>逐字符一致</strong>（含协议、端口、路径、尾斜杠与固定查询参数），且不得预置 <code>code</code>、<code>state</code>、<code>iss</code>、<code>error</code>、<code>error_description</code>、<code>error_uri</code> 等响应参数。启用后开发者可自助修改已登记回调的路径；变更域名需重新申请。</p>
-</blockquote>
-<h2 id="2-">2. 登录与授权时序</h2>
-<p>在后端为每次尝试分别生成独立的 <code>state</code>、<code>nonce</code> 和 <code>code_verifier</code>。可各取 32 个安全随机字节，用不带填充的 Base64URL 编码。以 <code>state</code> 区分多个标签页，关联浏览器会话、过期时间、回调地址和本站返回路径。只接受本站允许的返回路径。</p>
-<p>收到回调先检查状态和签发方。拒绝授权时也要结束本次尝试。失败后让用户重新发起登录，避免重放已经使用过的授权码。</p>
-<p>下面的时序图展示了从用户点击登录到 RP 建立本地会话的完整链路：</p>
-<figure class="diagram-card"><div class="diagram-scroll"><svg class="diagram-svg" viewBox="0 0 852 988" width="852" height="988" role="img" aria-label="OIDC 交互时序图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="seq-arrow-solid-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#235341"/></marker><marker id="seq-arrow-dashed-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#525a55"/></marker></defs><rect x="0" y="0" width="852" height="988" rx="8" fill="#ffffff"/><rect x="26" y="278" width="800" height="128" rx="6" fill="#f5f7f5" fill-opacity="0.72" stroke="#cbd5d0" stroke-width="1"/><rect x="26" y="278" width="42" height="20" rx="4" fill="#235341"/><text x="47" y="292" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">ALT</text><text x="76" y="292" fill="#202522" font-size="12" font-weight="500" font-family="system-ui, sans-serif">[无有效 OP 会话或需要重认证 / 同意]</text><line x1="114" y1="58" x2="114" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="354" y1="58" x2="354" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="594" y1="58" x2="594" y2="930" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><rect x="36" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">浏览器</text><rect x="36" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">浏览器</text><rect x="276" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="276" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="516" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><rect x="516" y="930" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="954" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><line x1="114" y1="104" x2="350" y2="104" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="182" y="80" width="105" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="94" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">1. GET /login</text><path d="M 354 142 L 398 142 L 398 164 L 358 164" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="143" width="330" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="157" fill="#202522" font-size="12" font-family="system-ui, sans-serif">2. 生成 state、nonce、code_verifier 并绑定浏览器</text><line x1="354" y1="208" x2="118" y2="208" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="64" y="184" width="341" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="198" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">3. 303 重定向至 /authorize（携带 S256 challenge）</text><line x1="114" y1="254" x2="590" y2="254" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="288" y="230" width="133" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="244" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">4. GET /authorize</text><line x1="594" y1="332" x2="118" y2="332" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="261" y="308" width="187" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="322" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">5. 303 /login 或 /consent</text><line x1="114" y1="378" x2="590" y2="378" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="184" y="354" width="341" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="368" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">6. 完成认证（密码 / 动态验证码 / 通行密钥）并确认授权</text><line x1="594" y1="438" x2="118" y2="438" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="197" y="414" width="315" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="428" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">7. 303 /callback?code=...&amp;state=...&amp;iss=...</text><line x1="114" y1="484" x2="350" y2="484" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="171" y="460" width="126" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="474" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">8. GET /callback</text><path d="M 354 522 L 398 522 L 398 544 L 358 544" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="523" width="304" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="537" fill="#202522" font-size="12" font-family="system-ui, sans-serif">9. 校验并一次性消费 state，核对 iss 与配置一致</text><line x1="354" y1="588" x2="590" y2="588" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="287" y="564" width="374" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="578" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">10. POST /token（Basic Auth + code + code_verifier）</text><line x1="594" y1="634" x2="358" y2="634" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="333" y="610" width="283" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="624" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">11. 200 JSON（id_token + access_token）</text><path d="M 354 672 L 398 672 L 398 694 L 358 694" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="673" width="408" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="687" fill="#202522" font-size="12" font-family="system-ui, sans-serif">12. 通过 JWKS 验签 ID Token（RS256/iss/aud/exp/iat/nonce）</text><line x1="354" y1="738" x2="590" y2="738" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="329" y="714" width="290" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="728" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">13. GET /userinfo（Bearer access_token）</text><line x1="594" y1="784" x2="358" y2="784" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="315" y="760" width="319" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="774" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">14. 200 JSON（sub 及可选 preferred_username）</text><path d="M 354 822 L 398 822 L 398 844 L 358 844" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="823" width="385" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="837" fill="#202522" font-size="12" font-family="system-ui, sans-serif">15. 校验 UserInfo.sub == IDToken.sub，按 iss+sub 建会话</text><line x1="354" y1="888" x2="118" y2="888" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="100" y="864" width="269" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="878" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">16. Set-Cookie + 303 跳转至站内干净页面</text></svg></div></figure>
+<p>GinkgoID 是 OpenID Connect 身份提供方（OP）。接入方（RP）负责保管客户端凭据、验证身份结果和管理本站会话。本文用 <code>https://id.example.org</code> 代表 OP、<code>https://app.example.org</code> 代表 RP，接入时换成实际域名。部署 OP 或初始化管理员请看<a href="https://github.com/lushi78778/GinkgoID#first-admin">根目录 README</a>。使用 1.x 的实例请查阅<a href="https://github.com/lushi78778/GinkgoID/blob/v1.5.0-alpha.1/docs/GinkgoID-%E5%BC%80%E5%8F%91%E8%80%85%E6%8E%A5%E5%85%A5%E6%8C%87%E5%8D%97.md">该版本的接入指南</a>。</p>
+<h2 id="1-">1. 选定客户端和账号标识</h2>
 <ul>
-<li><strong>单次流程隔离</strong>：每次登录独立生成高熵 <code>state</code>、<code>nonce</code>、<code>code_verifier</code>，并与当前浏览器绑定。支持多标签页并行登录时，应按 <code>state</code> 独立索引待办记录，避免后打开的标签页覆盖前者。</li>
-<li><strong>回调防重放</strong>：收到回调后先校验并原子消费 <code>state</code>，核对 <code>iss</code>（RFC 9207）与配置 Issuer 完全一致，再处理 <code>code</code> 或 <code>error</code>。完成后立刻 303 跳转至不含授权参数的站内页面，避免授权码残留在浏览器历史或日志中。</li>
-<li><strong>认证方式解耦</strong>：用户可在 OP 侧使用密码、动态验证码或通行密钥登录，OP 复用同一浏览器的有效会话；RP 仅消费标准 OIDC 结果，不接触任何登录凭据。</li>
+<li>RP 需要能保管密钥的后端。2.0 支持机密客户端、授权码、S256 PKCE 和 <code>client_secret_basic</code>。SPA 或移动端可通过自己的后端接入，由后端管理客户端凭据和本站会话。</li>
+<li>用 <code>(iss, sub)</code> 关联本站用户，按原样保存两个字符串。2.0 的 <code>sub</code> 是不透明标识，用户名可以修改。1.x 的客户端需要重新登记，旧 RP 用户应走本站已验证的账号关联流程。</li>
+<li>首次联调使用 <code>openid</code>。需要显示用户名时请求 <code>openid profile</code>，从 UserInfo 读取 <code>preferred_username</code>。邮箱由 OP 管理，RP 如需联系邮箱应按本站用途另行采集和验证。</li>
+<li>需要脱离在线 OP 会话继续授权时才申请离线刷新。需要由本站后端查询 Access Token 状态时才申请内省。两种能力分别审批。</li>
 </ul>
-<h2 id="3-">3. 服务发现与签名公钥</h2>
-<p>推荐在启动时从 Discovery 元数据自动加载各协议端点，避免在代码中硬编码路径。</p>
+<h2 id="2-">2. 申请、审核与领取密钥</h2>
+<ol>
+<li>
+<p>用已验证邮箱的申请人账户登录，打开 <code>/developer</code>。单管理员站点用独立普通账号持有应用，由管理员审批。应用所有者和审核人必须是不同账号。申请前建议为应用所有者登记动态码，领取或轮换密钥时需要五分钟内的强认证。</p>
+</li>
+<li>
+<p>保存申请草稿。填写应用名称、精确域名、隐私链接、登录回调和退出回调。三条链接均使用 HTTPS，主机须与登记域名一致，不含端口、用户信息或片段。回调按完整字符串匹配，尾斜杠和固定查询参数都参与匹配。避免在登记链接里使用 <code>code</code>、<code>state</code>、<code>iss</code>、<code>error</code> 等协议参数。</p>
 <table>
 <thead>
 <tr>
-<th>端点</th>
-<th>本实例地址</th>
-<th>说明</th>
+<th>字段</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用名称</td>
+<td>示例应用</td>
+</tr>
+<tr>
+<td>域名</td>
+<td><code>app.example.org</code></td>
+</tr>
+<tr>
+<td>隐私链接</td>
+<td><code>https://app.example.org/privacy</code></td>
+</tr>
+<tr>
+<td>登录回调</td>
+<td><code>https://app.example.org/callback</code></td>
+</tr>
+<tr>
+<td>退出回调</td>
+<td><code>https://app.example.org/signed-out</code></td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>提交后，在 DNS 添加页面给出的 TXT 记录，例如名称 <code>_ginkgoid.app.example.org</code>，值为 <code>ginkgoid=&lt;页面给出的证明&gt;</code>。可用 <code>dig +short TXT _ginkgoid.app.example.org</code> 核对解析。证明有效期 24 小时，修改申请并重新提交后按页面更新 TXT。点击「验证并送审」后等待人工审核。</p>
+</li>
+<li>
+<p>管理员打开 <code>/admin/apps</code> 核对资料并批准。审核、客户端管理操作要求近期强认证，管理员审核窗口为五分钟。退回时填写原因，申请人可根据意见修改后重新提交、验证并送审。</p>
+</li>
+<li>
+<p>申请人在 <code>/developer</code> 点击「领取密钥」。列表中的应用编号就是 Client ID，Client Secret 只显示一次。将它写入 RP 私有配置或密钥管理系统。领取后客户端显示「已启用」。</p>
+</li>
+<li>
+<p>变更回调后重新走一次登录及退出验收，换域名需重新申请。轮换密钥前准备好同步 RP 配置，原密钥和旧授权将失效。</p>
+</li>
+</ol>
+<h2 id="3-">3. 服务发现和验签公钥</h2>
+<p>RP 在可信配置中固定 HTTPS issuer，从 Discovery 发现各端点。校验返回的 <code>issuer</code> 与配置逐字符一致。连接使用正常的 TLS 校验，Discovery 地址和端点取自可信配置及通过校验的元数据。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>地址示例</th>
+<th>调用方式</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>Discovery</td>
 <td><a href="https://id.example.org/.well-known/openid-configuration">https://id.example.org/.well-known/openid-configuration</a></td>
-<td>200 JSON，返回全部端点与支持的能力清单</td>
+<td>RP 后端 GET</td>
 </tr>
 <tr>
-<td>授权端点</td>
+<td><code>authorization_endpoint</code></td>
 <td><a href="https://id.example.org/authorize">https://id.example.org/authorize</a></td>
-<td>浏览器顶层 GET / 表单 POST 发起授权</td>
+<td>浏览器顶层 GET</td>
 </tr>
 <tr>
-<td>令牌端点</td>
+<td><code>token_endpoint</code></td>
 <td><a href="https://id.example.org/token">https://id.example.org/token</a></td>
-<td>RP 后端换码与刷新令牌（<code>client_secret_basic</code>）</td>
+<td>RP 后端 POST，Basic 认证</td>
 </tr>
 <tr>
-<td>撤销端点</td>
-<td><a href="https://id.example.org/revoke">https://id.example.org/revoke</a></td>
-<td>RP 后端主动撤销 Refresh / Access Token（RFC 7009）</td>
-</tr>
-<tr>
-<td>用户资料</td>
-<td><a href="https://id.example.org/userinfo">https://id.example.org/userinfo</a></td>
-<td>Bearer Access Token 读取 <code>sub</code> 与用户名</td>
-</tr>
-<tr>
-<td>签名公钥</td>
+<td><code>jwks_uri</code></td>
 <td><a href="https://id.example.org/jwks.json">https://id.example.org/jwks.json</a></td>
-<td>200 JSON，按 <code>kid</code> 选取 RS256 公钥验签</td>
+<td>RP 后端 GET，公开 RS256 公钥</td>
+</tr>
+<tr>
+<td><code>userinfo_endpoint</code></td>
+<td><a href="https://id.example.org/userinfo">https://id.example.org/userinfo</a></td>
+<td>RP 后端 GET 或空请求体 POST，Bearer 认证</td>
+</tr>
+<tr>
+<td><code>revocation_endpoint</code></td>
+<td><a href="https://id.example.org/revoke">https://id.example.org/revoke</a></td>
+<td>RP 后端 POST，Basic 认证</td>
+</tr>
+<tr>
+<td><code>introspection_endpoint</code></td>
+<td><a href="https://id.example.org/introspect">https://id.example.org/introspect</a></td>
+<td>获准 RP 后端 POST，Basic 认证</td>
+</tr>
+<tr>
+<td><code>end_session_endpoint</code></td>
+<td><a href="https://id.example.org/end-session">https://id.example.org/end-session</a></td>
+<td>浏览器 GET，用户确认退出</td>
 </tr>
 </tbody>
 </table>
-<p>默认配置下的 Discovery 核心响应示例：</p>
-<pre><code class="language-json">{
-  &quot;issuer&quot;: &quot;https://id.example.org&quot;,
-  &quot;authorization_endpoint&quot;: &quot;https://id.example.org/authorize&quot;,
-  &quot;token_endpoint&quot;: &quot;https://id.example.org/token&quot;,
-  &quot;revocation_endpoint&quot;: &quot;https://id.example.org/revoke&quot;,
-  &quot;userinfo_endpoint&quot;: &quot;https://id.example.org/userinfo&quot;,
-  &quot;jwks_uri&quot;: &quot;https://id.example.org/jwks.json&quot;,
-  &quot;scopes_supported&quot;: [&quot;openid&quot;, &quot;profile&quot;],
-  &quot;response_types_supported&quot;: [&quot;code&quot;],
-  &quot;response_modes_supported&quot;: [&quot;query&quot;],
-  &quot;grant_types_supported&quot;: [&quot;authorization_code&quot;],
-  &quot;id_token_signing_alg_values_supported&quot;: [&quot;RS256&quot;],
-  &quot;token_endpoint_auth_methods_supported&quot;: [&quot;client_secret_basic&quot;],
-  &quot;revocation_endpoint_auth_methods_supported&quot;: [&quot;client_secret_basic&quot;],
-  &quot;code_challenge_methods_supported&quot;: [&quot;S256&quot;],
-  &quot;authorization_response_iss_parameter_supported&quot;: true
-}
-</code></pre>
-<blockquote>
-<p><strong>缓存与轮换</strong>：仅向配置的可信 HTTPS Issuer 拉取元数据，并验证响应中的 <code>issuer</code> 与配置逐字符一致。元数据与 JWKS 缓存遵循 <code>Cache-Control</code>（默认 300 秒）；遇到未知 <code>kid</code> 时最多受控刷新 JWKS 一次，仍不匹配即拒绝该令牌。</p>
-</blockquote>
-<h2 id="4-authorize">4. 授权接口（<code>/authorize</code>）</h2>
-<p>支持浏览器顶层 <strong><code>GET /authorize</code></strong>（查询参数）或顶层表单 <strong><code>POST /authorize</code></strong>（<code>application/x-www-form-urlencoded</code>，URL 不带查询参数）。<code>POST /authorize</code> 会先由 OP 303 跳转至同源续接页，再评估已有会话。</p>
+<p>v2.0.0 的 Discovery 与 JWKS 缓存 300 秒。按 <code>kid</code> 取可信公钥验签，遇到未知 <code>kid</code> 时可受控刷新一次，仍找不到公钥或校验失败则终止登录。签名轮换期间 JWKS 可同时发布新旧公钥。</p>
+<h2 id="4-">4. 发起授权与处理回调</h2>
+<figure class="diagram-card"><div class="diagram-scroll"><svg class="diagram-svg" viewBox="0 0 739 792" width="739" height="792" role="img" aria-label="OIDC 交互时序图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="seq-arrow-solid-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#235341"/></marker><marker id="seq-arrow-dashed-0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#525a55"/></marker></defs><rect x="0" y="0" width="739" height="792" rx="8" fill="#ffffff"/><line x1="114" y1="58" x2="114" y2="734" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="354" y1="58" x2="354" y2="734" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="594" y1="58" x2="594" y2="734" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><rect x="36" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">用户浏览器</text><rect x="36" y="734" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="758" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">用户浏览器</text><rect x="276" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="276" y="734" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="758" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="516" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><rect x="516" y="734" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="758" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><line x1="114" y1="104" x2="350" y2="104" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="181" y="80" width="107" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="94" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">1. 发起本站登录</text><path d="M 354 142 L 398 142 L 398 164 L 358 164" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="143" width="295" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="157" fill="#202522" font-size="12" font-family="system-ui, sans-serif">2. 生成 state、nonce、verifier 并绑定浏览器</text><line x1="354" y1="208" x2="118" y2="208" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="161" y="184" width="147" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="198" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">3. 303 跳转至授权端点</text><line x1="114" y1="254" x2="590" y2="254" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="217" y="230" width="274" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="244" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">4. GET /authorize，携带 S256 challenge</text><line x1="594" y1="300" x2="118" y2="300" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="253" y="276" width="203" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="290" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">5. 登录或重认证，并显示授权确认</text><line x1="114" y1="346" x2="590" y2="346" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="313" y="322" width="83" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="336" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">6. 用户同意</text><line x1="594" y1="392" x2="118" y2="392" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="227" y="368" width="255" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="382" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">7. 303 至登记回调，携带 code 与 state</text><line x1="114" y1="438" x2="350" y2="438" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="171" y="414" width="126" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="428" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">8. GET /callback</text><path d="M 354 476 L 398 476 L 398 498 L 358 498" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="477" width="173" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="491" fill="#202522" font-size="12" font-family="system-ui, sans-serif">9. 校验并一次性消费 state</text><line x1="354" y1="542" x2="590" y2="542" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="338" y="518" width="272" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="532" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">10. POST /token，Basic 认证和 verifier</text><line x1="594" y1="588" x2="358" y2="588" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="370" y="564" width="208" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="474" y="578" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">11. ID Token 与 Access Token</text><path d="M 354 626 L 398 626 L 398 648 L 358 648" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-0)"/><rect x="402" y="627" width="237" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="641" fill="#202522" font-size="12" font-family="system-ui, sans-serif">12. 校验签名和声明，可查询 UserInfo</text><line x1="354" y1="692" x2="118" y2="692" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-0)"/><rect x="103" y="668" width="263" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="682" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">13. 写入本站会话 Cookie，303 至站内页面</text></svg></div></figure>
+<ol>
+<li>
+<p>每次登录独立生成 <code>state</code>、<code>nonce</code> 和 verifier，例如分别取 32 字节安全随机数，用无填充 Base64URL 编码。按 <code>state</code> 保存待办并绑定浏览器、可信 issuer、预期回调和过期时间。站内返回地址只接受允许的路径。</p>
+</li>
+<li>
+<p>由浏览器顶层打开授权端点，参数如下。</p>
 <table>
 <thead>
 <tr>
 <th>参数</th>
-<th>必填</th>
-<th>规则说明</th>
+<th>取值</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>response_type</code></td>
-<td>是</td>
-<td>固定为 <code>code</code>。</td>
+<td><code>code</code></td>
 </tr>
 <tr>
-<td><code>client_id</code></td>
-<td>是</td>
-<td>已启用站点的 Client ID。</td>
-</tr>
-<tr>
-<td><code>redirect_uri</code></td>
-<td>是</td>
-<td>与登记值逐字符一致的完整 HTTPS 回调地址。</td>
+<td><code>client_id</code>、<code>redirect_uri</code></td>
+<td>已启用应用的编号和精确登记的登录回调</td>
 </tr>
 <tr>
 <td><code>scope</code></td>
-<td>是</td>
-<td>空格分隔，必含 <code>openid</code>；需要用户名时请求 <code>openid profile</code>（须在获批范围内）。</td>
+<td>空格分隔，必含 <code>openid</code>，可带 <code>profile</code> 或获批的 <code>offline_access</code></td>
 </tr>
 <tr>
-<td><code>state</code></td>
-<td>是</td>
-<td>使用随机生成的非空值，最长 512 字节。回调时按解码后的值核对，缺失或不匹配时终止登录。</td>
+<td><code>state</code>、<code>nonce</code></td>
+<td>本次随机值，分别不超过 512 与 256 字节</td>
 </tr>
 <tr>
-<td><code>nonce</code></td>
-<td>是</td>
-<td>高熵防重放句柄，非空且不超过 512 字节，写入 ID Token 的 <code>nonce</code> 声明。</td>
-</tr>
-<tr>
-<td><code>code_challenge</code></td>
-<td>是</td>
-<td><code>BASE64URL-NOPAD(SHA256(code_verifier))</code>，长度固定 43 字符。</td>
-</tr>
-<tr>
-<td><code>code_challenge_method</code></td>
-<td>是</td>
-<td>固定为 <code>S256</code>。</td>
+<td><code>code_challenge</code>、<code>code_challenge_method</code></td>
+<td><code>BASE64URL-NOPAD(SHA256(verifier))</code> 和 <code>S256</code></td>
 </tr>
 <tr>
 <td><code>prompt</code></td>
-<td>否</td>
-<td><code>login</code> 强制重认证，<code>consent</code> 强制重新同意，可组合 <code>login consent</code>；<code>none</code> 仅用于静默检查且须单独使用。</td>
+<td>可省略，或取 <code>login</code>、<code>consent</code>、<code>login consent</code>、<code>none</code></td>
 </tr>
 <tr>
 <td><code>max_age</code></td>
-<td>否</td>
-<td>允许距上次认证的最大秒数（非负整数）；<code>0</code> 等价于强制重认证。</td>
-</tr>
-<tr>
-<td><code>response_mode</code></td>
-<td>否</td>
-<td>显式传入时仅支持 <code>query</code>。</td>
-</tr>
-<tr>
-<td><code>display</code></td>
-<td>否</td>
-<td>显式传入时仅支持 <code>page</code>。</td>
+<td>可省略，允许距认证的最大秒数，<code>0</code> 要求重新认证</td>
 </tr>
 </tbody>
 </table>
-<p>发起授权示例（其中的 challenge 与下文换码示例的 verifier 对应同一 PKCE 测试向量；生产环境每次登录须随机生成 32 字节 verifier）：</p>
-<pre><code class="language-http">GET /authorize?response_type=code&amp;client_id=rp1&amp;redirect_uri=https%3A%2F%2Fapp.example.org%2Fcallback&amp;scope=openid%20profile&amp;state=EXAMPLE_STATE&amp;nonce=EXAMPLE_NONCE&amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&amp;code_challenge_method=S256 HTTP/1.1
-Host: id.example.org
-</code></pre>
-<p><strong>回调约定</strong>：</p>
-<ul>
-<li>授权成功时浏览器收到 303 重定向，查询参数包含 <code>code</code>、<code>state</code> 与 <code>iss</code>（RFC 9207）。</li>
-<li>已确认客户端与回调可信时，失败会重定向回回调并携带标准 <code>error</code>、<code>state</code> 与 <code>iss</code>（回调不会回传非必要内部细节，RP 应依据标准 <code>error</code> 码分支处理）。</li>
-<li>客户端未知、回调不匹配、参数重复或无法唯一解析时，OP 直接在本地展示 400 错误页，不向未知地址重定向。</li>
-<li>回调端须拒绝重复查询参数以及同时出现 <code>code</code> 与 <code>error</code> 的异常响应。</li>
-</ul>
-<h2 id="5-token">5. 令牌接口（<code>/token</code>）</h2>
-<p><strong><code>POST /token</code></strong> 仅由 RP 后端调用，请求体为 <code>application/x-www-form-urlencoded</code>，URL 不得带查询参数。客户端采用 <strong><code>client_secret_basic</code></strong> 认证：将表单 URL 编码后的 <code>client_id</code> 与 <code>client_secret</code> 以 <code>:</code> 拼接并做标准 Base64 编码后置于 <code>Authorization: Basic ...</code> 请求头中，切勿在表单体内重复提交 <code>client_secret</code>。</p>
-<table>
-<thead>
-<tr>
-<th>场景</th>
-<th>表单参数</th>
-<th>规则说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>授权码换令牌</td>
-<td><code>grant_type=authorization_code</code>、<code>code</code>、<code>redirect_uri</code>、<code>code_verifier</code></td>
-<td><code>code_verifier</code> 为原始 43–128 字符值；授权码有效期 60 秒且仅限单次消费，重放将触发已签发令牌吊销。</td>
-</tr>
-<tr>
-<td>刷新令牌</td>
-<td><code>grant_type=refresh_token</code>、<code>refresh_token</code>、可选 <code>scope</code></td>
-<td>仅在开启离线访问并获授 <code>refresh_token</code> 时可用；<code>scope</code> 省略时沿用原授权，空值按省略处理。显式指定须为原授权非空子集。读取 UserInfo 需要保留 <code>openid</code>。</td>
-</tr>
-</tbody>
-</table>
+<p>2.0 以查询参数回调。发起时省略 <code>response_mode</code>、<code>display</code> 等未实现字段。显式授权包含用户确认。<code>prompt=none</code> 会返回 <code>login_required</code> 或 <code>consent_required</code>，RP 应引导用户重新发起交互登录。</p>
+</li>
+<li>
+<p>回调返回 <code>code</code> 与 <code>state</code>，或 <code>error</code> 与 <code>state</code>。拒绝重复参数、缺少或不匹配的 <code>state</code>、同时出现 <code>code</code> 与 <code>error</code> 的响应。原子消费待办后才允许向该流程预先确定的 OP 换码。Discovery 若声明 <code>authorization_response_iss_parameter_supported=true</code>，授权成功和错误回调都带 <code>iss</code>，RP 必须要求它出现且逐字符匹配预期 issuer。GinkgoID 从 v2.0.1 起声明此能力。在接入多家 OP 时，若某家不提供回调 <code>iss</code>，应为各签发方分别登记回调。ID Token 里的 <code>iss</code> 始终要验。</p>
+</li>
+<li>
+<p>回调处理完毕用 303 跳转到干净的站内地址。过期或失败重新发起授权。未知客户端或回调不匹配时，OP 就地拒绝请求。</p>
+</li>
+</ol>
+<h2 id="5-">5. 换码、验签与本站会话</h2>
+<p>授权码有效期 60 秒。RP 后端以 <code>application/x-www-form-urlencoded</code> POST 到 Token Endpoint，请求 URL 不带查询参数。用标准 OAuth 库将 Client ID 与 Client Secret 做表单编码后组成 HTTP Basic 认证。凭据通过认证头传入。</p>
 <pre><code class="language-http">POST /token HTTP/1.1
 Host: id.example.org
-Authorization: Basic cnAxOnNlY3JldA==
+Authorization: Basic &lt;由 RP 后端生成&gt;
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=authorization_code&amp;code=EXAMPLE_CODE&amp;redirect_uri=https%3A%2F%2Fapp.example.org%2Fcallback&amp;code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+grant_type=authorization_code&amp;code=&lt;授权码&gt;&amp;redirect_uri=&lt;表单编码后的原回调&gt;&amp;code_verifier=&lt;原verifier&gt;
 </code></pre>
-<pre><code class="language-json">{
-  &quot;token_type&quot;: &quot;Bearer&quot;,
-  &quot;access_token&quot;: &quot;EXAMPLE_ACCESS_TOKEN&quot;,
-  &quot;expires_in&quot;: 600,
-  &quot;scope&quot;: &quot;openid profile&quot;,
-  &quot;id_token&quot;: &quot;EXAMPLE_SIGNED_ID_TOKEN&quot;
-}
-</code></pre>
-<ul>
-<li><code>access_token</code> 为不透明凭据，<code>expires_in</code> 为其剩余有效秒数（默认 600 秒）；响应头带 <code>Cache-Control: no-store</code>。</li>
-<li><code>id_token</code> 用于验证本次认证，有效期 5 分钟；授权码换码必返 <code>id_token</code>，刷新响应返回新的 <code>access_token</code> 与轮换后的 <code>refresh_token</code>，RP 不应假设刷新响应携带 <code>id_token</code>。</li>
-</ul>
-<h2 id="6--userinfo">6. 身份校验与 UserInfo</h2>
+<p>成功返回 <code>id_token</code>、<code>access_token</code>、<code>token_type</code>、<code>expires_in</code> 和 <code>scope</code>。用户同意相应离线授权时还返回 <code>refresh_token</code>。在 v2.0.0 中，ID Token 有效期为 5 分钟，Access Token 是最长有效 10 分钟的不透明凭据。</p>
 <ol>
-<li><strong>严格校验 ID Token</strong>：使用标准 OIDC 库验证 JWS 签名与算法 <code>RS256</code>，精确比对 <code>iss</code> 与配置 Issuer，确认 <code>aud</code> 包含本站 <code>client_id</code>，核验 <code>exp</code>、<code>iat</code> 与原始 <code>nonce</code>。若请求携带了 <code>max_age</code>，必须同时核对 <code>auth_time</code>（Unix 秒）满足时效要求。</li>
-<li><strong>查询 UserInfo</strong>：后端调用 <strong><code>GET /userinfo</code></strong>（或空请求体 <code>POST /userinfo</code>），携带单个 <code>Authorization: Bearer &lt;access_token&gt;</code> 请求头，不带查询参数。</li>
-<li><strong>按 <code>iss + sub</code> 关联账号</strong>：先确认 UserInfo 返回的 <code>sub</code> 与已验签 ID Token 的 <code>sub</code> 完全一致，再建立 RP 本地会话。<strong>必须将 <code>sub</code> 作为字符串保存（保留前导零，如 <code>&quot;066001&quot;</code>）</strong>；用户改名后 <code>sub</code> 永不变更。</li>
+<li>用标准 OIDC 库验证 RS256 签名，核对 <code>iss</code>、<code>aud</code>、<code>exp</code>、<code>iat</code> 与原 <code>nonce</code>。请求携带 <code>max_age</code> 时核对 <code>auth_time</code>。</li>
+<li>按需请求 <code>/userinfo</code>。使用一个 <code>Authorization: Bearer &lt;access_token&gt;</code> 头，URL 不带查询参数。校验返回 <code>sub</code> 与 ID Token 一致。获准 <code>profile</code> 时还可取得 <code>preferred_username</code>。</li>
+<li>按 <code>(iss, sub)</code> 映射本站账号，建立 RP 自己的安全会话。登录成功之后能访问哪些资源由 RP 决定。日志可记录路径、状态与关联编号，隐藏认证头、Cookie、授权查询串、表单及返回令牌。</li>
+<li>授权码仅使用一次。检测到有效重放时，OP 会撤销对应授权。网络超时且结果未知时，重新发起登录，避免重复兑换旧码。</li>
 </ol>
-<pre><code class="language-http">GET /userinfo HTTP/1.1
-Host: id.example.org
-Authorization: Bearer EXAMPLE_ACCESS_TOKEN
-
-HTTP/1.1 200 OK
-Content-Type: application/json
-Cache-Control: no-store
-
-{&quot;sub&quot;:&quot;066001&quot;,&quot;preferred_username&quot;:&quot;alice&quot;}
-</code></pre>
-<blockquote>
-<p><strong>数据最小化</strong>：<code>sub</code> 始终返回，仅在获批并授予 <code>profile</code> 时返回 <code>preferred_username</code>。邮箱、密码、动态验证码、通行密钥与登录 IP 均保留在 OP，不会暴露给 RP。已有站内账号如需关联 GinkgoID，应由用户完成本站身份验证后显式绑定。</p>
-</blockquote>
-<h2 id="7-">7. 刷新、主动撤销与退出</h2>
-<p>自助申请页目前只提供 <code>openid</code> 和 <code>openid profile</code>。Discovery 展示 OP 的全局能力，单个客户端仍受获批范围限制。若业务确需离线访问，请先确认 Discovery 已公布 <code>refresh_token</code> 与 <code>offline_access</code> 且站点获批相应范围；发起授权时追加 <code>scope=... offline_access</code> 与 <code>prompt=consent</code>，并在换码实收 <code>refresh_token</code> 后启用轮换刷新。</p>
-<figure class="diagram-card"><div class="diagram-scroll"><svg class="diagram-svg" viewBox="0 0 468 642" width="468" height="642" role="img" aria-label="OIDC 交互时序图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="seq-arrow-solid-1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#235341"/></marker><marker id="seq-arrow-dashed-1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#525a55"/></marker></defs><rect x="0" y="0" width="468" height="642" rx="8" fill="#ffffff"/><rect x="26" y="232" width="416" height="128" rx="6" fill="#f5f7f5" fill-opacity="0.72" stroke="#cbd5d0" stroke-width="1"/><rect x="26" y="232" width="42" height="20" rx="4" fill="#235341"/><text x="47" y="246" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">OPT</text><text x="76" y="246" fill="#202522" font-size="12" font-weight="500" font-family="system-ui, sans-serif">[用户在 RP 侧主动退出]</text><rect x="26" y="370" width="416" height="186" rx="6" fill="#f5f7f5" fill-opacity="0.72" stroke="#cbd5d0" stroke-width="1"/><rect x="26" y="370" width="42" height="20" rx="4" fill="#235341"/><text x="47" y="384" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">OPT</text><text x="76" y="384" fill="#202522" font-size="12" font-weight="500" font-family="system-ui, sans-serif">[用户在 OP 侧撤回授权或管理员暂停 RP]</text><line x1="114" y1="58" x2="114" y2="584" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="354" y1="58" x2="354" y2="584" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><rect x="36" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="36" y="584" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="608" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="276" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><rect x="276" y="584" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="608" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><line x1="114" y1="104" x2="350" y2="104" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="65" y="80" width="339" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="94" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">1. POST /token（grant_type=refresh_token, RT1）</text><line x1="354" y1="150" x2="118" y2="150" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="77" y="126" width="315" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="140" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">2. 200 JSON（新 access_token + 轮换后的 RT2）</text><path d="M 114 188 L 158 188 L 158 210 L 118 210" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="162" y="189" width="182" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="168" y="203" fill="#202522" font-size="12" font-family="system-ui, sans-serif">3. 原子落盘 RT2 并作废 RT1</text><line x1="114" y1="286" x2="350" y2="286" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="86" y="262" width="297" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="276" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">4. POST /revoke（Basic Auth + token=RT2）</text><line x1="354" y1="332" x2="118" y2="332" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="154" y="308" width="161" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="322" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">5. 200 OK（凭据已撤销）</text><line x1="114" y1="424" x2="350" y2="424" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="93" y="400" width="283" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="414" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">6. GET /userinfo（Bearer access_token）</text><line x1="354" y1="470" x2="118" y2="470" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="161" y="446" width="147" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="460" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">7. 401 Unauthorized</text><path d="M 114 508 L 158 508 L 158 530 L 118 530" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="162" y="509" width="179" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="168" y="523" fill="#202522" font-size="12" font-family="system-ui, sans-serif">8. 立即结束受影响的本站会话</text></svg></div></figure>
-<h3 id="71-">7.1 刷新令牌轮换</h3>
-<pre><code class="language-http">POST /token HTTP/1.1
-Host: id.example.org
-Authorization: Basic cnAxOnNlY3JldA==
-Content-Type: application/x-www-form-urlencoded
-
-grant_type=refresh_token&amp;refresh_token=EXAMPLE_REFRESH_TOKEN&amp;scope=openid%20profile
-</code></pre>
-<ul>
-<li>单次刷新传入较小的 <code>scope</code> 只会收窄本次访问令牌。后续刷新省略 <code>scope</code> 时沿用原授权。若客户端当前获批范围已不能覆盖原授权，需按新的范围重新发起授权。</li>
-<li>OP 会话自然到期后，已独立取得的离线授权可继续刷新。用户在 OP 主动退出当前浏览器时，该浏览器历次会话关联的刷新令牌会被撤销。</li>
-<li>刷新令牌单次闲置上限 30 天，同一次离线授权自首次签发起最长 90 天；到期后须引导用户重新授权。</li>
-<li>对同一授权必须<strong>串行刷新</strong>并原子替换本地保存的 Refresh Token；重用已轮换的旧 Refresh Token 将触发整条授权链路的派生令牌撤销。</li>
-</ul>
-<h3 id="72-rfc-7009-revoke">7.2 主动撤销令牌（RFC 7009 <code>/revoke</code>）</h3>
-<p>当用户在 RP 主动退出或解绑账号时，RP 后端可调用 <strong><code>POST /revoke</code></strong> 立即吊销已持有的 Refresh Token 或 Access Token（同样使用 <code>client_secret_basic</code> 认证）：</p>
-<pre><code class="language-http">POST /revoke HTTP/1.1
-Host: id.example.org
-Authorization: Basic cnAxOnNlY3JldA==
-Content-Type: application/x-www-form-urlencoded
-
-token=EXAMPLE_REFRESH_TOKEN&amp;token_type_hint=refresh_token
-</code></pre>
-<ul>
-<li>撤销 Access Token 只影响该枚令牌。要结束一次离线授权，请撤销其 Refresh Token，这会同时撤销该授权码派生的访问和刷新令牌。其他授权码对应的授权独立处理。</li>
-<li><code>token_type_hint</code> 可选（<code>refresh_token</code> 或 <code>access_token</code>）；无论令牌是否已过期或不存在，只要客户端认证通过均返回 <code>200 OK</code>（符合 RFC 7009 §2.2）。</li>
-<li>退出本站时，RP 应清除本地 Cookie、会话及服务端存储的令牌，并按需调用 <code>/revoke</code>。OP 暂未公布 <code>end_session_endpoint</code> 或后台登出通知；用户在 OP 撤回授权后，旧 Access Token 访问 <code>/userinfo</code> 会立即返回 <code>401</code>，RP 应据此及时结束本地会话。</li>
-</ul>
-<h2 id="8-">8. 错误处理与上线核对</h2>
+<h2 id="6-">6. 刷新、撤销和内省</h2>
 <table>
 <thead>
 <tr>
-<th>错误或现象</th>
-<th>推荐处理方式</th>
+<th>功能</th>
+<th>调用与生命周期</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>OP 本地 400（未回跳回调）</td>
-<td>核对 Client ID、应用启用状态、精确回调地址及必选授权参数。</td>
+<td>刷新</td>
+<td>客户端获准离线刷新，用户同意 <code>offline_access</code> 后才有 Refresh Token。用 Basic 认证 POST <code>grant_type=refresh_token</code> 和 <code>refresh_token</code>。刷新沿用原权限，请求省略 <code>scope</code>。响应不包含 ID Token。</td>
 </tr>
 <tr>
-<td>回调 <code>login_required</code> / <code>consent_required</code> / <code>interaction_required</code></td>
-<td>结束静默探测并引导用户发起一次可交互顶层授权，切勿循环发送 <code>prompt=none</code>。</td>
+<td>轮换</td>
+<td>每次刷新都轮换 Refresh Token。每枚最长 30 天，授权族最长 90 天。客户端串行刷新并原子保存后继令牌。旧令牌重用会撤销整族。</td>
 </tr>
 <tr>
-<td>回调 <code>access_denied</code></td>
-<td>终止本次登录并展示友好提示，允许用户主动重新发起。</td>
+<td>撤销</td>
+<td>用 Basic 认证 POST <code>token</code> 和可选 <code>token_type_hint</code> 到 <code>/revoke</code>。撤销本人授权族中的有效令牌将使该授权族失效。HTTP 200 也可能表示令牌未知或已失效。</td>
 </tr>
 <tr>
-<td><code>/token</code> 或 <code>/revoke</code> 返回 <code>401 invalid_client</code></td>
-<td>核对当前有效 Client Secret、应用状态以及 <code>Authorization: Basic</code> 编码方式。</td>
-</tr>
-<tr>
-<td><code>/token</code> 返回 <code>400 invalid_grant</code></td>
-<td>核对回调地址、PKCE <code>code_verifier</code> 及授权码 60 秒有效期；遇到重用或超时不明时重新发起授权。</td>
-</tr>
-<tr>
-<td><code>invalid_request</code> / <code>invalid_scope</code> / <code>unsupported_grant_type</code></td>
-<td>检查重复字段、参数编码、实际获批的 <code>scope</code> 与 Discovery 公布的 <code>grant_type</code>。</td>
-</tr>
-<tr>
-<td><code>/userinfo</code> 返回 <code>401</code> 或 <code>403</code></td>
-<td>检查 <code>WWW-Authenticate</code>；终止依赖该令牌的本地会话或引导重新授权。</td>
-</tr>
-<tr>
-<td><code>429</code>、临时网络异常或 <code>5xx</code></td>
-<td>遵循 <code>Retry-After</code> 退避重试；不要对 <code>5xx</code> 执行前端无限刷新，一次性授权码与旧刷新令牌切勿盲目重试。</td>
+<td>内省</td>
+<td>通过审批的 RP 用 Basic 认证 POST <code>token</code> 和可选 <code>token_type_hint</code> 到 <code>/introspect</code>，只查询自己的 Access Token。无效或其他客户端的令牌返回 <code>active: false</code>。</td>
 </tr>
 </tbody>
 </table>
-<p><strong>上线前核对清单</strong>：</p>
-<ol>
-<li>完整走通：首次登录、同浏览器会话复用、用户拒绝授权、<code>state</code> / <code>nonce</code> / <code>iss</code> 不匹配、回调重放、JWKS 公钥轮换与用户撤回授权。</li>
-<li>如启用离线访问：额外核对用户拒绝 <code>offline_access</code>、串行刷新替换 Refresh Token 以及退出调用 <code>/revoke</code> 的行为。</li>
-<li><strong>日志脱敏</strong>：RP 访问日志与错误日志仅记录内部请求号与错误类别，严禁记录回调查询串（<code>code</code> / <code>state</code>）、<code>Authorization</code> 头或令牌正文。</li>
-</ol>
-<p>协议参考：<a href="https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth">OpenID Connect Core 1.0</a> · <a href="https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig">OIDC Discovery 1.0</a> · <a href="https://www.rfc-editor.org/rfc/rfc7636">PKCE (RFC 7636)</a> · <a href="https://www.rfc-editor.org/rfc/rfc9207">Authorization Server Issuer Identification (RFC 9207)</a> · <a href="https://www.rfc-editor.org/rfc/rfc7009">OAuth 2.0 Token Revocation (RFC 7009)</a></p>
-<h2 id="9-">9. 交付前做一次故障演练</h2>
+<p>离线授权可在 OP 浏览器会话自然到期后继续使用。账号处置、主动退出、同意撤回或客户端变更可能使 OP 凭据失效。RP 根据本站使用场景设置会话时限，并用 UserInfo 或内省复核访问。</p>
+<h2 id="7--rp-">7. 从 RP 退出</h2>
+<p>仅退出本站时，RP 直接结束自己的会话。同时退出 OP 时，先保留完成退出跳转需要的短期材料，再销毁本站会话。浏览器导航到 Discovery 的 <code>end_session_endpoint</code>，带上当前 OP 浏览器会话中尚未过期的 <code>id_token_hint</code>。需要回到本站时，还要提供逐字符匹配的 <code>post_logout_redirect_uri</code>，并生成和核对一次性退出 <code>state</code>。</p>
+<figure class="diagram-card"><div class="diagram-scroll"><svg class="diagram-svg" viewBox="0 0 708 538" width="708" height="538" role="img" aria-label="OIDC 交互时序图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="seq-arrow-solid-1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#235341"/></marker><marker id="seq-arrow-dashed-1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#525a55"/></marker></defs><rect x="0" y="0" width="708" height="538" rx="8" fill="#ffffff"/><line x1="114" y1="58" x2="114" y2="480" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="354" y1="58" x2="354" y2="480" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><line x1="594" y1="58" x2="594" y2="480" stroke="#c7d0cb" stroke-width="1.5" stroke-dasharray="5 5"/><rect x="36" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">用户浏览器</text><rect x="36" y="480" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="114" y="504" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">用户浏览器</text><rect x="276" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="276" y="480" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="354" y="504" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">RP 后端</text><rect x="516" y="20" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="44" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><rect x="516" y="480" width="156" height="38" rx="6" fill="#f5f7f5" stroke="#235341" stroke-width="1.5"/><text x="594" y="504" fill="#183b2e" font-size="13" font-weight="600" text-anchor="middle" font-family="system-ui, sans-serif">GinkgoID OP</text><line x1="114" y1="104" x2="350" y2="104" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="181" y="80" width="107" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="94" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">1. 同源退出操作</text><path d="M 354 142 L 398 142 L 398 164 L 358 164" fill="none" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="402" y="143" width="245" height="20" rx="4" fill="#ffffff" fill-opacity="0.96"/><text x="408" y="157" fill="#202522" font-size="12" font-family="system-ui, sans-serif">2. 结束本站会话，保存一次性退出 state</text><line x1="354" y1="208" x2="118" y2="208" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="139" y="184" width="191" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="198" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">3. 跳转到发现文档中的退出端点</text><line x1="114" y1="254" x2="590" y2="254" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="194" y="230" width="321" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="244" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">4. GET /end-session，携带 hint 和已登记退出回调</text><line x1="594" y1="300" x2="118" y2="300" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="301" y="276" width="107" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="290" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">5. 显示退出确认</text><line x1="114" y1="346" x2="590" y2="346" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="313" y="322" width="83" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="336" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">6. 提交确认</text><line x1="594" y1="392" x2="118" y2="392" stroke="#525a55" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#seq-arrow-dashed-1)"/><rect x="263" y="368" width="183" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="354" y="382" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">7. 303 回到已登记的退出回调</text><line x1="114" y1="438" x2="350" y2="438" stroke="#235341" stroke-width="1.6" marker-end="url(#seq-arrow-solid-1)"/><rect x="124" y="414" width="221" height="20" rx="4" fill="#ffffff" fill-opacity="0.94"/><text x="234" y="428" fill="#202522" font-size="12" text-anchor="middle" font-family="system-ui, sans-serif">8. 核对退出 state，展示已退出页面</text></svg></div></figure>
+<p>OP 确认后结束当前浏览器相关会话及授权。其他浏览器的 OP 会话和其他 RP 的本地 Cookie 由各方各自管理。提示过期、无有效 OP 会话或用户取消时，RP 保持本站已退出状态，可引导用户到 OP 手动退出。</p>
+<h2 id="8-">8. 上线验收</h2>
 <table>
 <thead>
 <tr>
-<th>操作</th>
-<th>RP 应有表现</th>
+<th>现象</th>
+<th>优先检查</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>同一浏览器开两个标签分别登录</td>
-<td>两次请求独立完成，返回各自页面</td>
+<td>Discovery 或验签失败</td>
+<td>issuer、HTTPS 证书、签名算法和 <code>kid</code>，确认实例已启用 OIDC。</td>
 </tr>
 <tr>
-<td>用户在授权页取消</td>
-<td>保留原业务页面，显示可重新登录的提示</td>
+<td>草稿无法送审</td>
+<td>精确域名、TXT 名称、解析传播、证明期限和最新草稿版本。</td>
 </tr>
 <tr>
-<td>重复打开已经完成的回调</td>
-<td>不再次换码或建立新会话</td>
+<td>审核或领取失败</td>
+<td>会话角色、应用所有者和审核者是否为不同账号，是否需要重做近期强认证。</td>
 </tr>
 <tr>
-<td>验签后发现 nonce 不符</td>
-<td>丢弃结果，不写入本地用户表</td>
+<td>授权请求 400</td>
+<td>应用状态、回调逐字符比对、S256 参数、未知字段或重复参数。</td>
 </tr>
 <tr>
-<td>在 OP 更改用户名后重新登录</td>
-<td>更新显示名称，仍进入原业务账号</td>
+<td><code>invalid_client</code></td>
+<td>Client ID 和密钥是否来自同一环境，Basic 头是否正确，轮换后 RP 是否重载了配置。</td>
 </tr>
 <tr>
-<td>从第三方登录改为本地密码登录同一账号</td>
-<td>识别到相同主体，无重复注册</td>
+<td><code>invalid_grant</code></td>
+<td>授权码是否消费或过期、verifier 和回调是否匹配、刷新是否重用或已撤销。</td>
 </tr>
 <tr>
-<td>两个后台任务同时要求刷新</td>
-<td>按授权串行刷新，原子保存新的令牌，避免复用旧值</td>
+<td>429 或 503</td>
+<td>显示可恢复提示并遵循 <code>Retry-After</code>。换码和刷新提交结果未知时要避免盲目重放。</td>
 </tr>
 </tbody>
 </table>
-<p>排障时记录时间、请求阶段、HTTP 状态和错误名。回调完整地址、Authorization 头、令牌和密钥都应从工单和访问日志中排除。</p>
+<p>用真实浏览器检查登录、拒绝同意、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。</p>
+<h2 id="9--demo-rp-">9. 现有 Demo RP 迁移</h2>
+<p><a href="https://demo.sso.xray.top/">Demo 站点</a> 独立于 OP 部署。<a href="https://sso.xray.top/.well-known/openid-configuration">线上 Discovery</a> 可核对当前 OP 公布的能力。为此 RP 重新登记时，域名为 <code>demo.sso.xray.top</code>，登录回调为 <code>https://demo.sso.xray.top/callback</code>，建议从 <code>openid profile</code> 开始。隐私链接须指向 RP 实际生效的隐私说明。这个 Demo 的公开数据处理说明在 <code>https://demo.sso.xray.top/terms</code>，可核对内容后用于申请。若以首页作为退出返回地址，登记 <code>https://demo.sso.xray.top/</code> 并在 RP 的退出实现中使用同一个地址。</p>
+<p>Demo v0.1.3 沿用 1.x 回调约定，硬性要求回调含 <code>iss</code>。迁移时使用支持该字段的 v2.0.1 或更新版本，并在 Discovery 核对已宣告此能力。完成兼容性准备、审批及领密后，更新 RP 私有配置并重新创建它的容器以加载配置。</p>
+<p>演示账号应为普通账号，与应用所有者分开。客户端启用后，管理员在 <code>/admin/users</code> 将演示账号设为「共享账号（仅允许指定应用）」并填入完整 Client ID。共享账号需具备独立验证邮箱，且不持有应用、不绑定第三方、不登记通行密钥或动态码。策略生效后重新登录，验证演示账号可以进入 Demo、访问其他客户端则被拒绝。公开仓库仅记录接入方式。</p>
+<p>协议参考可查阅 <a href="https://openid.net/specs/openid-connect-core-1_0.html">OpenID Connect Core</a>、<a href="https://www.rfc-editor.org/rfc/rfc7636">RFC 7636 PKCE</a>、<a href="https://www.rfc-editor.org/rfc/rfc9207">RFC 9207 回调签发方标识</a> 与 <a href="https://openid.net/specs/openid-connect-rpinitiated-1_0.html">RP 发起退出规范</a>。</p>

@@ -63,8 +63,9 @@ func TestDeveloperGuide(t *testing.T) {
 		`href="https://login.example.com:8443/token"`,
 		`href="https://login.example.com:8443/revoke"`,
 		"Host: login.example.com:8443", "app.example.org",
-		`href="/account/developer"`, `href="/account/apps"`, "_ginkgoid-verify", "client_secret_basic",
-		"登录与授权时序", "刷新、主动撤销与退出", "grant_type=authorization_code", "code_challenge_method=S256",
+		`href="/account/developer"`, `href="/account/apps"`, "_ginkgoid.app.example.org", "client_secret_basic",
+		"发起授权与处理回调", "刷新、撤销和内省", "grant_type=authorization_code", "authorization_response_iss_parameter_supported",
+		"正文以 GinkgoID 2.0 为准", "v1.5.0-alpha.1/docs/",
 		`<svg class="diagram-svg"`, `class="guide-toc"`,
 	} {
 		if !strings.Contains(w.Body.String(), want) {
