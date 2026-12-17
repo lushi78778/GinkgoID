@@ -1,6 +1,6 @@
 # GinkgoID
 
-> **2.0 beta**　[技术方案](docs/GinkgoID-2.0-技术改革方案.md) · [双库试运行](docs/部署与运维.md#v2-core)。显式选择 SQLite 或 MySQL 8 后进入 2.0 核心服务，默认仅开放探针。试用前请阅读[验收记录](docs/验收手册.md)和[容量限制](docs/beta容量与限制.md)。下方完整 OP 使用说明适用于 1.x，切勿用旧配置或数据卷试装 2.0。
+> **2.0 发布候选版**　[技术方案](docs/GinkgoID-2.0-技术改革方案.md) · [双库试运行](docs/部署与运维.md#v2-core) · [发布前审计](docs/RC1-发布前审计.md)。显式选择 SQLite 或 MySQL 8 后进入 2.0 核心服务，默认仅开放探针。试用前请阅读[验收记录](docs/验收手册.md)和[容量限制](docs/beta容量与限制.md)。下方完整 OP 使用说明适用于 1.x，试装 2.0 请使用独立配置和数据卷。
 
 ![GinkgoID 银杏标志](src/web/static/logo.png)
 

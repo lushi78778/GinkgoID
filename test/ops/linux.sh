@@ -10,7 +10,7 @@ cleanup(){
  docker network rm "$name" >/dev/null 2>&1 || true
  docker volume rm "$name" >/dev/null 2>&1 || true
  docker image rm "$name" >/dev/null 2>&1 || true
- rm -f "$dir"/{Dockerfile,ginkgoid,config,dsn,ca.pem,key.pem,err,login}
+ rm -f "$dir"/{Dockerfile,ginkgoid,previous,config,dsn,ca.pem,key.pem,err,login}
  rmdir "$dir"
 }
 trap cleanup EXIT
@@ -27,6 +27,12 @@ COPY ginkgoid /ginkgoid
 USER 10001:10001
 ENTRYPOINT ["/ginkgoid"]
 BUILD
+previous=${GINKGOID_TEST_PREVIOUS_BINARY:-}
+if [ -n "$previous" ]; then
+ # 候选版和上一版在同一隔离数据卷上顺序启动。上一版二进制由操作者按目标架构构建。
+ install -m 0755 "$previous" "$dir/previous"
+ echo 'COPY previous /previous' >>"$dir/Dockerfile"
+fi
 docker build --network=none -q -t "$name" "$dir"
 docker network create --internal "$name" >/dev/null
 docker volume create "$name" >/dev/null
@@ -63,7 +69,21 @@ for driver in sqlite mysql;do
  if [ "$driver" = mysql ];then
  for i in {1..45};do if docker exec "$name-db" mysqladmin ping -h127.0.0.1 --silent >/dev/null 2>&1;then break;fi;sleep 1;done
  fi
- op --rm "$name" init
+ if [ -n "$previous" ]; then
+  op --rm --entrypoint /previous "$name" init
+  op --rm --entrypoint /previous "$name" bootstrap create rcowner >/dev/null
+  op -d --entrypoint /previous --name "$name-op" "$name" serve >/dev/null
+  ready
+  docker stop "$name-op" >/dev/null
+  test "$(docker inspect "$name-op" --format '{{.State.ExitCode}}')" = 0
+  docker rm "$name-op" >/dev/null
+  op --rm "$name" migrate plan
+  # 只有旧库中确有待设置管理员，候选版才能补发票据。票据不进入日志。
+  op --rm "$name" bootstrap reissue >/dev/null
+  echo "$driver upgrade PASS"
+ else
+  op --rm "$name" init
+ fi
  op --rm "$name" doctor
  start;ready;probe 8080/livez
  probe 9090/metrics |grep -q ginkgoid_db_in_use
