@@ -53,11 +53,17 @@ func openMySQL(ctx context.Context, rawDSN string, ca []byte, readOnly bool) (*S
 	if cfg.AllowCleartextPasswords {
 		return nil, errors.New("MySQL DSN 禁止启用明文口令")
 	}
+	if cfg.AllowAllFiles {
+		return nil, errors.New("MySQL DSN 禁止启用 allowAllFiles")
+	}
+	if cfg.AllowFallbackToPlaintext {
+		return nil, errors.New("MySQL DSN 禁止回退明文连接")
+	}
 	if cfg.ParseTime {
 		return nil, errors.New("MySQL DSN 必须关闭 parseTime，时间以 Unix 秒保存")
 	}
-	if cfg.TLSConfig == "skip-verify" || cfg.TLSConfig == "preferred" {
-		return nil, errors.New("MySQL 连接必须校验证书链与主机名，禁止 skip-verify 或 preferred")
+	if cfg.TLSConfig == "false" || cfg.TLSConfig == "skip-verify" || cfg.TLSConfig == "preferred" {
+		return nil, errors.New("MySQL 连接必须校验证书链与主机名，禁止 false、skip-verify 或 preferred")
 	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
@@ -110,8 +116,8 @@ func openMySQL(ctx context.Context, rawDSN string, ca []byte, readOnly bool) (*S
 }
 
 func verifyMySQL(ctx context.Context, db *sql.DB) error {
-	var version, zone, sqlMode string
-	if err := db.QueryRowContext(ctx, "SELECT VERSION(), @@session.time_zone, @@session.sql_mode").Scan(&version, &zone, &sqlMode); err != nil {
+	var version, zone, sqlMode, charset string
+	if err := db.QueryRowContext(ctx, "SELECT VERSION(), @@session.time_zone, @@session.sql_mode, @@character_set_database").Scan(&version, &zone, &sqlMode, &charset); err != nil {
 		return fmt.Errorf("连接 MySQL 失败: %w", err)
 	}
 	if err := checkMySQLVersion(version); err != nil {
@@ -123,6 +129,9 @@ func verifyMySQL(ctx context.Context, db *sql.DB) error {
 	upper := strings.ToUpper(sqlMode)
 	if !strings.Contains(upper, "STRICT_ALL_TABLES") && !strings.Contains(upper, "STRICT_TRANS_TABLES") {
 		return fmt.Errorf("MySQL 会话未启用严格 SQL 模式，实际为 %q", sqlMode)
+	}
+	if !strings.EqualFold(charset, "utf8mb4") {
+		return fmt.Errorf("MySQL 默认数据库字符集必须为 utf8mb4，实际为 %q", charset)
 	}
 	return nil
 }

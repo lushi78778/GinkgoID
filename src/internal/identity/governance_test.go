@@ -167,3 +167,46 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanupExpired_BudgetsAndUnlinkCap(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s := newTestStore(t, d)
+		now := time.Now().Unix()
+		u := registerUser(t, s, testHasher(t), "cleanuser", "clean@example.org", "local", now)
+
+		expiredKey := digestKey("expired-budget")
+		liveKey := digestKey("live-budget")
+		if _, err := s.Exec(ctx, "INSERT INTO security_budgets(bucket,key_digest,window_start,window_end,count) VALUES('test',?,?,?,1)", expiredKey[:], now-200, now-10); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Exec(ctx, "INSERT INTO security_budgets(bucket,key_digest,window_start,window_end,count) VALUES('test',?,?,?,1)", liveKey[:], now-10, now+200); err != nil {
+			t.Fatal(err)
+		}
+		var bindingID []byte
+		if err := s.QueryRow(ctx, "SELECT binding_id FROM user_emails WHERE user_id=?", u.ID).Scan(&bindingID); err != nil {
+			t.Fatal(err)
+		}
+		ev := digestKey("stuck-unlink")
+		if _, err := s.Exec(ctx, "INSERT INTO unlink_notices(event_id,binding_id,provider,available_at,attempts) VALUES(?,?,'github',?,?)", ev[:], bindingID, now-10, maxUnlinkNoticeAttempts); err != nil {
+			t.Fatal(err)
+		}
+		sent, err := DeliverUnlinkNotice(ctx, s, func(context.Context, mailer.Message) error {
+			t.Fatal("超过重试上限的通知不应再投递")
+			return nil
+		}, now)
+		if err != nil || sent {
+			t.Fatalf("超限通知应被跳过: sent=%v err=%v", sent, err)
+		}
+		if _, err := CleanupExpired(ctx, s, now, 64); err != nil {
+			t.Fatal(err)
+		}
+		var budgets, notices int
+		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM security_budgets WHERE bucket='test'").Scan(&budgets); err != nil || budgets != 1 {
+			t.Fatalf("应仅保留未过期预算，实际 %d err=%v", budgets, err)
+		}
+		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM unlink_notices").Scan(&notices); err != nil || notices != 0 {
+			t.Fatalf("超限解绑通知应被清理，实际 %d err=%v", notices, err)
+		}
+	})
+}

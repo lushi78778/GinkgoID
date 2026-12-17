@@ -163,10 +163,10 @@ func TestExternalSignup(t *testing.T) {
 		if n, err := CleanupExpired(ctx, st, now+599, 1); err != nil || n != 0 {
 			t.Fatal(n, err)
 		}
-		if n, err := CleanupExpired(ctx, st, now+600, 1); err != nil || n != 2 {
+		if n, err := CleanupExpired(ctx, st, now+600, 1); err != nil || n != 3 {
 			t.Fatal(n, err)
 		}
-		if n, err := CleanupExpired(ctx, st, now+600, 256); err != nil || n != 3 {
+		if n, err := CleanupExpired(ctx, st, now+600, 256); err != nil || n != 4 {
 			t.Fatal(n, err)
 		}
 	})

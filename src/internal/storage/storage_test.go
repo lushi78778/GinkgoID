@@ -74,6 +74,8 @@ func TestOpen_MySQLRejectsInsecureDSN(t *testing.T) {
 		"禁用明文TLS":   "u:p@tcp(127.0.0.1:3306)/db?tls=false",
 		"跳过证书校验":    "u:p@tcp(127.0.0.1:3306)/db?tls=skip-verify",
 		"允许降级明文":    "u:p@tcp(127.0.0.1:3306)/db?tls=preferred",
+		"允许本地任意文件":  "u:p@tcp(127.0.0.1:3306)/db?allowAllFiles=true",
+		"允许回退明文连接":  "u:p@tcp(127.0.0.1:3306)/db?allowFallbackToPlaintext=true",
 		"多语句":       "u:p@tcp(127.0.0.1:3306)/db?multiStatements=true",
 		"参数插值":      "u:p@tcp(127.0.0.1:3306)/db?interpolateParams=true",
 		"客户端上报匹配行数": "u:p@tcp(127.0.0.1:3306)/db?clientFoundRows=true",

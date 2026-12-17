@@ -9,6 +9,8 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
+const maxUnlinkNoticeAttempts = 24
+
 // DeliverUnlinkNotice 每次抢占一条到期通知。发送失败或进程中断后按退避期限重试。
 // SMTP 已接收而删除未提交时可能重复投递，邮件不含凭据或一次性链接。
 func DeliverUnlinkNotice(ctx context.Context, st *storage.Store, send SendMail, now int64) (bool, error) {
@@ -17,7 +19,7 @@ func DeliverUnlinkNotice(ctx context.Context, st *storage.Store, send SendMail, 
 	}
 	var id []byte
 	var attempts int
-	err := st.QueryRow(ctx, "SELECT event_id,attempts FROM unlink_notices WHERE available_at<=? ORDER BY available_at,event_id LIMIT 1", now).Scan(&id, &attempts)
+	err := st.QueryRow(ctx, "SELECT event_id,attempts FROM unlink_notices WHERE available_at<=? AND attempts<? ORDER BY available_at,event_id LIMIT 1", now, maxUnlinkNoticeAttempts).Scan(&id, &attempts)
 	if storage.IsNoRows(err) {
 		return false, nil
 	}
@@ -59,7 +61,7 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 	var total int64
 	for _, target := range []struct{ table, key string }{
 		{"privacy_outbox", "event_id"}, {"op_grants", "grant_hash"}, {"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
-		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"},
+		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"}, {"bootstrap_tokens", "token_hash"}, {"authorization_codes", "digest"},
 	} {
 		rows, err := st.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE expires_at<=? ORDER BY expires_at,%s LIMIT ?", target.key, target.table, target.key), now, limit)
 		if err != nil {
@@ -85,6 +87,74 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
 		res, err := st.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE expires_at<=? AND %s IN (%s)", target.table, target.key, placeholders), args...)
+		if err != nil {
+			return total, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	// 清理已过期的持久化安全预算窗口，避免表无限增长。
+	type budgetKey struct {
+		bucket string
+		digest []byte
+		start  int64
+	}
+	brows, err := st.Query(ctx, "SELECT bucket,key_digest,window_start FROM security_budgets WHERE window_end<=? ORDER BY window_end,bucket,key_digest,window_start LIMIT ?", now, limit)
+	if err != nil {
+		return total, err
+	}
+	var budgets []budgetKey
+	for brows.Next() {
+		var k budgetKey
+		if err := brows.Scan(&k.bucket, &k.digest, &k.start); err != nil {
+			brows.Close()
+			return total, storage.Classify(err)
+		}
+		budgets = append(budgets, k)
+	}
+	if err := brows.Close(); err != nil {
+		return total, storage.Classify(err)
+	}
+	if err := brows.Err(); err != nil {
+		return total, storage.Classify(err)
+	}
+	for _, k := range budgets {
+		res, err := st.Exec(ctx, "DELETE FROM security_budgets WHERE window_end<=? AND bucket=? AND key_digest=? AND window_start=?", now, k.bucket, k.digest, k.start)
+		if err != nil {
+			return total, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	// 清理已耗尽重试上限的不可达解绑通知。
+	urows, err := st.Query(ctx, "SELECT event_id FROM unlink_notices WHERE attempts>=? ORDER BY available_at,event_id LIMIT ?", maxUnlinkNoticeAttempts, limit)
+	if err != nil {
+		return total, err
+	}
+	uargs := []any{maxUnlinkNoticeAttempts}
+	for urows.Next() {
+		var key []byte
+		if err := urows.Scan(&key); err != nil {
+			urows.Close()
+			return total, storage.Classify(err)
+		}
+		uargs = append(uargs, key)
+	}
+	if err := urows.Close(); err != nil {
+		return total, storage.Classify(err)
+	}
+	if err := urows.Err(); err != nil {
+		return total, storage.Classify(err)
+	}
+	if len(uargs) > 1 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uargs)-1), ",")
+		res, err := st.Exec(ctx, fmt.Sprintf("DELETE FROM unlink_notices WHERE attempts>=? AND event_id IN (%s)", placeholders), uargs...)
 		if err != nil {
 			return total, err
 		}

@@ -337,6 +337,7 @@ func (s *Store) InvalidateAllCredentials(ctx context.Context, now int64) error {
 		{`DELETE FROM authorization_requests`, nil},
 		{`DELETE FROM email_challenges`, nil},
 		{`DELETE FROM login_challenges`, nil},
+		{`DELETE FROM closure_codes`, nil},
 		{`DELETE FROM consents`, nil},
 	}
 	for _, st := range stmts {
