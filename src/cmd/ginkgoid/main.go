@@ -97,6 +97,8 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 		return runInit(ctx, args[1:], lookup, stdout)
 	case "migrate":
 		return runMigrate(ctx, args[1:], lookup, stdout)
+	case "backup", "recover", "mfa-rotate":
+		return runOffline(ctx, args, lookup, stdout)
 	case "doctor":
 		return runDoctor(ctx, args[1:], lookup, stdout)
 	default:

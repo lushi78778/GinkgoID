@@ -82,6 +82,16 @@ func loadStatus(ctx context.Context, st *storage.Store, userID int64) (Status, e
 
 // setStatus 在事务内按状态机迁移账号状态并抬高安全版本。条件更新失败说明并发状态变化。
 func setStatus(ctx context.Context, tx *storage.Store, userID int64, current, next Status) error {
+	if current == StatusDisabled && next == StatusActive {
+		var high int64
+		err := tx.QueryRow(ctx, "SELECT detail FROM offline_guards WHERE purpose='hold'").Scan(&high)
+		if err != nil && !storage.IsNoRows(err) {
+			return err
+		}
+		if userID <= high {
+			return ErrForbidden
+		}
+	}
 	if !current.CanTransitionTo(next) {
 		return ErrInvalidState
 	}

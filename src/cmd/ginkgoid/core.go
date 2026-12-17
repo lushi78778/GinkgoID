@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
@@ -63,6 +64,10 @@ func coreProbe(st *coreRuntime) http.Handler {
 	return mux
 }
 func runCore(parent context.Context, lookup func(string) (string, bool)) error {
+	return serveCore(parent, lookup, "")
+}
+
+func serveCore(parent context.Context, lookup func(string) (string, bool), review string) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	jobs, err := loadCoreJobs(lookup)
@@ -74,6 +79,9 @@ func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 		return err
 	}
 	defer closeRuntime()
+	if err := identity.CheckOfflineState(ctx, st.Store, offlineKey(lookup, "GINKGOID_MFA_KEY_B64"), review); err != nil {
+		return err
+	}
 	addr, _ := lookup("GINKGOID_LISTEN_ADDR")
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
@@ -82,6 +90,20 @@ func runCore(parent context.Context, lookup func(string) (string, bool)) error {
 	handler, err := coreHandler(ctx, st, jobs, lookup)
 	if err != nil {
 		return err
+	}
+	if review != "" {
+		// 核对模式不启动后台任务，不暴露协议、注册、管理接口和就绪探针。
+		addr = "127.0.0.1:18087"
+		jobs.enabled = false
+		app := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/setup", "/setup/send", "/enroll", "/activate", "/login", "/identify", "/verify", "/account", "/logout", "/static/app.css", "/static/logo.png", "/static/passkeys.js", "/terms", "/privacy":
+				app.ServeHTTP(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		})
 	}
 	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan error, 1)
