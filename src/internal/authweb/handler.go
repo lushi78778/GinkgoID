@@ -51,6 +51,8 @@ type handler struct {
 }
 
 type page struct {
+	Receipt, Deadline string
+	ExportAllowed     bool
 	managementPage
 	Profile, Offline                      bool
 	Scope, Hint, ReturnURI, State         string
@@ -292,6 +294,8 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	ctx, now := r.Context(), time.Now().Unix()
 	path := r.URL.Path
 	switch path {
+	case "/account/privacy", "/account/close", "/account/download", "/admin/download", "/closure", "/closure/cancel":
+		return a.privacy(w, r, p, identity.Operator{Token: token, Browser: browser})
 	case "/developer", "/admin/apps", "/admin/users":
 		return a.management(w, r, p, identity.Operator{Token: token, Browser: browser})
 	}

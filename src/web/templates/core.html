@@ -14,7 +14,7 @@
 {{if .Message}}<p role="alert" class="error-box">{{.Message}}</p>{{end}}
 {{if .Path}}{{template "management" .}}
 {{else if eq .Screen "login"}}
-<h1 class="page-title">登录 GinkgoID</h1>
+<h1 class="page-title">登录 GinkgoID</h1><a href="/closure">核对或撤销注销</a>
 <form action="/identify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">{{template "username"}}
 <button type="submit" class="btn btn-primary">下一步</button></form>
 {{template "passkey" .}}
@@ -54,13 +54,36 @@
 <input type="hidden" name="id_token_hint" value="{{.Hint}}"><input type="hidden" name="post_logout_redirect_uri" value="{{.ReturnURI}}"><input type="hidden" name="state" value="{{.State}}">
 <button name="confirm" value="yes" class="btn btn-primary">确认退出</button></form>
 <a class="link" href="/account">取消退出</a>
+{{else if eq .Screen "privacy"}}
+<h1 class="page-title">个人数据与注销</h1>
+<p>操作需要五分钟内的强认证。请使用通行密钥或动态码完成登录。</p>
+{{if .ExportAllowed}}<form action="/account/download" method="post" class="panel">
+<input type="hidden" name="csrf" value="{{call .CSRF "/account/download"}}">
+<p>ZIP 包含账号、绑定方式摘要、协议接受记录、接入申请、授权与隐私活动。请妥善保存。</p>
+<button class="btn btn-secondary">下载个人数据</button></form>{{end}}
+{{if .Receipt}}<details class="panel"><summary>申请注销账号</summary>
+<p>可跳过下载。请先删除应用并撤回待审申请。提交后立即退出，普通登录和授权停止。15 天内可以撤销，到期后将清除绑定、认证材料、申请和授权，账号匿名化。旧备份可能保留历史。</p>
+<p>请私下保存撤销票据，持有者可撤销申请。请勿发送给他人。</p><textarea readonly aria-label="撤销票据" data-sensitive>{{.Receipt}}</textarea>
+<form action="/account/close" method="post"><input type="hidden" name="csrf" value="{{call .CSRF "/account/close"}}">
+<label><input type="checkbox" name="confirm" required> 已保存票据，确认申请注销</label><button class="btn btn-secondary">进入注销冷静期</button></form></details>
+{{else if .Admin}}<p>管理员须先交接权限。</p>{{end}}
+<a href="/account">返回账号</a>
+{{else if eq .Screen "closure"}}
+<h1 class="page-title">注销进度</h1>
+{{if .Deadline}}<p>撤销截止时间 <time>{{.Deadline}}</time>（UTC）。撤销后请重新登录，原授权不会恢复。</p>
+<form method="post" action="/closure/cancel"><input type="hidden" name="csrf" value="{{call .CSRF "/closure/cancel"}}">
+<input type="hidden" name="ticket" value="{{.Receipt}}">
+<label><input type="checkbox" required name="confirm"> 确认保留账号</label><button class="btn btn-primary">撤销注销</button></form>{{end}}
+<form method="post" action="/closure"><input type="hidden" name="csrf" value="{{call .CSRF "/closure"}}">
+<label class="field">撤销票据<input type="password" autocomplete="off" name="ticket" required></label><button class="btn btn-secondary">核对期限</button></form>
+<a href="/login">返回登录</a>
 {{else if eq .Screen "account"}}
 {{range .Applications}}<form method="post" action="/account/withdraw" class="panel space-y-4">
 <input type="hidden" name="csrf" value="{{call $.CSRF "/account/withdraw"}}"><input type="hidden" name="client_id" value="{{.}}">
 <label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
 <button class="btn btn-secondary">撤回授权</button></form>{{end}}
 <h1 class="page-title">我的账号</h1><p>{{.Name}}</p>{{if .Restricted}}<p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>{{else}}
-{{if .Portal}}<a class="link" href="/developer">开发者门户</a>{{end}}
+<a class="link" href="/account/privacy">个人数据与注销</a> {{if .Portal}}<a class="link" href="/developer">开发者门户</a>{{end}}
 {{if .TransferAction}}<a class="link" href="/admin/apps">接入审核与客户端管理</a> · <a class="link" href="/admin/users">账号管理</a>{{end}}
 <p class="muted">主体标识 <code>{{.Subject}}</code></p>
 <div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>

@@ -44,6 +44,7 @@ function otp(secret) {
   await page.check('[name=terms]');await page.check('[name=privacy]');await fits();
   await click('完成注册');await wait('/login');await login();await wait('/account');
   await page.goto(origin+'/login');await wait('/account');await fits();
+  await click('退出当前浏览器');await wait('/login');await login();await wait('/account');
   await click('添加通行密钥');await click('在设备上创建通行密钥');await wait('/login');
   await click('使用通行密钥登录');await wait('/account');
   console.log('Chromium: register, password, account redirect, WebAuthn OK');
@@ -71,7 +72,28 @@ function otp(secret) {
   while(Math.floor(Date.now()/30000)<=step)await page.waitForTimeout(500);
   await fill('code',otp(secret));await click('验证并登录');await wait('/account');
   await page.setViewportSize({width:1280,height:800});await fits();
-  await click('退出当前浏览器');await wait('/login');
+  await page.goto(origin+'/account/privacy');
+  const download = async (name,file)=>{
+    const [item]=await Promise.all([page.waitForEvent('download'),click(name)]);
+    assert.equal(item.suggestedFilename(),file);
+    assert.equal(await item.failure(),null);
+    await item.delete();
+  };
+  await download('下载个人数据','account.zip');
+  await page.getByText('申请注销账号',{exact:true}).click();
+  const receipt=await page.getByLabel('撤销票据').inputValue();
+  await page.check('form[action="/account/close"] [name=confirm]');
+  await click('进入注销冷静期');await wait('/closure');
+  await page.locator('time').waitFor();
+  await page.goto(origin+'/account');await wait('/login');
+  const otherPage=await browser.newPage({ignoreHTTPSErrors:true});
+  await otherPage.goto(origin+'/closure');
+  await otherPage.fill('[name=ticket]',receipt);
+  await otherPage.getByRole('button',{name:'核对期限'}).click();
+  await otherPage.check('[name=confirm]');
+  await otherPage.getByRole('button',{name:'撤销注销'}).click();
+  await otherPage.waitForURL(origin+'/login');await otherPage.close();
+  console.log('Chromium: ZIP download, closure isolation, separate browser cancellation OK');
   await page.goto(origin+'/account');await wait('/login');
   await login();await wait('/verify');
   await page.getByRole('link',{name:'无法使用验证器？使用恢复码'}).click();
@@ -163,6 +185,8 @@ function otp(secret) {
   await page.reload();await act(page,'恢复应用');
   await page.goto(origin+'/admin/users');
   await page.getByText(subject,{exact:true}).waitFor();
+  await page.check('form[action="/admin/download"] [name=confirm]');
+  await download('下载账号清单','users.csv');
   await page.goto(origin+'/account');
   console.log('Chromium: application revision, review, prefetch, claim, rotation, pause and account list OK');
   await page.getByText('交接管理员权限',{exact:true}).click();

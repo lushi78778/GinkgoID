@@ -19,6 +19,7 @@
 <code data-sensitive>{{.Secret}}</code><p><a class="link" href="/developer">返回开发者门户</a></p>
 {{else if eq .Screen "users"}}
 <h1 class="page-title">账号管理</h1><p>管理操作需要五分钟内的强认证。账号策略变更后需重新登录。</p>
+<form method="post" action="/admin/download"><input type="hidden" name="csrf" value="{{call .CSRF "/admin/download"}}"><label><input type="checkbox" name="confirm" required> 确认导出用户名、状态和创建时间</label><button class="btn btn-secondary">下载账号清单</button></form>
 {{range .Users}}
 <section class="panel space-y-4">
 <h2>{{.Name}} {{if .Admin}}· 管理员{{end}}</h2>
