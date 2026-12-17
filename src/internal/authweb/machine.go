@@ -62,7 +62,8 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		o := a.origin
 		respond(w, 200, map[string]any{
 			"issuer": o, "jwks_uri": o + "/jwks.json", "authorization_endpoint": o + "/authorize", "token_endpoint": o + "/token", "userinfo_endpoint": o + "/userinfo", "revocation_endpoint": o + "/revoke", "introspection_endpoint": o + "/introspect", "end_session_endpoint": o + "/end-session",
-			"response_types_supported": []string{"code"}, "response_modes_supported": []string{"query"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{"openid", "profile", "offline_access"}, "token_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "revocation_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "introspection_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "request_uri_parameter_supported": false,
+			"authorization_response_iss_parameter_supported": true,
+			"response_types_supported":                       []string{"code"}, "response_modes_supported": []string{"query"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{"openid", "profile", "offline_access"}, "token_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "revocation_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "introspection_endpoint_auth_methods_supported": []string{"client_secret_basic"}, "request_uri_parameter_supported": false,
 		})
 		return
 	}

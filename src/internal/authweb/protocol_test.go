@@ -81,8 +81,9 @@ func TestProtocol(t *testing.T) {
 			}
 			return body
 		}
-		if machine("/.well-known/openid-configuration", "", nil, 200)["issuer"] != origin {
-			t.Fatal("issuer")
+		metadata := machine("/.well-known/openid-configuration", "", nil, 200)
+		if metadata["issuer"] != origin || metadata["authorization_response_iss_parameter_supported"] != true {
+			t.Fatal("Discovery 未声明正确的授权回调签发方")
 		}
 		if len(machine("/jwks.json", "", nil, 200)["keys"].([]any)) != 2 {
 			t.Fatal("公钥重叠")
@@ -98,9 +99,19 @@ func TestProtocol(t *testing.T) {
 		}
 		q.Set("redirect_uri", redirectURI)
 		q.Set("prompt", "none")
-		if !strings.Contains(req(authorize(), "", "", "", 303).Header().Get("Location"), "consent_required") {
-			t.Fatal("静默同意")
+		checkErrorResponse := func(w *httptest.ResponseRecorder, code string) {
+			t.Helper()
+			location, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := location.Query()
+			location.RawQuery = ""
+			if location.String() != redirectURI || params.Get("error") != code || params.Get("state") != "original" || len(params["iss"]) != 1 || params.Get("iss") != origin {
+				t.Fatal("授权错误回调未返回正确的地址、错误码、state 或 issuer")
+			}
 		}
+		checkErrorResponse(req(authorize(), "", "", "", 303), "consent_required")
 		q.Del("prompt")
 		q.Set("max_age", "0")
 		if req(authorize(), "", "", "", 303).Header().Get("Location") != "/reauth" || jar[sessionCookie] == nil || jar[sessionCookie].Value != token {
@@ -109,12 +120,9 @@ func TestProtocol(t *testing.T) {
 		get("/reauth", 200)
 		get("/resume", 400)
 		get("/account", 200)
-		const expired = redirectURI + "?error=login_required&state=original"
 		q.Set("max_age", "1")
 		q.Set("prompt", "none")
-		if req(authorize(), "", "", "", 303).Header().Get("Location") != expired {
-			t.Fatal("过期会话的静默授权必须返回 login_required")
-		}
+		checkErrorResponse(req(authorize(), "", "", "", 303), "login_required")
 		q.Del("prompt")
 		beginReauth := func() {
 			t.Helper()
@@ -146,9 +154,7 @@ func TestProtocol(t *testing.T) {
 			}
 		}
 		beginReauth()
-		if req("/resume", "", "", "", 303).Header().Get("Location") != expired {
-			t.Fatal("回调仍有效时，续接到期授权应返回 login_required")
-		}
+		checkErrorResponse(req("/resume", "", "", "", 303), "login_required")
 		q.Del("max_age")
 		consent := func() string {
 			t.Helper()
@@ -171,14 +177,15 @@ func TestProtocol(t *testing.T) {
 			} else {
 				w = post(page, "/consent", url.Values{"decision": {"allow"}}, 303)
 			}
-			if jar[flowOP] != nil || w.Header().Get("Location") != redirectURI+"?error=access_denied&state=original" {
+			if jar[flowOP] != nil {
 				t.Fatal("策略拒绝未结束流程")
 			}
+			checkErrorResponse(w, "access_denied")
 			change("all")
 		}
 		w := post(consent(), "/consent", url.Values{"decision": {"allow"}}, 303)
 		u, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || u.Query().Get("state") != "original" {
+		if err != nil || u.Query().Get("state") != "original" || len(u.Query()["iss"]) != 1 || u.Query().Get("iss") != origin {
 			t.Fatal("回调")
 		}
 		data := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirectURI}, "code": {u.Query().Get("code")}, "code_verifier": {verifier}}

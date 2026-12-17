@@ -27,15 +27,22 @@ type pendingOP struct {
 	Previous string
 }
 
-func callbackOP(w http.ResponseWriter, r *http.Request, uri, state, key, value string) {
+func opCallbackURI(uri, state string) *url.URL {
 	u, _ := url.Parse(uri)
-	q := u.Query()
 	if state != "" {
+		q := u.Query()
 		q.Set("state", state)
+		u.RawQuery = q.Encode()
 	}
-	if key != "" {
-		q.Set(key, value)
-	}
+	return u
+}
+
+// 授权成功和失败都返回 Discovery 的 issuer。退出回调沿用独立协议。
+func (a *handler) authorizationResponse(w http.ResponseWriter, r *http.Request, uri, state, key, value string) {
+	u := opCallbackURI(uri, state)
+	q := u.Query()
+	q.Set(key, value)
+	q.Set("iss", a.origin)
 	u.RawQuery = q.Encode()
 	redirect(w, r, u.String())
 }
@@ -73,7 +80,10 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 		if len(state) > 512 || !safeOP(state) {
 			return identity.ErrInvalidInput
 		}
-		reject := func(reason string) error { callbackOP(w, r, c.Redirect, state, "error", reason); return nil }
+		reject := func(reason string) error {
+			a.authorizationResponse(w, r, c.Redirect, state, "error", reason)
+			return nil
+		}
 		if q.Get("response_type") != "code" {
 			return reject("unsupported_response_type")
 		}
@@ -137,7 +147,7 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 		if c.Redirect != request.Redirect {
 			return provider.ErrGrant
 		}
-		callbackOP(w, r, c.Redirect, request.State, "error", "login_required")
+		a.authorizationResponse(w, r, c.Redirect, request.State, "error", "login_required")
 		return nil
 	}
 	if err != nil {
@@ -175,9 +185,9 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b pro
 	}
 	put(w, flowOP, "", -1)
 	if result.Denied {
-		callbackOP(w, r, result.Redirect, result.State, "error", "access_denied")
+		a.authorizationResponse(w, r, result.Redirect, result.State, "error", "access_denied")
 	} else {
-		callbackOP(w, r, result.Redirect, result.State, "code", result.Code)
+		a.authorizationResponse(w, r, result.Redirect, result.State, "code", result.Code)
 	}
 	return nil
 }
@@ -220,7 +230,7 @@ func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b 
 	if uri == "" {
 		redirect(w, r, "/login")
 	} else {
-		callbackOP(w, r, uri, state, "", "")
+		redirect(w, r, opCallbackURI(uri, state).String())
 	}
 	return nil
 }

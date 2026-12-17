@@ -42,6 +42,7 @@ let stage='启动';
    stage='同意回调';
    await page.getByRole('button',{name:allow?'同意授权':'拒绝授权'}).click();
    const params=await callback('/cb',state);
+   assert.deepEqual(params.getAll('iss'),[op]);
    if(!allow){assert.equal(params.get('error'),'access_denied');return;}
    stage='换码';
    const response=await api.post(op+'/token',{maxRedirects:0,headers:{Authorization:'Basic '+Buffer.from('alpha:'+secret).toString('base64')},form:{grant_type:'authorization_code',code:params.get('code'),redirect_uri:rp+'/cb',code_verifier:verifier}});
@@ -69,7 +70,7 @@ let stage='启动';
   await nav(op+'/end-session?'+new URLSearchParams({state:'bye',id_token_hint:first.id_token,post_logout_redirect_uri:rp+'/logout'}));
   assert.equal(await status(first),200);
   await page.getByRole('button',{name:'确认退出'}).click();
-  await callback('/logout','bye');
+  assert.equal((await callback('/logout','bye')).has('iss'),false);
   stage='退出隔离';
   assert.equal(await status(first),401);
   assert.equal(await status(next),401);
