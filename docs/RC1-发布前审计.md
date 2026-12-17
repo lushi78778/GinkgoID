@@ -25,7 +25,7 @@
 | GV03 | `TestRecoveryAndRekey` 与 `TestOfflineCommands` 核对恢复隔离、历史账号冻结、新管理员复核与确认备份。新增真实本地 HTTPS 反代回归，验证复核页面可访问、公开端点关闭。 |
 | GV04 | `TestRecoveryAndRekey`、`TestSigningRetirement` 与跨站 Chromium 核对混合密钥阻断、续跑、旧快照及公钥重叠。 |
 | UI01 | 隔离 Chromium 在 390×844、1280×844 两种视口运行账号、授权与管理流程。公网从新浏览器上下文核对 HTTPS、键盘导航、规则页面与 OIDC 元数据。 |
-| OPS01 | 候选版在 LinuxKit 容器复核非 root、断连、恢复和退出。原生 Ubuntu 上的慢盘演练沿用 [beta.3 验收证据](https://github.com/lushi78778/GinkgoID/actions/runs/49990431690)。 |
+| OPS01 | 候选版在 LinuxKit 容器复核非 root、断连、恢复和退出。RC1 标签在原生 Ubuntu 上重新通过双库部署、MySQL 断连和 SQLite 慢盘恢复。[RC1 Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791) |
 | OPS02 | 真实 Nginx HTTPS 参考配置覆盖九类路径、三种 Accept 和 429 的响应头。 |
 
 ## 复审整改
@@ -47,12 +47,20 @@
   - 换版演练镜像 ID 为 `sha256:fc63e339f49ced7962e672b0ca874c77353183850fc8335caedab9fa919dbaf2`。
 - Go 1.26.12 下通过源码格式、文档生成一致性、`go vet` 和 `govulncheck`。复测未发现已知漏洞。
 
+### RC1 标签与现网验收
+
+远端 `main` 和 `v2.0.0-rc.1` 在该轮均指向 `ab42981`。主分支、标签竞态测试、依赖扫描与原生 Ubuntu 验收均通过。慢盘用例测得块写 1523 毫秒，就绪探针返回 503，存活探针继续返回 200。解除延迟后原实例恢复就绪，SQLite 完整性检查通过。[主分支 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997119580) · [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997120053) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791)
+
+升级前已将 SQLite 数据目录、配置和容器编排留档并校验。部署沿用结构 13、原实例与密钥，签名公钥一致。升级后公网两种 Chromium 视口均显示 RC1，登录页、匿名回跳、规则页、健康探针及 Discovery、JWKS 正常。正式版准备时再次复核 RC1 健康和备份校验和。[线上登录页](https://sso.xray.top/login)
+
+线上 SMTP 接收了带独立验收编号的测试邮件，收件人确认已收到。同机隔离实例使用合成账号与客户端，通过真实 Chromium 执行注册、密码登录、授权同意和 RP 退出，验证 PKCE 换码、ID Token 签名、UserInfo 和旧访问令牌失效。线上测试信与隔离注册验证码分别记录。隔离实例与临时数据已清理。
+
 ### 公网复查
 
 公网检查只读取部署中的页面和协议元数据。保留浏览器的默认 TLS 校验，且用新浏览器上下文分开测试两种视口。
 
 ```sh
-node test/ops/public-browser.cjs https://sso.xray.top v2.0.0-beta.3
+node test/ops/public-browser.cjs https://sso.xray.top v2.0.0-rc.1
 ```
 
-浏览器环境和测试数据库配置见[验收手册](验收手册.md)。构建物依赖由 [go.mod](../go.mod) 与 [go.sum](../go.sum) 固定，使用 `go list -m all` 复现模块清单。生产实际邮件投递、真实第三方账户接入、实体认证器和真实账号恢复仍需各自的运行证据。公开启用前由运营者核实并填写规则页展示字段。本轮发行候选版只用于试运行。
+浏览器环境和测试数据库配置见[验收手册](验收手册.md)。如部署已更新，将命令中的版本换成该站点的实际发布标签。构建依赖由 [go.mod](../go.mod) 与 [go.sum](../go.sum) 固定，使用 `go list -m all` 复现模块清单。实际第三方上游、实体认证器以及生产账号或数据恢复仍需各自的现场证据。扩大公开使用范围前由运营者核实规则页公开信息。
