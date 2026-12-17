@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -34,13 +35,20 @@ func runTestChromiumViewport(t *testing.T, width string) {
 	}
 	storagetest.EachDriver(t, runChromium)
 }
+
+// Go 测试从包目录启动，把 Chromium 脚本与发布用的网页资源分开存放。
+func chromiumCommand(ctx context.Context, script string, args ...string) *exec.Cmd {
+	path := filepath.Join("..", "..", "..", "test", "browser", script)
+	return exec.CommandContext(ctx, "node", append([]string{path}, args...)...)
+}
+
 func runChromium(t *testing.T, d storage.Driver) {
 	srv := httptest.NewUnstartedServer(nil)
 	defer srv.Close()
 	origin := "https://localhost:" + strings.Split(srv.Listener.Addr().String(), ":")[1]
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/browser.cjs", origin)
+	cmd := chromiumCommand(ctx, "browser.cjs", origin)
 	pipe, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

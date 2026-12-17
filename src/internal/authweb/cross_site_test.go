@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -86,7 +85,7 @@ func runTestCrossSiteViewport(t *testing.T, width string) {
 		})
 		op.StartTLS()
 		input, _ := json.Marshal([]string{origin, rp.URL, token, browser, secret + "alpha", second, other})
-		cmd := exec.CommandContext(ctx, "node", "testdata/cross_site.cjs")
+		cmd := chromiumCommand(ctx, "cross_site.cjs")
 		cmd.Stdin = bytes.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
