@@ -106,14 +106,15 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 			}
 		})
 	}
-	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second}
+	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	done := make(chan error, 2)
+	var metrics *http.Server
 	if addr, _ := lookup("GINKGOID_METRICS_ADDR"); addr != "" && review == "" {
-		l, metrics, err := st.metrics(addr)
+		l, msrv, err := st.metrics(addr)
 		if err != nil {
 			return err
 		}
-		defer metrics.Close()
+		metrics = msrv
 		go func() { done <- metrics.Serve(l) }()
 	}
 	go func() { done <- srv.ListenAndServe() }()
@@ -135,7 +136,11 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 	stop()
 	timeout, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return errors.Join(cause, srv.Shutdown(timeout))
+	var metricsErr error
+	if metrics != nil {
+		metricsErr = metrics.Shutdown(timeout)
+	}
+	return errors.Join(cause, srv.Shutdown(timeout), metricsErr)
 }
 
 func watchInstanceLock(ctx context.Context, rt *coreRuntime) error {

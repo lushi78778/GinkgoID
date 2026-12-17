@@ -126,5 +126,5 @@ ginkgoid_notification_errors_total %d
 			fmt.Fprintf(w, "ginkgoid_privacy_outbox_due %d\n", due)
 		}
 	})
-	return l, &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second}, nil
+	return l, &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}, nil
 }

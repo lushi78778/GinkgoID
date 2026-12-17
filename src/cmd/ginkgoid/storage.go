@@ -262,5 +262,5 @@ func shortInstanceID(id []byte) string {
 	if len(id) == 0 {
 		return "未登记"
 	}
-	return hex.EncodeToString(id[:8])
+	return hex.EncodeToString(id[:min(len(id), 8)])
 }

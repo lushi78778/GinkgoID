@@ -144,7 +144,9 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Cache-Control", "no-store")
 	// 表单 POST 需要保留同源 Origin，跨站导航不发送引用地址。
 	hdr.Set("Referrer-Policy", "same-origin")
+	hdr.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
 	callback := r.Method == "GET" && (r.URL.Path == "/auth/github/callback" || r.URL.Path == "/auth/gitee/callback")
 	opQuery := false

@@ -174,9 +174,9 @@
 <h1 class="page-title">设置未完成</h1><p>请重新生成密钥和恢复码，丢弃刚才保存的材料。</p>{{template "enroll" .}}
 {{else if eq .Screen "enroll"}}
 <h1 class="page-title">设置动态验证码</h1>
-<p>在验证器中手动添加以下密钥，选择 6 位、每 30 秒更新。</p><code id="secret">{{.Enroll.Secret}}</code>
+<p>在验证器中手动添加以下密钥，选择 6 位、每 30 秒更新。</p><code data-sensitive id="secret">{{.Enroll.Secret}}</code>
 <h2 class="section-title">保存恢复码</h2><p class="muted">仅展示一次，请离线保存。用于确认的那枚恢复码会立即失效。</p>
-<ul class="panel-muted">{{range .Enroll.Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
+<ul class="panel-muted" data-sensitive>{{range .Enroll.Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
 <form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}">
 {{template "otp"}}<label class="field">任意一枚已保存的恢复码<input name="saved" autocomplete="off" required></label>
 <button type="submit" class="btn btn-primary">确认启用并重新登录</button></form>

@@ -1,6 +1,6 @@
 package architecture
 
-// 校验 2.0 路由安全域注册表：每条路由必须声明有效安全域且不重复；
+// 校验 1.x 路由安全域注册表：每条路由必须声明有效安全域且不重复；
 // 路由只能登记在 router.routeTable 中，绕过路由表直接向 ServeMux 注册字面量路径会使 CI 失败。
 
 import (

@@ -63,7 +63,7 @@ func TestLayerImports(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if layer != "dao" && layer != "storage" && (name == "database/sql" || name == "modernc.org/sqlite") {
+			if layer != "dao" && layer != "storage" && (name == "database/sql" || name == "modernc.org/sqlite" || name == "github.com/go-sql-driver/mysql") {
 				t.Errorf("%s 直接依赖数据库 %s", path, name)
 			}
 			if strings.HasPrefix(name, "github.com/yuin/goldmark") {
