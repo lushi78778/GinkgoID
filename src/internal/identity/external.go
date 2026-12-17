@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,7 +221,7 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 	}
 	if in.BindingSession != "" {
 		err = e.st.WithTx(ctx, func(tx *storage.Store) error {
-			return reserveBudget(ctx, tx, "external-password", digestKey(in.BindingSession), 5, 600, e.now())
+			return reserveBudget(ctx, tx, "external-password", digestKey(strconv.FormatInt(id, 10)), 5, 600, e.now())
 		})
 		if err != nil {
 			return LoginResult{}, err

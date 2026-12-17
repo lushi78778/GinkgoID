@@ -63,7 +63,10 @@ func Authenticate(ctx context.Context, s *storage.Store, id, secret string) (Cli
 	return c, nil
 }
 
-type Request struct{ Client, Redirect, Scope, Nonce, State, Challenge string }
+type Request struct {
+	Client, Redirect, Scope, Nonce, State, Challenge string
+	MaxAge                                           *int64 `json:"max_age,omitempty"`
+}
 type Session struct{ Token, Browser string }
 
 func (Session) String() string   { return "<redacted>" }
@@ -75,10 +78,10 @@ type Consent struct {
 	Denied bool
 }
 
-// 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期。
+// 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期，且仅限个人未受限账号。
 const active = `u.status='active' AND u.security_version=g.security_version AND c.status='active'
  AND o.redirect_uri=g.redirect_uri AND (a.client_mode='all' OR EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id))
- AND (g.scope NOT LIKE '%offline_access%' OR o.offline=1)`
+ AND (g.scope NOT LIKE '%offline_access%' OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
 const joins = ` JOIN users u ON u.id=g.user_id JOIN account_policies a ON a.user_id=u.id
  JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id `
 const live = `EXISTS(SELECT 1 FROM login_credentials s WHERE s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version AND s.expires_at>?)`
@@ -100,9 +103,19 @@ func Begin(ctx context.Context, s *storage.Store, r Request, b Session) (string,
 	}
 	now := time.Now().Unix()
 	handle := identity.NewBrowserToken()
-	res, err := s.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at)
+	var (
+		res interface{ RowsAffected() (int64, error) }
+	)
+	if r.MaxAge != nil && *r.MaxAge > 0 {
+		age := *r.MaxAge
+		res, err = s.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at)
+ SELECT ?,?,s.user_id,s.security_version,s.browser_hash,s.token_hash,?,?,?,?,?,s.issued_at,'pending',CASE WHEN s.issued_at+?< ? THEN s.issued_at+? ELSE ? END
+ FROM login_credentials s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.browser_hash=? AND s.purpose='session' AND s.expires_at>? AND s.issued_at+?>=? AND s.security_version=u.security_version AND u.status='active'`, hash(handle), r.Client, r.Redirect, strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, age, now+600, age, now+600, hash(b.Token), hash(b.Browser), now, age, now)
+	} else {
+		res, err = s.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at)
  SELECT ?,?,s.user_id,s.security_version,s.browser_hash,s.token_hash,?,?,?,?,?,s.issued_at,'pending',?
  FROM login_credentials s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.browser_hash=? AND s.purpose='session' AND s.expires_at>? AND s.security_version=u.security_version AND u.status='active'`, hash(handle), r.Client, r.Redirect, strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, now+600, hash(b.Token), hash(b.Browser), now)
+	}
 	if err != nil {
 		return "", err
 	}

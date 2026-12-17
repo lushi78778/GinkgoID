@@ -172,7 +172,9 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 		if a.Owner != p.id || a.Stage != "dns" || a.Revision != in.Revision || a.Deadline <= now || lookup == nil {
 			return "", ErrInvalidState
 		}
-		if err := s.WithTx(ctx, func(tx *storage.Store) error { return reserveBudget(ctx, tx, "portal-dns", p.token, 10, 600, now) }); err != nil {
+		if err := s.WithTx(ctx, func(tx *storage.Store) error {
+			return reserveBudget(ctx, tx, "portal-dns", digestKey(strconv.FormatInt(p.id, 10)), 10, 600, now)
+		}); err != nil {
 			return "", err
 		}
 		check, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -185,8 +187,15 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 	id := in.ID
 	err := o.write(ctx, s, review, review, func(tx *storage.Store, p factorProof, now int64) error {
 		if op == "save" && id == "" {
-			if err := reserveBudget(ctx, tx, "portal-new", p.token, 10, 600, now); err != nil {
+			if err := reserveBudget(ctx, tx, "portal-new", digestKey(strconv.FormatInt(p.id, 10)), 10, 600, now); err != nil {
 				return err
+			}
+			var pending int
+			if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=? AND stage IN ('draft','dns','review')", p.id).Scan(&pending); err != nil {
+				return err
+			}
+			if pending >= 10 {
+				return FieldError("待处理应用数量已达上限")
 			}
 			var raw [16]byte
 			if _, err := rand.Read(raw[:]); err != nil {

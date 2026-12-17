@@ -42,6 +42,9 @@ func callbackOP(w http.ResponseWriter, r *http.Request, uri, state, key, value s
 
 // 未登录时仅保留已校验的授权参数，签名绑定当前浏览器。重认证必须签发不同凭据。
 func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.Session) error {
+	if err := a.admitPage(r); err != nil {
+		return err
+	}
 	now := time.Now().Unix()
 	var request provider.Request
 	if r.URL.Path == "/resume" {
@@ -57,6 +60,20 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return identity.ErrInvalidInput
 		}
 		request = pending.Request
+		if request.MaxAge != nil && *request.MaxAge > 0 {
+			issued, err := provider.AuthTime(r.Context(), a.st, b, now)
+			if err != nil {
+				if errors.Is(err, provider.ErrLogin) {
+					callbackOP(w, r, request.Redirect, request.State, "error", "login_required")
+					return nil
+				}
+				return err
+			}
+			if now-issued > *request.MaxAge {
+				callbackOP(w, r, request.Redirect, request.State, "error", "login_required")
+				return nil
+			}
+		}
 	} else {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || len(r.URL.RawQuery) > 4096 || !fields(q, "response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age") {
@@ -98,6 +115,8 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 				return reject("invalid_request")
 			}
 			age = int64(n)
+			maxAge := age
+			request.MaxAge = &maxAge
 		}
 		issued, err := provider.AuthTime(r.Context(), a.st, b, now)
 		if err != nil && !errors.Is(err, provider.ErrLogin) {
@@ -169,6 +188,9 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b pro
 
 // 退出确认提交时重新校验签名、会话归属和独立白名单，拒绝跨浏览器复用。
 func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b provider.Session) error {
+	if err := a.admitPage(r); err != nil {
+		return err
+	}
 	q := r.PostForm
 	if r.Method == "GET" {
 		var err error

@@ -143,12 +143,45 @@ func TestGrantLifecycle(t *testing.T) {
 		if result, err := Decide(ctx, s, b, begin(a), "allow"); err != nil || !result.Denied || result.Code != "" {
 			t.Fatal("白名单外授权未拒绝", err)
 		}
-		active(issue(other).Access, other, true)
-		pending = begin(other)
+		if result, err := Decide(ctx, s, b, begin(other), "allow"); err != nil || !result.Denied || result.Code != "" {
+			t.Fatal("受限账号离线授权未拒绝", err)
+		}
+		// 受限账号允许对白名单内的客户端进行非离线授权。
+		hNoOffline, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid profile", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rNoOffline, err := Decide(ctx, s, b, hNoOffline, "allow")
+		if err != nil || rNoOffline.Denied || rNoOffline.Code == "" {
+			t.Fatal("白名单内普通授权应成功", err)
+		}
+		tNoOffline, err := Exchange(ctx, s, other, rNoOffline.Code, other.Redirect, verifier)
+		if err != nil || tNoOffline.Refresh != "" {
+			t.Fatal("普通授权不应签发刷新令牌", err)
+		}
+		active(tNoOffline.Access, other, true)
+		// 验证 max_age：超过 max_age 的会话无法发起授权，有效期内授权过期时间受 max_age 约束。
+		if _, err := s.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE token_hash=?", time.Now().Unix()-120, hash(b.Token)); err != nil {
+			t.Fatal(err)
+		}
+		shortAge := int64(30)
+		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &shortAge}, b); !errors.Is(err, ErrLogin) {
+			t.Fatalf("超过 max_age 应返回 ErrLogin，实际 %v", err)
+		}
+		longAge := int64(300)
+		hAged, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &longAge}, b)
+		if err != nil {
+			t.Fatalf("未超过 max_age 应允许发起授权: %v", err)
+		}
+		var authTime, expiresAt int64
+		if err := s.QueryRow(ctx, "SELECT auth_time,expires_at FROM op_grants WHERE grant_hash=?", hash(hAged)).Scan(&authTime, &expiresAt); err != nil || expiresAt > authTime+longAge {
+			t.Fatalf("op_grants.expires_at 应受 max_age 约束: auth=%d exp=%d err=%v", authTime, expiresAt, err)
+		}
+		pending = hAged
 		if _, err := s.Exec(ctx, "UPDATE users SET status='disabled',security_version=security_version+1 WHERE id=1"); err != nil {
 			t.Fatal(err)
 		}
-		active(keep.Access, other, false)
+		active(tNoOffline.Access, other, false)
 		if result, err := Decide(ctx, s, b, pending, "allow"); err != nil || !result.Denied {
 			t.Fatal(err)
 		}

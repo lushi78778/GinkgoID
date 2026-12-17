@@ -50,6 +50,9 @@ func (a *handler) privacy(w http.ResponseWriter, r *http.Request, p *page, o ide
 		put(w, "__Host-gid2-closure", ticket, 15*86400)
 		redirect(w, r, "/closure")
 	case "/closure":
+		if err := a.admitPage(r); err != nil {
+			return err
+		}
 		p.Screen = "closure"
 		key := read(r, "__Host-gid2-closure")
 		if r.Method == "POST" {
@@ -65,6 +68,9 @@ func (a *handler) privacy(w http.ResponseWriter, r *http.Request, p *page, o ide
 		p.Receipt = key
 		p.Deadline = time.Unix(due, 0).UTC().Format(time.RFC3339)
 	case "/closure/cancel":
+		if err := a.admitPage(r); err != nil {
+			return err
+		}
 		if r.Method != "POST" || r.PostForm.Get("confirm") != "on" {
 			return identity.ErrInvalidInput
 		}
