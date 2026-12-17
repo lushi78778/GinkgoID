@@ -160,13 +160,18 @@ func TestGrantLifecycle(t *testing.T) {
 			t.Fatal("普通授权不应签发刷新令牌", err)
 		}
 		active(tNoOffline.Access, other, true)
-		// 验证 max_age：超过 max_age 的会话无法发起授权，有效期内授权过期时间受 max_age 约束。
-		if _, err := s.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE token_hash=?", time.Now().Unix()-120, hash(b.Token)); err != nil {
+		// 验证 max_age：超过或恰好等于 max_age 的会话无法发起授权，有效期内授权过期时间受 max_age 约束。
+		now := time.Now().Unix()
+		if _, err := s.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE token_hash=?", now-120, hash(b.Token)); err != nil {
 			t.Fatal(err)
 		}
 		shortAge := int64(30)
 		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &shortAge}, b); !errors.Is(err, ErrLogin) {
 			t.Fatalf("超过 max_age 应返回 ErrLogin，实际 %v", err)
+		}
+		exactAge := int64(120)
+		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &exactAge}, b); !errors.Is(err, ErrLogin) {
+			t.Fatalf("恰好达到 max_age 边界应返回 ErrLogin，实际 %v", err)
 		}
 		longAge := int64(300)
 		hAged, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &longAge}, b)

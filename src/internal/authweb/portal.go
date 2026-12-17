@@ -69,7 +69,7 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 				}
 				return err
 			}
-			if now-issued > *request.MaxAge {
+			if now-issued >= *request.MaxAge {
 				callbackOP(w, r, request.Redirect, request.State, "error", "login_required")
 				return nil
 			}

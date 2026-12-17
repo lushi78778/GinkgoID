@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/authweb"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
@@ -62,9 +63,14 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 		return nil, err
 	}
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if rt.lock.Check(r.Context()) != nil {
-			http.Error(w, "服务不可用", 503)
-			return
+		if !strings.HasPrefix(r.URL.Path, "/static/") && r.URL.Path != "/jwks.json" && r.URL.Path != "/.well-known/openid-configuration" {
+			checkCtx, cancel := context.WithTimeout(r.Context(), time.Second)
+			err := rt.lock.CheckFresh(checkCtx, 500*time.Millisecond)
+			cancel()
+			if err != nil {
+				http.Error(w, "服务不可用", 503)
+				return
+			}
 		}
 		app.ServeHTTP(w, r)
 	})

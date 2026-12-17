@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/storage/mysqltest"
 )
@@ -270,6 +271,7 @@ func TestLock_ConcurrentCheckAndRelease(t *testing.T) {
 				defer func() { done <- struct{}{} }()
 				for range 20 {
 					_ = lock.Check(ctx)
+					_ = lock.CheckFresh(ctx, 500*time.Millisecond)
 				}
 			}()
 		}
@@ -281,6 +283,9 @@ func TestLock_ConcurrentCheckAndRelease(t *testing.T) {
 		}
 		if err := lock.Check(ctx); err == nil {
 			t.Fatal("释放后 Check 应失败")
+		}
+		if err := lock.CheckFresh(ctx, 500*time.Millisecond); err == nil {
+			t.Fatal("释放后 CheckFresh 应立即失败")
 		}
 	})
 }

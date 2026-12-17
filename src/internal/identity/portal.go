@@ -190,12 +190,18 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 			if err := reserveBudget(ctx, tx, "portal-new", digestKey(strconv.FormatInt(p.id, 10)), 10, 600, now); err != nil {
 				return err
 			}
-			var pending int
+			var pending, totalApps int
 			if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=? AND stage IN ('draft','dns','review')", p.id).Scan(&pending); err != nil {
 				return err
 			}
 			if pending >= 10 {
 				return FieldError("待处理应用数量已达上限")
+			}
+			if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=?", p.id).Scan(&totalApps); err != nil {
+				return err
+			}
+			if totalApps >= 50 {
+				return FieldError("应用申请记录总数已达上限")
 			}
 			var raw [16]byte
 			if _, err := rand.Read(raw[:]); err != nil {
@@ -223,6 +229,15 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 		case "save", "submit":
 			if !slices.Contains([]string{"draft", "returned", "withdrawn", "dns"}, a.Stage) {
 				return ErrInvalidState
+			}
+			if a.Stage == "returned" || a.Stage == "withdrawn" {
+				var pending int
+				if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=? AND stage IN ('draft','dns','review')", p.id).Scan(&pending); err != nil {
+					return err
+				}
+				if pending >= 10 {
+					return FieldError("待处理应用数量已达上限")
+				}
 			}
 			if op == "save" {
 				a = in

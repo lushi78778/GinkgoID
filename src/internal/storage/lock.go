@@ -22,6 +22,7 @@ type Lock struct {
 	mu      sync.Mutex
 	conn    *sql.Conn
 	name    string
+	checked time.Time
 	release func() error
 }
 
@@ -133,6 +134,12 @@ func (l *Lock) bound(st *Store) *Store {
 
 // Check 核对运行实例仍然持有锁。调用方不得在丢锁后继续提供服务。
 func (l *Lock) Check(ctx context.Context) error {
+	return l.CheckFresh(ctx, 0)
+}
+
+// CheckFresh 核对实例锁是否有效；maxAge > 0 时允许在极短窗口内复用最近一次远端探活结果，
+// 避免高频请求在 MySQL 单连接上全局串行化。本地 Release 后会立即失效。
+func (l *Lock) CheckFresh(ctx context.Context, maxAge time.Duration) error {
 	if l == nil {
 		return errors.New("实例锁已关闭")
 	}
@@ -144,6 +151,9 @@ func (l *Lock) Check(ctx context.Context) error {
 	if l.conn == nil {
 		return nil
 	}
+	if maxAge > 0 && !l.checked.IsZero() && time.Since(l.checked) < maxAge {
+		return nil
+	}
 	var ok bool
 	if err := l.conn.QueryRowContext(ctx, "SELECT COALESCE(IS_USED_LOCK(?)=CONNECTION_ID(),0)", l.name).Scan(&ok); err != nil {
 		return err
@@ -151,5 +161,6 @@ func (l *Lock) Check(ctx context.Context) error {
 	if !ok {
 		return errors.New("实例锁已丢失")
 	}
+	l.checked = time.Now()
 	return nil
 }

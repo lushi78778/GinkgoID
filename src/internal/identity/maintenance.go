@@ -121,16 +121,26 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 	if err := brows.Err(); err != nil {
 		return total, storage.Classify(err)
 	}
-	for _, k := range budgets {
-		res, err := st.Exec(ctx, "DELETE FROM security_budgets WHERE window_end<=? AND bucket=? AND key_digest=? AND window_start=?", now, k.bucket, k.digest, k.start)
+	if len(budgets) > 0 {
+		var deleted int64
+		err = st.WithTx(ctx, func(tx *storage.Store) error {
+			for _, k := range budgets {
+				res, err := tx.Exec(ctx, "DELETE FROM security_budgets WHERE window_end<=? AND bucket=? AND key_digest=? AND window_start=?", now, k.bucket, k.digest, k.start)
+				if err != nil {
+					return err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				deleted += n
+			}
+			return nil
+		})
 		if err != nil {
 			return total, err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total, err
-		}
-		total += n
+		total += deleted
 	}
 	// 清理已耗尽重试上限的不可达解绑通知。
 	urows, err := st.Query(ctx, "SELECT event_id FROM unlink_notices WHERE attempts>=? ORDER BY available_at,event_id LIMIT ?", maxUnlinkNoticeAttempts, limit)

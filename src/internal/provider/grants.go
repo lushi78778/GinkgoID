@@ -110,7 +110,7 @@ func Begin(ctx context.Context, s *storage.Store, r Request, b Session) (string,
 		age := *r.MaxAge
 		res, err = s.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at)
  SELECT ?,?,s.user_id,s.security_version,s.browser_hash,s.token_hash,?,?,?,?,?,s.issued_at,'pending',CASE WHEN s.issued_at+?< ? THEN s.issued_at+? ELSE ? END
- FROM login_credentials s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.browser_hash=? AND s.purpose='session' AND s.expires_at>? AND s.issued_at+?>=? AND s.security_version=u.security_version AND u.status='active'`, hash(handle), r.Client, r.Redirect, strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, age, now+600, age, now+600, hash(b.Token), hash(b.Browser), now, age, now)
+ FROM login_credentials s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.browser_hash=? AND s.purpose='session' AND s.expires_at>? AND s.issued_at+?>? AND s.security_version=u.security_version AND u.status='active'`, hash(handle), r.Client, r.Redirect, strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, age, now+600, age, now+600, hash(b.Token), hash(b.Browser), now, age, now)
 	} else {
 		res, err = s.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at)
  SELECT ?,?,s.user_id,s.security_version,s.browser_hash,s.token_hash,?,?,?,?,?,s.issued_at,'pending',?
