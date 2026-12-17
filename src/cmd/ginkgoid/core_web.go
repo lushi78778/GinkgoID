@@ -12,6 +12,36 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/config"
 )
 
+func validateReviewConfig(lookup func(string) (string, bool), jobs coreJobs) error {
+	web, _ := lookup("GINKGOID_CORE_WEB")
+	if web != "true" || jobs.send == nil {
+		return errors.New("恢复复核需要开启账号 Web 和邮件验证")
+	}
+	cfg, err := config.CoreBrowserConfig(lookup)
+	if err != nil {
+		return err
+	}
+	oidc, _ := lookup("GINKGOID_CORE_OIDC")
+	if cfg.AllowRegistration || cfg.PortalEnabled || len(cfg.External) != 0 || oidc != "" && oidc != "false" {
+		return errors.New("恢复复核须关闭公开注册、开发者门户、OIDC 和第三方登录")
+	}
+	return nil
+}
+
+// reviewHandler 只开放管理员创建和强认证所需的页面与静态资源。
+// 复核进程绑定回环地址。外层隔离 HTTPS 代理仍须保留原 issuer 的 Host。
+func reviewHandler(app http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/setup", "/setup/send", "/enroll", "/activate", "/login", "/identify", "/verify", "/account", "/logout",
+			"/static/core.css", "/static/core.js", "/static/app.css", "/static/logo.png", "/static/passkeys.js", "/terms", "/privacy":
+			app.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
 // coreHandler 保留默认探针模式。试用入口要求 HTTPS 反代，原始 Host 必须与 issuer 一致。
 func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup func(string) (string, bool)) (http.Handler, error) {
 	probes := coreProbe(rt)

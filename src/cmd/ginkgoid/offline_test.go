@@ -2,13 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
-	"github.com/lushi78778/GinkgoID/src/internal/storage/mysqltest"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/storage/mysqltest"
 )
 
 func TestOfflineCommands(t *testing.T) {
@@ -29,7 +37,7 @@ func TestOfflineCommands(t *testing.T) {
 						}
 					}
 				}
-				for i, k := range []string{"GINKGOID_MFA_KEY_B64", "GINKGOID_BACKUP_KEY_B64", "GINKGOID_NEXT_MFA_KEY_B64"} {
+				for i, k := range []string{"GINKGOID_MFA_KEY_B64", "GINKGOID_BACKUP_KEY_B64", "GINKGOID_NEXT_MFA_KEY_B64", "GINKGOID_EMAIL_HMAC_KEY_B64"} {
 					env[k] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{byte(i + 1)}, 32))
 				}
 				if err := runInit(ctx, nil, envLookup(env), io.Discard); err != nil {
@@ -61,6 +69,13 @@ func TestOfflineCommands(t *testing.T) {
 			if err := call(dst, "doctor"); err == nil || !strings.Contains(out.String(), "隔离") {
 				t.Fatal("诊断未识别恢复隔离", err)
 			}
+			check, cancel := context.WithTimeout(ctx, 3*time.Second)
+			serveErr := runCore(check, envLookup(dst))
+			cancel()
+			if serveErr == nil || !strings.Contains(serveErr.Error(), "恢复库处于隔离状态") {
+				t.Fatal("公开服务未被隔离标记阻断", serveErr)
+			}
+			testReviewProxy(t, dst)
 			if err := call(dst, "recover", "confirm", hash, file+".new"); err == nil {
 				t.Fatal("未验证管理员就放行")
 			}
@@ -81,5 +96,58 @@ func TestOfflineCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// 模拟隔离 HTTPS 反代，将浏览器 Host 原样交给同一个复核处理器。
+func testReviewProxy(t *testing.T, env map[string]string) {
+	t.Helper()
+	env["GINKGOID_CORE_WEB"] = "true"
+	defer delete(env, "GINKGOID_CORE_WEB")
+	lookup := envLookup(env)
+	jobs := coreJobs{enabled: true, send: func(context.Context, mailer.Message) error {
+		t.Error("只读复核不应发信")
+		return nil
+	}}
+	if err := validateReviewConfig(lookup, jobs); err != nil {
+		t.Fatal(err)
+	}
+	rt, closeDB, err := openRuntime(t.Context(), lookup, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	app, err := coreHandler(t.Context(), rt, jobs, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(reviewHandler(app))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
+	defer proxy.Close()
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/setup", 200}, {"/login", 200}, {"/terms", 200}, {"/privacy", 200},
+		{"/register", 404}, {"/developer", 404}, {"/admin/users", 404}, {"/readyz", 404}, {"/jwks.json", 404},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), "GET", proxy.URL+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "id.example.org"
+		response, err := proxy.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != tc.code {
+			t.Errorf("%s: 得到 %d，预期 %d", tc.path, response.StatusCode, tc.code)
+		}
 	}
 }

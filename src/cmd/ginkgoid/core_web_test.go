@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 )
 
 func TestCoreWebOptIn(t *testing.T) {
@@ -55,4 +57,26 @@ func TestCoreWebOptIn(t *testing.T) {
 	env["GINKGOID_CORE_OIDC"] = "false"
 	env["GINKGOID_ALLOW_REGISTRATION"] = "true"
 	check(0)
+}
+
+func TestReviewRejectsInconsistentConfig(t *testing.T) {
+	jobs := coreJobs{enabled: true, send: func(context.Context, mailer.Message) error { return nil }}
+	const web = "GINKGOID_CORE_WEB"
+	valid := map[string]string{web: "true"}
+	if err := validateReviewConfig(envLookup(valid), jobs); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateReviewConfig(envLookup(valid), coreJobs{enabled: true}); err == nil {
+		t.Fatal("缺少邮件验证通道仍允许启动")
+	}
+	for _, key := range []string{
+		"GINKGOID_ALLOW_REGISTRATION", "GINKGOID_CORE_PORTAL", "GINKGOID_CORE_OIDC",
+	} {
+		if err := validateReviewConfig(envLookup(map[string]string{web: "true", key: "true"}), jobs); err == nil {
+			t.Errorf("恢复复核允许公开功能 %s", key)
+		}
+	}
+	if err := validateReviewConfig(envLookup(nil), jobs); err == nil {
+		t.Fatal("关闭账号 Web 时仍允许启动")
+	}
 }

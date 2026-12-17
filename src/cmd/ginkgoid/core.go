@@ -75,6 +75,11 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 	if err != nil {
 		return err
 	}
+	if review != "" {
+		if err := validateReviewConfig(lookup, jobs); err != nil {
+			return err
+		}
+	}
 	st, closeRuntime, err := openRuntime(ctx, lookup, !jobs.enabled)
 	if err != nil {
 		return err
@@ -96,15 +101,7 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 		// 核对模式不启动后台任务，不暴露协议、注册、管理接口和就绪探针。
 		addr = "127.0.0.1:18087"
 		jobs.enabled = false
-		app := handler
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/setup", "/setup/send", "/enroll", "/activate", "/login", "/identify", "/verify", "/account", "/logout", "/static/core.css", "/static/core.js", "/static/app.css", "/static/logo.png", "/static/passkeys.js", "/terms", "/privacy":
-				app.ServeHTTP(w, r)
-			default:
-				http.NotFound(w, r)
-			}
-		})
+		handler = reviewHandler(handler)
 	}
 	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	done := make(chan error, 2)
