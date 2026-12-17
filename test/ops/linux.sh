@@ -106,4 +106,17 @@ for driver in sqlite mysql;do
  test "$(docker inspect "$name-op" --format '{{.State.ExitCode}}')" = 0
  docker rm "$name-op" >/dev/null
  echo "$driver PASS"
+ if [ -n "$previous" ]; then
+  # 旧版重新接管新版使用过的同一隔离库，核对程序回退无需还原旧快照。
+  op --rm --entrypoint /previous "$name" doctor
+  op --rm --entrypoint /previous "$name" bootstrap reissue >/dev/null
+  op -d --entrypoint /previous --name "$name-op" "$name" serve >/dev/null
+  ready
+  probe 8080/login >"$dir/login"
+  grep -q '登录 GinkgoID' "$dir/login"
+  docker stop "$name-op" >/dev/null
+  test "$(docker inspect "$name-op" --format '{{.State.ExitCode}}')" = 0
+  docker rm "$name-op" >/dev/null
+  echo "$driver rollback PASS"
+ fi
 done
