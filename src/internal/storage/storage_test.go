@@ -289,3 +289,35 @@ func TestLock_ConcurrentCheckAndRelease(t *testing.T) {
 		}
 	})
 }
+
+func TestLock_InvalidatesFailedProbe(t *testing.T) {
+	eachDriver(t, func(t *testing.T, d Driver) {
+		if d == DriverSQLite {
+			return // SQLite 文件锁没有远端探活缓存。
+		}
+		ctx := t.Context()
+		st := openTestStore(t, d)
+		lock, err := st.AcquireInstanceLock(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Release()
+		if err := lock.Check(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := lock.CheckFresh(cancelled, time.Hour); err != nil {
+			t.Fatalf("成功记录应可短期复用: %v", err)
+		}
+		if err := lock.Check(cancelled); err == nil {
+			t.Fatal("强制探测应遵守上下文取消")
+		}
+		if err := lock.CheckFresh(cancelled, time.Hour); err == nil {
+			t.Fatal("强制探测失败后仍返回旧的成功记录")
+		}
+		if err := lock.CheckFresh(ctx, time.Hour); err != nil {
+			t.Fatalf("后续探测应恢复: %v", err)
+		}
+	})
+}

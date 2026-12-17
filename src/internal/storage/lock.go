@@ -154,6 +154,8 @@ func (l *Lock) CheckFresh(ctx context.Context, maxAge time.Duration) error {
 	if maxAge > 0 && !l.checked.IsZero() && time.Since(l.checked) < maxAge {
 		return nil
 	}
+	// 主动探测一旦失败，后续请求不得复用此前的成功结果。
+	l.checked = time.Time{}
 	var ok bool
 	if err := l.conn.QueryRowContext(ctx, "SELECT COALESCE(IS_USED_LOCK(?)=CONNECTION_ID(),0)", l.name).Scan(&ok); err != nil {
 		return err
