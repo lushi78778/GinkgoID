@@ -28,3 +28,5 @@ jobs:
         run: bash test/ops/linux.sh
       - name: HTTPS 超限响应
         run: sh test/ops/nginx.sh
+      - name: 临时 ext4 卷慢写与恢复
+        run: bash test/ops/slow-disk.sh

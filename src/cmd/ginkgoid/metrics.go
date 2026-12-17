@@ -35,6 +35,10 @@ func (rt *coreRuntime) ready(ctx context.Context, now time.Time) bool {
 	if now.Sub(m.checked) >= 5*time.Second {
 		m.checked = now
 		err := rt.ProbeWrite(ctx)
+		// 驱动进入提交后可能无法中断磁盘同步。迟到的成功仍计入探针超时。
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			m.writeErrors.Add(1)
 		}
