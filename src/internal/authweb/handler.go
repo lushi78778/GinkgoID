@@ -27,6 +27,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/provider"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/version"
+	"github.com/lushi78778/GinkgoID/src/internal/view"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
@@ -310,7 +311,7 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 	p.ICPRecordNumber = a.cfg.ICPRecordNumber
 	p.PSBRecordNumber = a.cfg.PSBRecordNumber
 	p.PSBRecordURL = model.PoliceFilingURL(p.PSBRecordNumber)
-	p.EnrollQR = web.TOTPQRCode(p.Enroll.Account, p.Enroll.Secret)
+	p.EnrollQR = view.TOTPQRCode(p.Enroll.Account, p.Enroll.Secret)
 	var b bytes.Buffer
 	if err := a.tmpl.Execute(&b, p); err != nil {
 		http.Error(w, "页面暂不可用", 500)

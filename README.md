@@ -203,6 +203,7 @@ flowchart LR
 | [`src/internal/storage`](src/internal/storage)、[`src/migrations`](src/migrations) | 连接池、事务、实例锁、迁移校验和与结构检查。两套编号 SQL 随程序内嵌。 |
 | [`src/internal/mailer`](src/internal/mailer)、[`upstream`](src/internal/upstream) | 分别承担 SMTP 传输和第三方 OAuth 平台交互。 |
 | [`src/web`](src/web) | 2.0 模板使用 `core*.html`。静态 JS 提供表单辅助与通行密钥交互，授权和校验仍由服务端执行。 |
+| [`src/internal/view`](src/internal/view) | 页面共用的渲染辅助函数，例如动态验证码二维码生成。 |
 | [`docs`](docs) | 开发者指南、服务协议、个人信息处理规则和变更记录。`docs/internal/docgen` 生成嵌入式 HTML 与协议版本常量。 |
 | [`test`](test)、[`.github/workflows`](.github/workflows) | 架构约束、浏览器及 Linux 部署脚本，配合自动验收工作流。 |
 | [`deploy/nginx`](deploy/nginx)、[`compose.yaml`](compose.yaml)、[`Dockerfile`](Dockerfile) | 反代限流样例、容器和持久卷定义，以及分阶段非 root 镜像构建。 |

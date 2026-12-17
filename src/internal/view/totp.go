@@ -1,4 +1,5 @@
-package web
+// Package view 提供 HTTP 页面共用的渲染辅助函数。
+package view
 
 import (
 	"encoding/base64"

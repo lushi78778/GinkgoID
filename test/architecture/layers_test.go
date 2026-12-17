@@ -20,9 +20,9 @@ func TestLayerImports(t *testing.T) {
 	allowed := map[string][]string{
 		"api":        {},
 		"provider":   {"identity", "storage", "model", "oidc"},
-		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs", "version"},
+		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs", "version", "view"},
 		"router":     {"controller"},
-		"controller": {"api", "config", "model", "oidc", "service", "version"},
+		"controller": {"api", "config", "model", "oidc", "service", "version", "view"},
 		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
 		"dao":        {"model"},
 		"storage":    {"config", "model", "migrations"},
@@ -33,7 +33,7 @@ func TestLayerImports(t *testing.T) {
 
 		"journal": {"model"},
 		"config":  {"model"},
-		"model":   {}, "oidc": {}, "mailer": {}, "web": {},
+		"model":   {}, "oidc": {}, "mailer": {}, "web": {}, "view": {},
 	}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
-	"github.com/lushi78778/GinkgoID/src/web"
+	"github.com/lushi78778/GinkgoID/src/internal/view"
 )
 
 const loginMethodsPath = "/account/login-methods"
@@ -142,7 +142,7 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 		keys = append(keys, passkeyRow{ID: key.ID, Frozen: key.Frozen, Name: time.Unix(key.CreatedAt, 0).
 			In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05")})
 	}
-	qrImage := web.TOTPQRCode(result.TOTPAccount, result.TOTPSecret)
+	qrImage := view.TOTPQRCode(result.TOTPAccount, result.TOTPSecret)
 	csp := cspSameOriginScript
 	if qrImage != "" {
 		csp = strings.Replace(csp, "img-src 'self'", "img-src data: 'self'", 1)
