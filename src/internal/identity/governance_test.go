@@ -101,3 +101,69 @@ func TestClosureBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s := newTestStore(t, d)
+		now := time.Now().Unix()
+		u1 := registerUser(t, s, testHasher(t), "stuckuser", "stuck@example.org", "local", now)
+		u2 := registerUser(t, s, testHasher(t), "gooduser", "good@example.org", "local", now)
+		u3 := registerUser(t, s, testHasher(t), "mailuser", "mail@example.org", "local", now)
+
+		request := func(uid int64) int64 {
+			b := NewBrowserToken()
+			var r LoginResult
+			v := securityVersion(t, s, uid)
+			if err := s.WithTx(ctx, func(tx *storage.Store) error {
+				var err error
+				r, err = issueVerifiedSession(ctx, tx, factorProof{id: uid, browser: digestKey(b), version: v}, now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			due, err := (Operator{r.Token, b}).RequestClosure(ctx, s, NewBrowserToken(), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return due
+		}
+
+		due1 := request(u1.ID)
+		due2 := request(u2.ID)
+		_ = request(u3.ID)
+		// 人为制造第一条注销记录状态不一致（用户已变为 active），模拟队头异常记录。
+		if _, err := s.Exec(ctx, "UPDATE users SET status='active' WHERE id=?", u1.ID); err != nil {
+			t.Fatal(err)
+		}
+		// 仅保留 u3 的通知在队列中，且确保 available_at <= futureNow < expires_at。
+		if _, err := s.Exec(ctx, "DELETE FROM privacy_outbox WHERE user_id<>?", u3.ID); err != nil {
+			t.Fatal(err)
+		}
+		futureNow := max(due1, due2) + 60
+		// 让 u3 仍处于冷静期内，其隐私通知应在本轮正常投递。
+		if _, err := s.Exec(ctx, "UPDATE closures SET due_at=? WHERE user_id=?", futureNow+3600, u3.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Exec(ctx, "UPDATE privacy_outbox SET available_at=?, expires_at=? WHERE user_id=?", futureNow-10, futureNow+3600, u3.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		sent := 0
+		if err := RunPrivacyJobs(ctx, s, func(_ context.Context, m mailer.Message) error {
+			if m.To == "mail@example.org" {
+				sent++
+			}
+			return nil
+		}, futureNow); err != nil {
+			t.Fatalf("队列包含非致命状态不一致记录时不应阻塞后续任务: %v", err)
+		}
+		got2, err := UserByID(ctx, s, u2.ID)
+		if err != nil || got2.Status != string(StatusDeleted) {
+			t.Fatalf("u2 应在传入 futureNow 时完成匿名化，实际 status=%q err=%v", got2.Status, err)
+		}
+		if sent != 1 {
+			t.Fatalf("u3 隐私通知应正常投递，实际 sent=%d", sent)
+		}
+	})
+}

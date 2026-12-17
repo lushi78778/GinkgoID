@@ -253,3 +253,32 @@ func TestReadOnlyConnection(t *testing.T) {
 		}
 	})
 }
+
+func TestLock_ConcurrentCheckAndRelease(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := context.Background()
+		st := openTestStore(t, driver)
+		lock, err := st.AcquireInstanceLock(ctx)
+		if err != nil {
+			t.Fatalf("获取实例锁失败: %v", err)
+		}
+		done := make(chan struct{}, 4)
+		for range 4 {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				for range 20 {
+					_ = lock.Check(ctx)
+				}
+			}()
+		}
+		if err := lock.Release(); err != nil {
+			t.Fatalf("释放实例锁失败: %v", err)
+		}
+		for range 4 {
+			<-done
+		}
+		if err := lock.Check(ctx); err == nil {
+			t.Fatal("释放后 Check 应失败")
+		}
+	})
+}

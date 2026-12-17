@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"time"
@@ -153,47 +154,58 @@ func RunPrivacyJobs(ctx context.Context, s *storage.Store, send SendMail, now in
 	if _, err := s.Exec(ctx, "UPDATE privacy_events SET outcome='unknown' WHERE outcome='generated' AND created_at<?", now-120); err != nil {
 		return err
 	}
+	clock := func() time.Time { return time.Unix(now, 0) }
+	var closureErr error
+	var lastDue, lastID int64
+	hasCursor := false
 	for range 8 {
-		var id int64
+		var due, id int64
 		var key []byte
-		err := s.QueryRow(ctx, "SELECT user_id,ticket FROM closures WHERE due_at<=? ORDER BY due_at,user_id LIMIT 1", now).Scan(&id, &key)
+		var err error
+		if !hasCursor {
+			err = s.QueryRow(ctx, "SELECT due_at,user_id,ticket FROM closures WHERE due_at<=? ORDER BY due_at,user_id LIMIT 1", now).Scan(&due, &id, &key)
+		} else {
+			err = s.QueryRow(ctx, "SELECT due_at,user_id,ticket FROM closures WHERE due_at<=? AND (due_at>? OR (due_at=? AND user_id>?)) ORDER BY due_at,user_id LIMIT 1", now, lastDue, lastDue, lastID).Scan(&due, &id, &key)
+		}
 		if storage.IsNoRows(err) {
 			break
 		}
 		if err != nil {
-			return err
+			closureErr = errors.Join(closureErr, err)
+			break
 		}
-		if err = resolveClosure(ctx, s, id, key, time.Now, true); err != nil {
-			return err
+		lastDue, lastID, hasCursor = due, id, true
+		if err = resolveClosure(ctx, s, id, key, clock, true); err != nil && !errors.Is(err, ErrInvalidState) {
+			closureErr = errors.Join(closureErr, err)
 		}
 	}
 	if send == nil {
-		return nil
+		return closureErr
 	}
 	var event []byte
 	var address, kind string
 	var n int
 	err := s.QueryRow(ctx, "SELECT event_id,address,kind,attempts FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE available_at<=? AND expires_at>? ORDER BY available_at,event_id LIMIT 1", now, now).Scan(&event, &address, &kind, &n)
 	if storage.IsNoRows(err) {
-		return nil
+		return closureErr
 	}
 	if err != nil {
-		return err
+		return errors.Join(closureErr, err)
 	}
 	res, err := s.Exec(ctx, "UPDATE privacy_outbox SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=?", now+int64(min(3600, 60<<min(n, 6))), event, n)
 	if err != nil {
-		return err
+		return errors.Join(closureErr, err)
 	}
 	if err = requireOne(res.RowsAffected()); err != nil {
-		return err
+		return errors.Join(closureErr, err)
 	}
 	body := "账号已进入 15 天注销冷静期。"
 	if kind == "cancelled" {
 		body = "账号注销申请已撤销。"
 	}
 	if err = send(ctx, mailer.Message{To: address, Subject: "GinkgoID 账号安全提醒", Body: body + "如非本人操作请联系管理员。"}); err != nil {
-		return err
+		return errors.Join(closureErr, err)
 	}
 	_, err = s.Exec(ctx, "DELETE FROM privacy_outbox WHERE event_id=? AND attempts=?", event, n+1)
-	return err
+	return errors.Join(closureErr, err)
 }

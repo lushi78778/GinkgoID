@@ -117,13 +117,14 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 		go func() { done <- metrics.Serve(l) }()
 	}
 	go func() { done <- srv.ListenAndServe() }()
-	var worker chan error
+	worker := make(chan error, 1)
 	if jobs.enabled {
-		worker = make(chan error, 1)
 		go func() { defer close(worker); worker <- jobs.run(ctx, st) }()
-		// 先取消并等待任务退出，再释放实例锁和数据库连接。
-		defer func() { stop(); <-worker }()
+	} else {
+		go func() { defer close(worker); worker <- watchInstanceLock(ctx, st) }()
 	}
+	// 先取消并等待任务或锁心跳退出，再释放实例锁和数据库连接。
+	defer func() { stop(); <-worker }()
 	var cause error
 	select {
 	case cause = <-done:
@@ -135,4 +136,22 @@ func serveCore(parent context.Context, lookup func(string) (string, bool), revie
 	timeout, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return errors.Join(cause, srv.Shutdown(timeout))
+}
+
+func watchInstanceLock(ctx context.Context, rt *coreRuntime) error {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := rt.lock.Check(checkCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				return errors.New("无法确认实例锁，停止服务")
+			}
+		}
+	}
 }

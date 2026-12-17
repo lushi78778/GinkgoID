@@ -12,12 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 )
 
 // Lock 表示已持有的实例或维护锁。Release 可重复调用，第二次为空操作。
 type Lock struct {
+	mu      sync.Mutex
 	conn    *sql.Conn
 	name    string
 	release func() error
@@ -25,11 +27,17 @@ type Lock struct {
 
 // Release 释放锁。进程异常退出时由操作系统或数据库连接断开自动释放。
 func (l *Lock) Release() error {
-	if l == nil || l.release == nil {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.release == nil {
 		return nil
 	}
 	release := l.release
 	l.release = nil
+	l.conn = nil
 	return release()
 }
 
@@ -125,7 +133,12 @@ func (l *Lock) bound(st *Store) *Store {
 
 // Check 核对运行实例仍然持有锁。调用方不得在丢锁后继续提供服务。
 func (l *Lock) Check(ctx context.Context) error {
-	if l == nil || l.release == nil {
+	if l == nil {
+		return errors.New("实例锁已关闭")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.release == nil {
 		return errors.New("实例锁已关闭")
 	}
 	if l.conn == nil {
