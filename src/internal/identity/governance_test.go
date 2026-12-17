@@ -3,11 +3,13 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
+	"testing"
+	"time"
+
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
-	"testing"
-	"time"
 )
 
 func TestClosureBoundary(t *testing.T) {
@@ -39,7 +41,7 @@ func TestClosureBoundary(t *testing.T) {
 		}
 		key, due := apply()
 		fail := errors.New("邮件中断")
-		if err := RunPrivacyJobs(ctx, s, func(context.Context, mailer.Message) error { return fail }, due-coolingSeconds); !errors.Is(err, fail) {
+		if err := new(PrivacyJobs).Run(ctx, s, func(context.Context, mailer.Message) error { return fail }, due-coolingSeconds); !errors.Is(err, fail) {
 			t.Fatal(err)
 		}
 		if got, err := ClosureDeadline(ctx, s, key); err != nil || got != due {
@@ -136,11 +138,26 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 		if _, err := s.Exec(ctx, "UPDATE users SET status='active' WHERE id=?", u1.ID); err != nil {
 			t.Fatal(err)
 		}
+		futureNow := max(due1, due2) + 60
+		// 填满一轮的处理额度，再验证下一轮会从队头异常记录之后继续。
+		for i := range 7 {
+			name := fmt.Sprintf("stuckuser%d", i)
+			u := registerUser(t, s, testHasher(t), name, name+"@example.org", "local", now)
+			request(u.ID)
+			if _, err := s.Exec(ctx, "UPDATE users SET status='active' WHERE id=?", u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Exec(ctx, "UPDATE closures SET due_at=? WHERE user_id=?", due2-1, u.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Exec(ctx, "UPDATE closures SET due_at=? WHERE user_id=?", due2-1, u1.ID); err != nil {
+			t.Fatal(err)
+		}
 		// 仅保留 u3 的通知在队列中，且确保 available_at <= futureNow < expires_at。
 		if _, err := s.Exec(ctx, "DELETE FROM privacy_outbox WHERE user_id<>?", u3.ID); err != nil {
 			t.Fatal(err)
 		}
-		futureNow := max(due1, due2) + 60
 		// 让 u3 仍处于冷静期内，其隐私通知应在本轮正常投递。
 		if _, err := s.Exec(ctx, "UPDATE closures SET due_at=? WHERE user_id=?", futureNow+3600, u3.ID); err != nil {
 			t.Fatal(err)
@@ -150,7 +167,8 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 		}
 
 		sent := 0
-		if err := RunPrivacyJobs(ctx, s, func(_ context.Context, m mailer.Message) error {
+		var jobs PrivacyJobs
+		if err := jobs.Run(ctx, s, func(_ context.Context, m mailer.Message) error {
 			if m.To == "mail@example.org" {
 				sent++
 			}
@@ -159,11 +177,28 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 			t.Fatalf("队列包含非致命状态不一致记录时不应阻塞后续任务: %v", err)
 		}
 		got2, err := UserByID(ctx, s, u2.ID)
+		if err != nil || got2.Status != string(StatusClosing) {
+			t.Fatalf("第一轮应达到批次上限: status=%q err=%v", got2.Status, err)
+		}
+		if err := jobs.Run(ctx, s, nil, futureNow); err != nil {
+			t.Fatal(err)
+		}
+		got2, err = UserByID(ctx, s, u2.ID)
 		if err != nil || got2.Status != string(StatusDeleted) {
 			t.Fatalf("u2 应在传入 futureNow 时完成匿名化，实际 status=%q err=%v", got2.Status, err)
 		}
 		if sent != 1 {
 			t.Fatalf("u3 隐私通知应正常投递，实际 sent=%d", sent)
+		}
+		if _, err := s.Exec(ctx, "UPDATE users SET status='closing' WHERE id=?", u1.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := jobs.Run(ctx, s, nil, futureNow); err != nil {
+			t.Fatal(err)
+		}
+		got1, err := UserByID(ctx, s, u1.ID)
+		if err != nil || got1.Status != string(StatusDeleted) {
+			t.Fatalf("队尾之后应复查已修复的申请: status=%q err=%v", got1.Status, err)
 		}
 	})
 }

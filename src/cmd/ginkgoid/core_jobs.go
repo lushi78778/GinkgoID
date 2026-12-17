@@ -16,6 +16,7 @@ import (
 type coreJobs struct {
 	enabled bool
 	send    identity.SendMail
+	privacy identity.PrivacyJobs
 }
 
 func loadCoreJobs(lookup func(string) (string, bool)) (coreJobs, error) {
@@ -41,7 +42,7 @@ func loadCoreJobs(lookup func(string) (string, bool)) (coreJobs, error) {
 }
 
 // 单实例串行处理，每轮限制数据库工作量和邮件数。记录任务类别，不记录收件人或 SMTP 原文。
-func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error {
+func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error {
 	if !j.enabled {
 		return nil
 	}
@@ -50,7 +51,7 @@ func (j coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error
 	if err := rt.lock.Check(ctx); err != nil {
 		return err
 	}
-	if err := identity.RunPrivacyJobs(ctx, rt.Store, j.send, now); err != nil {
+	if err := j.privacy.Run(ctx, rt.Store, j.send, now); err != nil {
 		slog.Warn("注销处置或通知投递失败，下一轮重试")
 	}
 	if _, err := identity.CleanupExpired(ctx, rt.Store, now, 128); err != nil {

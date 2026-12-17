@@ -4,9 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"time"
+
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
-	"time"
 )
 
 const coolingSeconds = 15 * 86400
@@ -149,32 +150,37 @@ func resolveClosure(ctx context.Context, s *storage.Store, id int64, key []byte,
 	})
 }
 
-// RunPrivacyJobs 每轮最多处置八个主体，避免长事务；投递在提交后独立执行。
-func RunPrivacyJobs(ctx context.Context, s *storage.Store, send SendMail, now int64) error {
+// PrivacyJobs 在单实例的串行后台任务中保存注销扫描位置，零值可用。
+type PrivacyJobs struct {
+	lastDue, lastID int64
+}
+
+// Run 每轮最多处置八个主体。到达队尾后从头复查，持续失败的申请不会占满后续轮次。
+// 游标仅在内存中保存，重启从头复查。注销和通知仍以数据库中的记录为准。
+func (j *PrivacyJobs) Run(ctx context.Context, s *storage.Store, send SendMail, now int64) error {
 	if _, err := s.Exec(ctx, "UPDATE privacy_events SET outcome='unknown' WHERE outcome='generated' AND created_at<?", now-120); err != nil {
 		return err
 	}
 	clock := func() time.Time { return time.Unix(now, 0) }
 	var closureErr error
-	var lastDue, lastID int64
-	hasCursor := false
 	for range 8 {
 		var due, id int64
 		var key []byte
 		var err error
-		if !hasCursor {
+		if j.lastID == 0 {
 			err = s.QueryRow(ctx, "SELECT due_at,user_id,ticket FROM closures WHERE due_at<=? ORDER BY due_at,user_id LIMIT 1", now).Scan(&due, &id, &key)
 		} else {
-			err = s.QueryRow(ctx, "SELECT due_at,user_id,ticket FROM closures WHERE due_at<=? AND (due_at>? OR (due_at=? AND user_id>?)) ORDER BY due_at,user_id LIMIT 1", now, lastDue, lastDue, lastID).Scan(&due, &id, &key)
+			err = s.QueryRow(ctx, "SELECT due_at,user_id,ticket FROM closures WHERE due_at<=? AND (due_at>? OR (due_at=? AND user_id>?)) ORDER BY due_at,user_id LIMIT 1", now, j.lastDue, j.lastDue, j.lastID).Scan(&due, &id, &key)
 		}
 		if storage.IsNoRows(err) {
+			j.lastDue, j.lastID = 0, 0
 			break
 		}
 		if err != nil {
 			closureErr = errors.Join(closureErr, err)
 			break
 		}
-		lastDue, lastID, hasCursor = due, id, true
+		j.lastDue, j.lastID = due, id
 		if err = resolveClosure(ctx, s, id, key, clock, true); err != nil && !errors.Is(err, ErrInvalidState) {
 			closureErr = errors.Join(closureErr, err)
 		}
