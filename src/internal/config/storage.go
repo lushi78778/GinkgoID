@@ -232,6 +232,7 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 	}
 	return Config{
 		PortalEnabled: portal, External: clients, AllowRegistration: allow, TrustedProxyCIDRs: proxies,
+		ICPRecordNumber: get("GINKGOID_ICP_RECORD_NUMBER"), PSBRecordNumber: get("GINKGOID_PSB_RECORD_NUMBER"),
 		TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, LegalEffectiveDate: effective,
 		PrivacyController: get("GINKGOID_PRIVACY_CONTROLLER_NAME"), PrivacyContactEmail: contact,
 		PrivacyStorage: get("GINKGOID_PRIVACY_STORAGE"), PrivacyMailDelivery: get("GINKGOID_PRIVACY_MAIL_DELIVERY"),

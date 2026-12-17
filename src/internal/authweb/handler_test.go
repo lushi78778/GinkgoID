@@ -46,6 +46,44 @@ func testApp(t *testing.T, driver storage.Driver, origin string, send func(conte
 	return h
 }
 
+func TestFilingFooter(t *testing.T) {
+	const origin = "https://id.example.org"
+	app := testApp(t, storage.DriverSQLite, origin, func(context.Context, mailer.Message) error { return nil }).(*handler)
+	render := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, origin+"/login", nil))
+		if w.Code != http.StatusOK {
+			t.Fatal(w.Code)
+		}
+		return w.Body.String()
+	}
+	if body := render(); strings.Contains(body, "beian.miit.gov.cn") || strings.Contains(body, "beian.mps.gov.cn") {
+		t.Fatal("未配置备案时不应展示链接")
+	}
+	settings := map[string]string{
+		"GINKGOID_ICP_RECORD_NUMBER": " 示例ICP备00000000号-1 ",
+		"GINKGOID_PSB_RECORD_NUMBER": " 示例公网安备00000000000000号 ",
+	}
+	cfg, err := config.CoreBrowserConfig(func(key string) (string, bool) {
+		value, ok := settings[key]
+		return value, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.cfg = cfg
+	body := render()
+	for _, want := range []string{
+		`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">示例ICP备00000000号-1`,
+		`href="https://beian.mps.gov.cn/#/query/webSearch?code=00000000000000" target="_blank" rel="noopener noreferrer">示例公网安备00000000000000号`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("页脚缺少 %s", want)
+		}
+	}
+}
+
 func TestBrowserFlow(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		const origin = "https://id.example.org"

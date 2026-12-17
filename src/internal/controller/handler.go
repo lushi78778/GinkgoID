@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/lushi78778/GinkgoID/docs"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/service"
 	"github.com/lushi78778/GinkgoID/src/internal/version"
@@ -46,8 +46,6 @@ const (
 	cspSameOrigin        = cspCrossRedirect + "; form-action 'self'"
 	cspSameOriginScript  = cspCrossRedirectInit + "; form-action 'self'"
 )
-
-var psbRecordNumberPattern = regexp.MustCompile(`公网安备\s*([0-9]{14})\s*号$`)
 
 // Config 保存构建 HTTP Handler 所需的配置、公开 JWKS、模板文件系统与 Service 集合。
 type Config struct {
@@ -187,7 +185,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	}
 	data["ICPRecordNumber"] = h.cfg.ICPRecordNumber
 	data["PSBRecordNumber"] = h.cfg.PSBRecordNumber
-	data["PSBRecordURL"] = psbRecordURL(h.cfg.PSBRecordNumber)
+	data["PSBRecordURL"] = model.PoliceFilingURL(h.cfg.PSBRecordNumber)
 	data["ReleaseVersion"] = version.Release
 	data["TermsVersion"] = h.cfg.TermsVersion
 	data["PrivacyPolicyVersion"] = h.cfg.PrivacyPolicyVersion
@@ -211,14 +209,6 @@ func (h *Handler) renderPage(w http.ResponseWriter, status int, name string, csp
 	w.Header().Set("Content-Security-Policy", csp)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
-}
-
-func psbRecordURL(recordNumber string) string {
-	const baseURL = "https://beian.mps.gov.cn/"
-	if match := psbRecordNumberPattern.FindStringSubmatch(strings.TrimSpace(recordNumber)); match != nil {
-		return baseURL + "#/query/webSearch?code=" + match[1]
-	}
-	return baseURL
 }
 
 func (h *Handler) renderLocalError(w http.ResponseWriter, status int, code, msg string) {

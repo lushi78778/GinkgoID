@@ -56,6 +56,9 @@ type page struct {
 	ReleaseVersion    string
 	Restart           string
 	Receipt, Deadline string
+	ICPRecordNumber   string
+	PSBRecordNumber   string
+	PSBRecordURL      string
 	ExportAllowed     bool
 	managementPage
 	Profile, Offline                      bool
@@ -303,6 +306,9 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *handler) render(w http.ResponseWriter, p page, status int) {
 	p.ReleaseVersion = version.Release
+	p.ICPRecordNumber = a.cfg.ICPRecordNumber
+	p.PSBRecordNumber = a.cfg.PSBRecordNumber
+	p.PSBRecordURL = model.PoliceFilingURL(p.PSBRecordNumber)
 	var b bytes.Buffer
 	if err := a.tmpl.Execute(&b, p); err != nil {
 		http.Error(w, "页面暂不可用", 500)

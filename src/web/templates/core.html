@@ -196,6 +196,16 @@
       <span>GinkgoID {{.ReleaseVersion}}</span>
       <a class="link" href="https://github.com/lushi78778/GinkgoID" target="_blank" rel="noopener noreferrer" aria-label="GinkgoID 的 GitHub 仓库（新窗口打开）">GitHub</a>
     </div>
+    {{if or .ICPRecordNumber .PSBRecordNumber}}
+    <div class="flex flex-wrap gap-x-4 gap-y-2">
+      {{if .ICPRecordNumber}}
+      <a class="hover:text-brand hover:underline" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{.ICPRecordNumber}}</a>
+      {{end}}
+      {{if .PSBRecordNumber}}
+      <a class="hover:text-brand hover:underline" href="{{.PSBRecordURL}}" target="_blank" rel="noopener noreferrer">{{.PSBRecordNumber}}</a>
+      {{end}}
+    </div>
+    {{end}}
   </div>
 </footer>
 </body></html>

@@ -55,6 +55,8 @@ GinkgoID 是一个单实例、自托管的 OpenID Connect 身份提供方（OP�
 
 在同一浏览器打开 `/setup`，输入票据和邮箱，确认邮件验证码并设置密码。再次登录，登记动态码并保存恢复码。原管理员仍处于待设置状态时，可用 `bootstrap reissue` 替代创建命令。公开启用前核对 `/terms`、`/privacy` 展示的站点主体、联系邮箱与实际处理范围，使用已核实且允许公开的值。
 
+页脚从 `GINKGOID_ICP_RECORD_NUMBER` 和 `GINKGOID_PSB_RECORD_NUMBER` 读取备案。用原域名由 1.x 切到 2.0 时，核对并沿用该站点已有备案值，独立保存在部署配置中。
+
 <a id="oidc"></a>
 ## 接入 OIDC
 
