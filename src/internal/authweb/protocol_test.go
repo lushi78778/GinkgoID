@@ -109,6 +109,46 @@ func TestProtocol(t *testing.T) {
 		get("/reauth", 200)
 		get("/resume", 400)
 		get("/account", 200)
+		const expired = redirectURI + "?error=login_required&state=original"
+		q.Set("max_age", "1")
+		q.Set("prompt", "none")
+		if req(authorize(), "", "", "", 303).Header().Get("Location") != expired {
+			t.Fatal("过期会话的静默授权必须返回 login_required")
+		}
+		q.Del("prompt")
+		beginReauth := func() {
+			t.Helper()
+			delete(jar, sessionCookie)
+			if req(authorize(), "", "", "", 303).Header().Get("Location") != "/reauth" {
+				t.Fatal("缺少会话时应进入重认证")
+			}
+			set(sessionCookie, token)
+		}
+		for _, tc := range []struct{ clientStatus, callback string }{
+			{"paused", redirectURI},
+			{"active", "https://alpha.example.org/updated"},
+		} {
+			beginReauth()
+			if _, err := a.st.Exec(ctx, "UPDATE clients SET status=? WHERE client_id='alpha'", tc.clientStatus); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.st.Exec(ctx, "UPDATE op_clients SET redirect_uri=? WHERE client_id='alpha'", tc.callback); err != nil {
+				t.Fatal(err)
+			}
+			if req("/resume", "", "", "", 400).Header().Get("Location") != "" || jar[resumeOP] != nil {
+				t.Fatal("暂停或回调变更后不得向原地址回跳")
+			}
+			if _, err := a.st.Exec(ctx, "UPDATE clients SET status='active' WHERE client_id='alpha'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.st.Exec(ctx, "UPDATE op_clients SET redirect_uri=? WHERE client_id='alpha'", redirectURI); err != nil {
+				t.Fatal(err)
+			}
+		}
+		beginReauth()
+		if req("/resume", "", "", "", 303).Header().Get("Location") != expired {
+			t.Fatal("回调仍有效时，续接到期授权应返回 login_required")
+		}
 		q.Del("max_age")
 		consent := func() string {
 			t.Helper()

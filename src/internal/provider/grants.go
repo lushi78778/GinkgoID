@@ -67,6 +67,12 @@ type Request struct {
 	Client, Redirect, Scope, Nonce, State, Challenge string
 	MaxAge                                           *int64 `json:"max_age,omitempty"`
 }
+
+// RequiresReauth 用于授权入口。到期秒不再接受，零值要求重新认证一次。
+func (r Request) RequiresReauth(issued, now int64) bool {
+	return r.MaxAge != nil && (*r.MaxAge == 0 || now-issued >= *r.MaxAge)
+}
+
 type Session struct{ Token, Browser string }
 
 func (Session) String() string   { return "<redacted>" }

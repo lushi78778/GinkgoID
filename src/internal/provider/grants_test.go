@@ -170,6 +170,9 @@ func TestGrantLifecycle(t *testing.T) {
 			t.Fatalf("超过 max_age 应返回 ErrLogin，实际 %v", err)
 		}
 		exactAge := int64(120)
+		if r := (Request{MaxAge: &exactAge}); !r.RequiresReauth(now-120, now) || r.RequiresReauth(now-119, now) {
+			t.Fatal("授权入口与数据库必须使用相同的到期边界")
+		}
 		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &exactAge}, b); !errors.Is(err, ErrLogin) {
 			t.Fatalf("恰好达到 max_age 边界应返回 ErrLogin，实际 %v", err)
 		}

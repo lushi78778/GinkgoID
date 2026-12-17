@@ -60,20 +60,6 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return identity.ErrInvalidInput
 		}
 		request = pending.Request
-		if request.MaxAge != nil && *request.MaxAge > 0 {
-			issued, err := provider.AuthTime(r.Context(), a.st, b, now)
-			if err != nil {
-				if errors.Is(err, provider.ErrLogin) {
-					callbackOP(w, r, request.Redirect, request.State, "error", "login_required")
-					return nil
-				}
-				return err
-			}
-			if now-issued >= *request.MaxAge {
-				callbackOP(w, r, request.Redirect, request.State, "error", "login_required")
-				return nil
-			}
-		}
 	} else {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || len(r.URL.RawQuery) > 4096 || !fields(q, "response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age") {
@@ -108,21 +94,19 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 		if prompt != "" && prompt != "consent" && prompt != "none" && prompt != "login" && prompt != "login consent" {
 			return reject("invalid_request")
 		}
-		age := int64(1 << 40)
 		if q.Has("max_age") {
 			n, e := strconv.ParseUint(q.Get("max_age"), 10, 32)
 			if e != nil {
 				return reject("invalid_request")
 			}
-			age = int64(n)
-			maxAge := age
+			maxAge := int64(n)
 			request.MaxAge = &maxAge
 		}
 		issued, err := provider.AuthTime(r.Context(), a.st, b, now)
 		if err != nil && !errors.Is(err, provider.ErrLogin) {
 			return err
 		}
-		need := err != nil || age == 0 || now-issued > age || strings.Contains(prompt, "login")
+		need := err != nil || request.RequiresReauth(issued, now) || strings.Contains(prompt, "login")
 		put(w, resumeOP, "", -1)
 		put(w, flowOP, "", -1)
 		if prompt == "none" {
@@ -144,6 +128,18 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 		}
 	}
 	handle, err := provider.Begin(r.Context(), a.st, request, b)
+	if errors.Is(err, provider.ErrLogin) {
+		// 恢复授权和并发到期共用数据库判定。回跳前再次核对当前客户端与回调地址。
+		c, err := provider.Lookup(r.Context(), a.st, request.Client)
+		if err != nil {
+			return err
+		}
+		if c.Redirect != request.Redirect {
+			return provider.ErrGrant
+		}
+		callbackOP(w, r, c.Redirect, request.State, "error", "login_required")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
