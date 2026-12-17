@@ -1,0 +1,133 @@
+{{/* 复用 1.5 的账号侧栏与设置区。路由、授权状态和表单字段由 2.0 提供。 */}}
+{{define "core_account"}}
+<section class="account-grid" aria-labelledby="account-title">
+  <header class="account-heading">
+    <div class="profile">
+      <svg viewBox="0 0 64 64" width="68" height="68" aria-hidden="true">
+        <circle cx="32" cy="32" r="32" fill="#e4efe9"/>
+        <circle cx="32" cy="24" r="11" fill="currentColor"/>
+        <path fill="currentColor" d="M10 54a23 20 0 0 1 44 0A32 32 0 0 1 10 54"/>
+      </svg>
+      <div>
+        <h1 id="account-title" class="page-title">我的账号</h1>
+        <p class="muted">{{.Name}}</p>
+        {{if not .Restricted}}<p class="muted">主体标识 <code>{{.Subject}}</code></p>{{end}}
+      </div>
+    </div>
+    <nav class="account-links" aria-label="账号页面导航">
+      {{if not .Restricted}}<a href="#account-security">登录方式</a>{{end}}
+      {{if .Applications}}<a href="#account-authorizations">已授权站点</a>{{end}}
+      <a href="#account-signout">退出</a>
+    </nav>
+    {{if not .Restricted}}
+    <nav class="admin-links" aria-label="账号功能">
+      <a href="/account/privacy">个人数据与注销</a>
+      {{if .Portal}}<a href="/developer">开发者门户</a>{{end}}
+      {{if .TransferAction}}
+      <a href="/admin/apps">接入审核与客户端管理</a>
+      <a href="/admin/users">账号管理</a>
+      {{end}}
+    </nav>
+    {{end}}
+  </header>
+
+  <div class="settings">
+    {{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}
+    {{if .Restricted}}
+    <p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>
+    {{else}}
+    <section class="panel space-y-4" aria-labelledby="account-security">
+      <h2 class="section-title" id="account-security">登录方式</h2>
+      <p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
+      {{template "passkey" .}}
+      {{if .CanEnroll}}{{template "enroll" .}}{{end}}
+      {{range .Passkeys}}
+      <form method="post" action="/account/passkey/remove" class="panel space-y-4">
+        <input type="hidden" name="csrf" value="{{call $.CSRF "/account/passkey/remove"}}">
+        <input type="hidden" name="reference" value="{{.Reference}}">
+        <p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
+        <label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
+        <button class="btn btn-secondary">移除通行密钥</button>
+      </form>
+      {{end}}
+    </section>
+
+    {{if .TransferAction}}
+    <details class="panel">
+      <summary>交接管理员权限</summary>
+      <form method="post" action="/account/transfer" class="space-y-4">
+        <input type="hidden" name="csrf" value="{{call .CSRF "/account/transfer"}}">
+        <input type="hidden" name="action_id" value="{{.TransferAction}}">
+        <p>请先核对接任人的主体标识。双方需在五分钟内完成强认证，接任人须已设置本站密码、动态码并保留恢复码。</p>
+        <label class="field">接任人主体标识<input name="target" required pattern="[A-Za-z0-9_\-]{22}" autocomplete="off"></label>
+        <label class="field">再次输入主体标识<input name="repeat_target" required autocomplete="off"></label>
+        <label><input type="checkbox" name="confirm" required> 确认交出我的管理员权限，双方都需重新登录</label>
+        <button class="btn btn-secondary">确认交接</button>
+      </form>
+    </details>
+    {{end}}
+
+    {{if .CanChangeEmail}}
+    <details class="panel">
+      <summary>更换邮箱</summary>
+      <form method="post" action="/account/email/send" class="space-y-4">
+        <input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
+        <label class="field">新邮箱<input name="email" type="email" autocomplete="email" required></label>
+        <p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，所有设备需重新登录。</p>
+        <button class="btn btn-primary">发送换绑验证码</button>
+      </form>
+    </details>
+    {{end}}
+
+    <details class="panel">
+      <summary>修改密码</summary>
+      <form method="post" action="/account/password" class="space-y-4">
+        <input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
+        <label class="field">当前密码<input type="password" name="current" required autocomplete="current-password"></label>
+        <label class="field">新密码（至少 12 个字符）<input type="password" name="next" minlength="12" required autocomplete="new-password"></label>
+        <label class="field">再次输入新密码<input type="password" name="repeat" minlength="12" required autocomplete="new-password"></label>
+        <p>修改后所有设备都需要重新登录。</p>
+        <button class="btn btn-primary">保存新密码</button>
+      </form>
+    </details>
+
+    {{if .Providers}}
+    <section class="panel space-y-4">
+      <h2 class="section-title">第三方账号</h2>
+      <p>请在本地强认证后 5 分钟内操作，完成后需重新登录。</p>
+      {{range $name, $bound := .Providers}}
+      {{if $bound}}
+      <form method="post" action="/auth/{{$name}}/unbind/remove">
+        <input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}">
+        <label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label>
+        <button class="btn btn-secondary">解除绑定</button>
+      </form>
+      {{else}}
+      <form method="post" action="/auth/{{$name}}/bind/start">
+        <input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}">
+        <button class="btn btn-secondary">绑定 {{$name}}</button>
+      </form>
+      {{end}}
+      {{end}}
+    </section>
+    {{end}}
+    {{end}}
+
+    {{if .Applications}}
+    <section class="panel space-y-4" aria-labelledby="account-authorizations">
+      <h2 class="section-title" id="account-authorizations">已授权站点</h2>
+      {{range .Applications}}
+      <form method="post" action="/account/withdraw" class="space-y-4">
+        <input type="hidden" name="csrf" value="{{call $.CSRF "/account/withdraw"}}">
+        <input type="hidden" name="client_id" value="{{.}}">
+        <label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
+        <button class="btn btn-secondary">撤回授权</button>
+      </form>
+      {{end}}
+    </section>
+    {{end}}
+
+    <div id="account-signout">{{template "core_logout" .}}</div>
+  </div>
+</section>
+{{end}}

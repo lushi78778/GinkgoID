@@ -114,7 +114,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if err = a.initProviders(ctx); err != nil {
 		return nil, err
 	}
-	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName}).ParseFS(web.FS, "templates/core.html", "templates/core_management.html"); err != nil {
+	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html"); err != nil {
 		return nil, err
 	}
 	return a, nil

@@ -37,6 +37,11 @@ function otp(secret) {
   const inbox = require('node:readline').createInterface({input:process.stdin});
   const lines = inbox[Symbol.asyncIterator]();
   const ticket = (await lines.next()).value;
+  await page.goto(origin+'/login');
+  await page.getByRole('heading', {name:'登录 GinkgoID',exact:true}).waitFor();
+  assert.equal(await page.locator('main').getAttribute('data-page'), 'login');
+  assert.equal(await page.locator('main .brand-mark').isVisible(), true);
+  await fits();
   await page.goto(origin+'/register');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').getAttribute('href'),'#main');
@@ -48,6 +53,17 @@ function otp(secret) {
   await fill('username','webuser');await fill('password',password);
   await page.check('[name=terms]');await page.check('[name=privacy]');await fits();
   await click('完成注册');await wait('/login');await login();await wait('/account');
+  await page.getByRole('heading', {name:'我的账号',exact:true}).waitFor();
+  const [profileBox, settingsBox] = await Promise.all([
+    page.locator('.account-heading').boundingBox(),
+    page.locator('.account-grid .settings').boundingBox(),
+  ]);
+  assert(profileBox && settingsBox);
+  if (page.viewportSize().width >= 1024) {
+    assert(profileBox.x + profileBox.width <= settingsBox.x);
+  } else {
+    assert(profileBox.y + profileBox.height <= settingsBox.y);
+  }
   await page.goto(origin+'/login');await wait('/account');await fits();
   await click('退出当前浏览器');await wait('/login');await login();await wait('/account');
   await click('添加通行密钥');await click('在设备上创建通行密钥');await wait('/login');

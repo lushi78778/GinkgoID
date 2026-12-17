@@ -27,7 +27,8 @@ async function main() {
         };
         const login = await get('/login');
         await page.getByRole('heading', { name: '登录 GinkgoID', exact: true }).waitFor();
-        assert.ok((await page.locator('header').innerText()).includes(version));
+        const pageChrome = await page.locator('body > header, body > footer').allTextContents();
+        assert.ok(pageChrome.some(part => part.includes(version)));
         assert.match(login.headers()['cache-control'], /no-store/);
         assert.ok(login.headers()['strict-transport-security']);
         await page.keyboard.press('Tab');

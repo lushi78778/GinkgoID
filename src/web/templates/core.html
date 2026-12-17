@@ -6,21 +6,39 @@
 <input type="hidden" name="challenge"><input type="hidden" name="response">
 <button type="submit" class="btn btn-secondary">{{if eq .Screen "account"}}添加通行密钥{{else}}使用通行密钥登录{{end}}</button>
 <p class="muted" role="status" data-passkey-status hidden></p></form>{{end}}
+{{define "core_logout"}}<form action="/logout" method="post" class="panel"><input type="hidden" name="csrf" value="{{call .CSRF "/logout"}}"><button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>{{end}}
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GinkgoID · 账号中心</title><link rel="stylesheet" href="/static/core.css"><script src="/static/core.js" defer></script><link rel="stylesheet" href="/static/app.css">{{if ne .Screen "secret"}}<script src="/static/passkeys.js" defer></script>{{end}}{{if .Path}}<link rel="stylesheet" href="/static/core_portal.css">{{if ne .Screen "secret"}}<script src="/static/core_portal.js" defer></script>{{end}}{{end}}</head>
-<body data-restart="{{.Restart}}"><a class="skip-main" href="#main">跳至主要内容</a><header class="site-header"><nav class="shell site-nav"><a class="site-name" href="/"><img src="/static/logo.png" alt="" width="28" height="28">GinkgoID</a><span class="muted">{{.ReleaseVersion}}</span></nav></header>
-<main id="main" tabindex="-1" class="shell main-content"><section class="narrow space-y-5">
+<title>GinkgoID · 账号中心</title><link rel="icon" type="image/png" href="/static/logo.png"><link rel="stylesheet" href="/static/core.css"><script src="/static/core.js" defer></script><link rel="stylesheet" href="/static/app.css">{{if ne .Screen "secret"}}<script src="/static/passkeys.js" defer></script>{{end}}{{if .Path}}<link rel="stylesheet" href="/static/core_portal.css">{{if ne .Screen "secret"}}<script src="/static/core_portal.js" defer></script>{{end}}{{end}}</head>
+<body class="flex min-h-screen flex-col" data-restart="{{.Restart}}">
+<a class="skip-main focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳至主要内容</a>
+<header class="site-header">
+  <div class="shell site-nav">
+    <a class="site-name" href="/"><img src="/static/logo.png" alt="" width="32" height="32">GinkgoID</a>
+    <nav aria-label="主导航"><a class="link" href="/account"{{if eq .Screen "account"}} aria-current="page"{{end}}>我的账户</a></nav>
+  </div>
+</header>
+{{/* 1.5 的登录居中样式沿用 data-page 标识。表单仍按 2.0 的页面状态处理。 */}}
+<main id="main" tabindex="-1" class="shell main-content flex-1" data-page="{{if eq .Screen "password"}}login{{else}}{{.Screen}}{{end}}">
+{{if eq .Screen "account"}}{{template "core_account" .}}{{else}}
+<section class="{{if .Path}}management{{else}}narrow{{end}} space-y-5">
 {{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}
 {{if .Path}}{{template "management" .}}
 {{else if eq .Screen "login"}}
-<h1 class="page-title">登录 GinkgoID</h1><a href="/closure">核对或撤销注销</a>
-<form action="/identify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">{{template "username"}}
+<header class="space-y-2"><img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72"><h1 class="page-title">登录 GinkgoID</h1></header>
+<form action="/identify" method="post" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">
+<label class="field"><span class="sr-only">用户名</span><input name="username" placeholder="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label>
 <button type="submit" class="btn btn-primary">下一步</button></form>
+<div class="other-login">
+<p class="divider">或</p>
 {{template "passkey" .}}
-{{if .Registration}}<a class="link" href="/register">注册新账号</a>{{end}}
+{{if .Providers}}<div class="provider-buttons">
 {{range $name, $_ := .Providers}}
-<form method="post" action="/auth/{{$name}}/login/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/login/start" $name)}}"><button class="btn btn-secondary">使用 {{$name}} 登录</button></form>{{end}}
+<form method="post" action="/auth/{{$name}}/login/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/login/start" $name)}}"><button class="btn btn-secondary" type="submit">使用 {{$name}} 登录</button></form>{{end}}
+</div>{{end}}
+</div>
+<p class="muted text-center">{{if .Registration}}<a class="link" href="/register">注册新账号</a> · {{end}}<a class="link" href="/closure">核对或撤销注销</a></p>
 {{else if eq .Screen "upstream"}}
 <h1 class="page-title">前往 {{.Provider}}</h1>
 <p>请核对即将授权的账号。授权后还需返回本站确认。</p><a class="btn btn-primary" rel="noreferrer noopener" href="{{.Next}}">继续授权</a>
@@ -35,7 +53,7 @@
 {{if eq .Mode "bind"}}<p>绑定后此第三方账号可用于登录。完成后需重新登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>{{end}}
 <button class="btn btn-primary">确认并继续</button></form>{{end}}
 {{else if eq .Screen "password"}}
-<h1 class="page-title">输入密码</h1><p>{{.Name}} · <a class="link" href="/login">切换账号</a></p>
+<header class="space-y-2"><img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72"><h1 class="page-title">输入密码</h1><p class="muted">{{.Name}} · <a class="link" href="/login">切换账号</a></p></header>
 <form action="/login" method="post" class="space-y-4">
 <input type="hidden" name="username" value="{{.Name}}"><input type="hidden" name="csrf" value="{{call .CSRF "/login"}}">
 <label class="field">密码<input type="password" name="password" required autocomplete="current-password"></label>
@@ -77,49 +95,6 @@
 <form method="post" action="/closure"><input type="hidden" name="csrf" value="{{call .CSRF "/closure"}}">
 <label class="field">撤销票据<input type="password" autocomplete="off" name="ticket" required></label><button class="btn btn-secondary">核对期限</button></form>
 <a href="/login">返回登录</a>
-{{else if eq .Screen "account"}}
-{{range .Applications}}<form method="post" action="/account/withdraw" class="panel space-y-4">
-<input type="hidden" name="csrf" value="{{call $.CSRF "/account/withdraw"}}"><input type="hidden" name="client_id" value="{{.}}">
-<label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
-<button class="btn btn-secondary">撤回授权</button></form>{{end}}
-<h1 class="page-title">我的账号</h1><p>{{.Name}}</p>{{if .Restricted}}<p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>{{else}}
-<a class="link" href="/account/privacy">个人数据与注销</a> {{if .Portal}}<a class="link" href="/developer">开发者门户</a>{{end}}
-{{if .TransferAction}}<a class="link" href="/admin/apps">接入审核与客户端管理</a> · <a class="link" href="/admin/users">账号管理</a>{{end}}
-<p class="muted">主体标识 <code>{{.Subject}}</code></p>
-<div class="panel space-y-4"><h2 class="section-title">登录方式</h2><p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
-{{template "passkey" .}}{{if .CanEnroll}}{{template "enroll" .}}{{end}}</div>
-{{range .Passkeys}}
-<form method="post" action="/account/passkey/remove" class="panel space-y-4">
-<input type="hidden" name="csrf" value="{{call $.CSRF "/account/passkey/remove"}}"><input type="hidden" name="reference" value="{{.Reference}}">
-<p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
-<label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
-<button class="btn btn-secondary">移除通行密钥</button></form>{{end}}
-{{if .TransferAction}}<details class="panel"><summary>交接管理员权限</summary>
-<form method="post" action="/account/transfer" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF "/account/transfer"}}"><input type="hidden" name="action_id" value="{{.TransferAction}}">
-<p>请先核对接任人的主体标识。双方需在五分钟内完成强认证，接任人须已设置本站密码、动态码并保留恢复码。</p>
-<label class="field">接任人主体标识<input name="target" required pattern="[A-Za-z0-9_\-]{22}" autocomplete="off"></label>
-<label class="field">再次输入主体标识<input name="repeat_target" required autocomplete="off"></label>
-<label><input type="checkbox" name="confirm" required> 确认交出我的管理员权限，双方都需重新登录</label>
-<button class="btn btn-secondary">确认交接</button></form></details>{{end}}
-{{if .CanChangeEmail}}<details class="panel"><summary>更换邮箱</summary>
-<form method="post" action="/account/email/send" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
-<label class="field">新邮箱<input name="email" type="email" autocomplete="email" required></label>
-<p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，所有设备需重新登录。</p>
-<button class="btn btn-primary">发送换绑验证码</button></form></details>{{end}}
-<details class="panel"><summary>修改密码</summary>
-<form method="post" action="/account/password" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
-<label class="field">当前密码<input type="password" name="current" required autocomplete="current-password"></label>
-<label class="field">新密码（至少 12 个字符）<input type="password" name="next" minlength="12" required autocomplete="new-password"></label>
-<label class="field">再次输入新密码<input type="password" name="repeat" minlength="12" required autocomplete="new-password"></label>
-<p>修改后所有设备都需要重新登录。</p><button class="btn btn-primary">保存新密码</button></form></details>
-{{if .Providers}}<section class="panel space-y-4"><h2 class="section-title">第三方账号</h2><p>请在本地强认证后 5 分钟内操作，完成后需重新登录。</p>
-{{range $name,$bound:=.Providers}}{{if $bound}}
-<form method="post" action="/auth/{{$name}}/unbind/remove"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}"><label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label><button class="btn btn-secondary">解除绑定</button></form>
-{{else}}<form method="post" action="/auth/{{$name}}/bind/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}"><button class="btn btn-secondary">绑定 {{$name}}</button></form>{{end}}{{end}}</section>{{end}}
-{{end}}
 {{else if eq .Screen "email-change"}}
 <h1 class="page-title">验证新邮箱</h1><p>{{.Email}}</p>
 <form method="post" action="/account/email" class="space-y-4">
@@ -207,9 +182,20 @@
 {{if .PrivacyDistribution}}<dt>内容分发</dt><dd>{{.PrivacyDistribution}}</dd>{{end}}
 </dl>
 <article class="policy-body">{{.Article}}</article>{{end}}
-{{if or (eq .Screen "account") (eq .Screen "verify") (eq .Screen "enroll") (eq .Screen "retry")}}
-<form action="/logout" method="post" class="panel"><input type="hidden" name="csrf" value="{{call .CSRF "/logout"}}"><button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>
+{{if or (eq .Screen "verify") (eq .Screen "enroll") (eq .Screen "retry")}}
+{{template "core_logout" .}}
 {{else if ne .Screen "login"}}<p><a class="link" href="/login">返回登录</a></p>{{end}}
-</section></main>
-<footer class="shell"><nav aria-label="服务规则"><a class="link" href="/terms">账号服务协议</a> <a class="link" href="/privacy">个人信息处理规则</a></nav></footer>
+</section>{{end}}</main>
+<footer class="site-footer">
+  <div class="shell site-nav text-sm text-muted">
+    <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="服务规则">
+      <a class="hover:text-brand hover:underline" href="/terms">账号服务协议</a>
+      <a class="hover:text-brand hover:underline" href="/privacy">个人信息处理规则</a>
+    </nav>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <span>GinkgoID {{.ReleaseVersion}}</span>
+      <a class="link" href="https://github.com/lushi78778/GinkgoID" target="_blank" rel="noopener noreferrer" aria-label="GinkgoID 的 GitHub 仓库（新窗口打开）">GitHub</a>
+    </div>
+  </div>
+</footer>
 </body></html>
