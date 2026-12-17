@@ -20,15 +20,16 @@ func TestLayerImports(t *testing.T) {
 	allowed := map[string][]string{
 		"api":        {},
 		"provider":   {"identity", "storage", "model", "oidc"},
-		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs"},
+		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs", "version"},
 		"router":     {"controller"},
-		"controller": {"api", "config", "model", "oidc", "service"},
+		"controller": {"api", "config", "model", "oidc", "service", "version"},
 		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
 		"dao":        {"model"},
 		"storage":    {"config", "model", "migrations"},
 		"identity":   {"mailer", "model", "storage", "upstream"},
 		"upstream":   {"model"},
 		"migrations": {},
+		"version":    {},
 
 		"journal": {"model"},
 		"config":  {"model"},

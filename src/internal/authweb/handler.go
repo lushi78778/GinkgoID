@@ -26,6 +26,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/provider"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
+	"github.com/lushi78778/GinkgoID/src/internal/version"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
@@ -52,6 +53,7 @@ type handler struct {
 }
 
 type page struct {
+	ReleaseVersion    string
 	Restart           string
 	Receipt, Deadline string
 	ExportAllowed     bool
@@ -296,6 +298,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *handler) render(w http.ResponseWriter, p page, status int) {
+	p.ReleaseVersion = version.Release
 	var b bytes.Buffer
 	if err := a.tmpl.Execute(&b, p); err != nil {
 		http.Error(w, "页面暂不可用", 500)

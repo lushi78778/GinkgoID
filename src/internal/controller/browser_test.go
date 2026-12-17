@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
+	"github.com/lushi78778/GinkgoID/src/internal/version"
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
@@ -33,7 +34,7 @@ func TestHomeRecordLinks(t *testing.T) {
 		t.Fatalf("首页状态码为 %d", w.Code)
 	}
 	for _, want := range []string{
-		"GinkgoID " + releaseVersion,
+		"GinkgoID " + version.Release,
 		`href="https://github.com/lushi78778/GinkgoID" target="_blank" rel="noopener noreferrer"`,
 		`href="/developers"`,
 		`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">某ICP备00000000号-1</a>`,

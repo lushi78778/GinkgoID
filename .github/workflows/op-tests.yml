@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - name: 核对发布标签与页面版本
         if: github.ref_type == 'tag'
-        run: grep -Fx "const releaseVersion = \"$GITHUB_REF_NAME\"" src/internal/controller/handler.go
+        run: grep -Fx "const Release = \"$GITHUB_REF_NAME\"" src/internal/version/version.go
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod

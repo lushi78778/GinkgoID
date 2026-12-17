@@ -20,6 +20,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
+	"github.com/lushi78778/GinkgoID/src/internal/version"
 )
 
 func testApp(t *testing.T, driver storage.Driver, origin string, send func(context.Context, mailer.Message) error) http.Handler {
@@ -141,6 +142,9 @@ func TestBrowserFlow(t *testing.T) {
 		}
 		adminSetup()
 		home := get("/login", 200)
+		if !strings.Contains(home, version.Release) {
+			t.Fatal("2.0 登录页未显示当前服务版本")
+		}
 		request("/identify", "csrf=bad", origin, form, 403)
 		request("/identify", "csrf=bad", "https://other.example.org", form, 403)
 		request("/identify", "csrf=a&csrf=b", origin, form, 400)
