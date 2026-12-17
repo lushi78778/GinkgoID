@@ -73,7 +73,11 @@ type page struct {
 	Enroll                                identity.Enrollment
 	Registration                          bool
 	Article                               template.HTML
-	Version                               string
+	Version, DocumentTitle                string
+	Issuer, LegalEffectiveDate            string
+	PrivacyController, PrivacyContact     string
+	PrivacyStorage, PrivacyMail           string
+	PrivacyDistribution                   string
 	CSRF                                  func(string) string
 }
 
@@ -435,10 +439,17 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		case "/terms", "/privacy":
 			name := "GinkgoID-账号服务协议.md"
 			p.Version = a.cfg.TermsVersion
+			p.DocumentTitle = "GinkgoID 账号服务协议"
 			if path == "/privacy" {
 				name = "GinkgoID-个人信息处理规则.md"
 				p.Version = a.cfg.PrivacyPolicyVersion
+				p.DocumentTitle = "GinkgoID 个人信息处理规则"
 			}
+			// 站点地址以数据库登记的 issuer 为准，联系信息仅采用运维明确配置的公开值。
+			p.Issuer, p.LegalEffectiveDate = a.origin, a.cfg.LegalEffectiveDate
+			p.PrivacyController, p.PrivacyContact = a.cfg.PrivacyController, a.cfg.PrivacyContactEmail
+			p.PrivacyStorage, p.PrivacyMail = a.cfg.PrivacyStorage, a.cfg.PrivacyMailDelivery
+			p.PrivacyDistribution = a.cfg.PrivacyDistribution
 			body, err := docs.RenderArticle(name)
 			if err != nil {
 				return err

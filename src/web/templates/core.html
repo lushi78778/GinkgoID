@@ -194,8 +194,22 @@
 <p><label><input name="terms" type="checkbox" required> 同意</label> <a class="link" href="/terms" target="_blank" rel="noopener">账号服务协议</a></p>
 <p><label><input name="privacy" type="checkbox" required> 已阅读并同意</label> <a class="link" href="/privacy" target="_blank" rel="noopener">个人信息处理规则</a></p>
 <button type="submit" class="btn btn-primary">完成注册</button></form>
-{{else if eq .Screen "article"}}<p class="notice">测试站文档 · {{.Version}}</p><article class="policy-body">{{.Article}}</article>{{end}}
+{{else if eq .Screen "article"}}
+<h1 class="page-title">{{.DocumentTitle}}</h1>
+<dl class="panel-muted" aria-label="文件与站点信息">
+<dt>文件版本</dt><dd>{{.Version}}</dd>
+<dt>服务地址</dt><dd><a href="{{.Issuer}}">{{.Issuer}}</a></dd>
+{{if .LegalEffectiveDate}}<dt>生效日期</dt><dd><time datetime="{{.LegalEffectiveDate}}">{{.LegalEffectiveDate}}</time></dd>{{end}}
+{{if .PrivacyController}}<dt>服务提供者和个人信息处理者</dt><dd>{{.PrivacyController}}</dd>{{end}}
+{{if .PrivacyContact}}<dt>联系邮箱</dt><dd><a href="mailto:{{.PrivacyContact}}">{{.PrivacyContact}}</a></dd>{{end}}
+{{if .PrivacyStorage}}<dt>运行与数据存储</dt><dd>{{.PrivacyStorage}}</dd>{{end}}
+{{if .PrivacyMail}}<dt>邮件投递</dt><dd>{{.PrivacyMail}}</dd>{{end}}
+{{if .PrivacyDistribution}}<dt>内容分发</dt><dd>{{.PrivacyDistribution}}</dd>{{end}}
+</dl>
+<article class="policy-body">{{.Article}}</article>{{end}}
 {{if or (eq .Screen "account") (eq .Screen "verify") (eq .Screen "enroll") (eq .Screen "retry")}}
 <form action="/logout" method="post" class="panel"><input type="hidden" name="csrf" value="{{call .CSRF "/logout"}}"><button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>
 {{else if ne .Screen "login"}}<p><a class="link" href="/login">返回登录</a></p>{{end}}
-</section></main></body></html>
+</section></main>
+<footer class="shell"><nav aria-label="服务规则"><a class="link" href="/terms">账号服务协议</a> <a class="link" href="/privacy">个人信息处理规则</a></nav></footer>
+</body></html>

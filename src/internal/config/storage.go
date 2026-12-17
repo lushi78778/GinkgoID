@@ -12,6 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
 // 存储驱动取值。只接受这两个明确值，缺省不猜测。
@@ -212,5 +215,26 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, err
 		}
 	}
-	return Config{PortalEnabled: portal, External: clients, TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, AllowRegistration: allow, TrustedProxyCIDRs: proxies}, nil
+	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
+	contact := get("GINKGOID_PRIVACY_CONTACT_EMAIL")
+	if contact != "" {
+		email, _, err := model.NormalizeEmail(contact)
+		if err != nil {
+			return Config{}, errors.New("GINKGOID_PRIVACY_CONTACT_EMAIL 不是有效邮箱")
+		}
+		contact = email
+	}
+	effective := get("GINKGOID_LEGAL_EFFECTIVE_DATE")
+	if effective != "" {
+		if _, err := time.Parse(time.DateOnly, effective); err != nil {
+			return Config{}, errors.New("GINKGOID_LEGAL_EFFECTIVE_DATE 必须使用 YYYY-MM-DD")
+		}
+	}
+	return Config{
+		PortalEnabled: portal, External: clients, AllowRegistration: allow, TrustedProxyCIDRs: proxies,
+		TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, LegalEffectiveDate: effective,
+		PrivacyController: get("GINKGOID_PRIVACY_CONTROLLER_NAME"), PrivacyContactEmail: contact,
+		PrivacyStorage: get("GINKGOID_PRIVACY_STORAGE"), PrivacyMailDelivery: get("GINKGOID_PRIVACY_MAIL_DELIVERY"),
+		PrivacyDistribution: get("GINKGOID_PRIVACY_DISTRIBUTION"),
+	}, nil
 }

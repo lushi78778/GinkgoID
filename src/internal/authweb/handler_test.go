@@ -54,7 +54,18 @@ func TestBrowserFlow(t *testing.T) {
 			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
 			return nil
 		})
+		app.(*handler).cfg.PrivacyController = "测试站运营者"
+		app.(*handler).cfg.PrivacyContactEmail = "privacy@example.org"
+		app.(*handler).cfg.LegalEffectiveDate = "2026-12-16"
 		jar, get, post, request := browserRequests(t, app, origin)
+		for _, path := range []string{"/terms", "/privacy"} {
+			body := get(path, 200)
+			for _, want := range []string{origin, "测试站运营者", "mailto:privacy@example.org", "2026-12-16", "文件版本"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s 未显示 %s", path, want)
+				}
+			}
+		}
 		const form = "application/x-www-form-urlencoded"
 		adminSetup := func() {
 			st := app.(*handler).st
@@ -144,6 +155,9 @@ func TestBrowserFlow(t *testing.T) {
 		home := get("/login", 200)
 		if !strings.Contains(home, version.Release) {
 			t.Fatal("2.0 登录页未显示当前服务版本")
+		}
+		if !strings.Contains(home, `href="/terms"`) || !strings.Contains(home, `href="/privacy"`) {
+			t.Fatal("登录页缺少公开规则入口")
 		}
 		request("/identify", "csrf=bad", origin, form, 403)
 		request("/identify", "csrf=bad", "https://other.example.org", form, 403)
