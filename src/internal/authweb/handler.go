@@ -74,6 +74,7 @@ type page struct {
 	CanEnroll                             bool
 	Screen, Name, Message, Email, Subject string
 	Enroll                                identity.Enrollment
+	EnrollQR                              template.URL
 	Registration                          bool
 	Article                               template.HTML
 	Version, DocumentTitle                string
@@ -309,10 +310,16 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 	p.ICPRecordNumber = a.cfg.ICPRecordNumber
 	p.PSBRecordNumber = a.cfg.PSBRecordNumber
 	p.PSBRecordURL = model.PoliceFilingURL(p.PSBRecordNumber)
+	p.EnrollQR = web.TOTPQRCode(p.Enroll.Account, p.Enroll.Secret)
 	var b bytes.Buffer
 	if err := a.tmpl.Execute(&b, p); err != nil {
 		http.Error(w, "页面暂不可用", 500)
 		return
+	}
+	if p.EnrollQR != "" {
+		// 仅在已授权的登记响应上允许内嵌图片，保留页面原有 CSP。
+		csp := w.Header().Get("Content-Security-Policy")
+		w.Header().Set("Content-Security-Policy", csp+"; img-src 'self' data:")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

@@ -130,9 +130,20 @@ func TestBrowserFlow(t *testing.T) {
 			credentials := url.Values{"username": {"owner"}, "password": {"administrator-password"}}
 			post(login, "/login", credentials, 303)
 			get("/account", 303)
-			enroll := post(get("/verify", 200), "/enroll", url.Values{}, 200).Body.String()
+			verify := request("/verify", "", "", "", 200)
+			if strings.Contains(verify.Header().Get("Content-Security-Policy"), "data:") {
+				t.Fatal("普通验证页不应开放内嵌图片")
+			}
+			setup := post(verify.Body.String(), "/enroll", url.Values{}, 200)
+			if !strings.Contains(setup.Header().Get("Content-Security-Policy"), "img-src 'self' data:") || setup.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("二维码登记页应只在原 CSP 上放行内嵌图片，并禁止缓存")
+			}
+			enroll := setup.Body.String()
 			activate := func(html string) string {
 				t.Helper()
+				if !strings.Contains(html, `src="data:image/png;base64,`) || !strings.Contains(html, `alt="动态验证码设置二维码"`) {
+					t.Fatal("动态码登记与恢复页应显示本地生成的二维码")
+				}
 				secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(regexp.MustCompile(`id="secret">([^<]+)`).FindStringSubmatch(html)[1])
 				if err != nil {
 					t.Fatal(err)

@@ -37,16 +37,17 @@ func NewMFA(key []byte) (*MFA, error) {
 
 // Enrollment 仅在登记时展示一次。确认页只需回传密封包和用户输入的两种码。
 type Enrollment struct {
-	Secret string    `json:"-"`
-	Codes  [8]string `json:"-"`
-	Packet string    `json:"-"`
+	Account string    `json:"-"`
+	Secret  string    `json:"-"`
+	Codes   [8]string `json:"-"`
+	Packet  string    `json:"-"`
 }
 
 func (Enrollment) String() string   { return "<redacted>" }
 func (Enrollment) GoString() string { return "<redacted>" }
 
 type factorProof struct {
-	method              string
+	method, username    string
 	id, version, issued int64
 	token, browser      [32]byte
 	admin, first        bool
@@ -57,11 +58,11 @@ func proof(ctx context.Context, s *storage.Store, token, browser string, now int
 	if len(token) != 43 || len(browser) != 43 {
 		return p, ErrInvalidCredentials
 	}
-	err := s.QueryRow(ctx, `SELECT c.user_id,c.security_version,c.issued_at,c.auth_method,c.purpose='first',
+	err := s.QueryRow(ctx, `SELECT c.user_id,c.security_version,c.issued_at,c.auth_method,c.purpose='first',u.username,
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
  FROM login_credentials c JOIN users u ON u.id=c.user_id
  WHERE c.token_hash=? AND c.browser_hash=? AND c.issued_at<=? AND c.expires_at>?
- AND u.status='active' AND c.security_version=u.security_version`, p.token[:], p.browser[:], now, now).Scan(&p.id, &p.version, &p.issued, &p.method, &p.first, &p.admin)
+ AND u.status='active' AND c.security_version=u.security_version`, p.token[:], p.browser[:], now, now).Scan(&p.id, &p.version, &p.issued, &p.method, &p.first, &p.username, &p.admin)
 	if storage.IsNoRows(err) {
 		return p, ErrInvalidCredentials
 	}
@@ -132,7 +133,7 @@ func (m *MFA) BeginEnrollment(ctx context.Context, s *storage.Store, token, brow
 	if err := p.canEnroll(ctx, s, now); err != nil {
 		return Enrollment{}, err
 	}
-	var out Enrollment
+	out := Enrollment{Account: p.username}
 	raw := make([]byte, 20+16*len(out.Codes))
 	rand.Read(raw)
 	out.Secret = factorEncoding.EncodeToString(raw[:20])

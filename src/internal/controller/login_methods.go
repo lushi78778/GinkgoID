@@ -4,17 +4,13 @@ package controller
 // 普通动作提交表单并返回页面。WebAuthn 也提交表单，但以 JSON 接收挑战及处理结果。
 
 import (
-	"encoding/base64"
 	"errors"
-	"html/template"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/service"
-
-	qrcode "github.com/skip2/go-qrcode"
+	"github.com/lushi78778/GinkgoID/src/web"
 )
 
 const loginMethodsPath = "/account/login-methods"
@@ -146,19 +142,10 @@ func (h *Handler) renderAccountLoginMethods(w http.ResponseWriter, r *http.Reque
 		keys = append(keys, passkeyRow{ID: key.ID, Frozen: key.Frozen, Name: time.Unix(key.CreatedAt, 0).
 			In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05")})
 	}
-	var qrImage template.URL
+	qrImage := web.TOTPQRCode(result.TOTPAccount, result.TOTPSecret)
 	csp := cspSameOriginScript
-	if result.TOTPSecret != "" {
-		params := url.Values{
-			"secret": {result.TOTPSecret}, "issuer": {"GinkgoID"}, "algorithm": {"SHA1"},
-			"digits": {"6"}, "period": {"30"},
-		}
-		uri := url.URL{Scheme: "otpauth", Host: "totp", Path: "/GinkgoID:" + result.TOTPAccount, RawQuery: params.Encode()}
-		if png, err := qrcode.Encode(uri.String(), qrcode.Medium, 192); err == nil {
-			// 二维码在本地生成并内嵌，密钥不会出现在外部图片请求中。
-			qrImage = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
-			csp = strings.Replace(csp, "img-src 'self'", "img-src data: 'self'", 1)
-		}
+	if qrImage != "" {
+		csp = strings.Replace(csp, "img-src 'self'", "img-src data: 'self'", 1)
 	}
 	h.renderPage(w, status, "account_login_methods.html", csp, map[string]any{
 		"Title": "登录方式", "CSRF": computeCSRF(session, "POST", loginMethodsPath),

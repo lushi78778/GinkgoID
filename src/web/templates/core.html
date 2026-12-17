@@ -106,7 +106,7 @@
 {{else if eq .Screen "security-error"}}<p><a class="link" href="/account">返回账号安全设置</a></p>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
-{{if .CanEnroll}}<p class="muted">请先登记验证器并保存恢复码，完成后重新登录。</p>{{template "enroll" .}}{{else}}
+{{if .CanEnroll}}<p class="muted">请先登记动态验证码并保存恢复码。完成后重新登录，可在「我的账户」添加设备上的通行密钥。</p>{{template "enroll" .}}{{else}}
 <form action="/verify" method="post" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/verify"}}">{{template "otp"}}<button type="submit" class="btn btn-primary">验证并登录</button></form>
 {{end}}
 {{if .CanRecover}}<a class="link" href="/recover">无法使用验证器？使用恢复码</a>{{end}}
@@ -149,10 +149,11 @@
 <h1 class="page-title">设置未完成</h1><p>请重新生成密钥和恢复码，丢弃刚才保存的材料。</p>{{template "enroll" .}}
 {{else if eq .Screen "enroll"}}
 <h1 class="page-title">设置动态验证码</h1>
-<p>在验证器中手动添加以下密钥，选择 6 位、每 30 秒更新。</p><code data-sensitive id="secret">{{.Enroll.Secret}}</code>
+{{if .EnrollQR}}<p>在验证器里扫描二维码。</p><div data-sensitive><img src="{{.EnrollQR}}" width="192" height="192" alt="动态验证码设置二维码"></div>{{end}}
+<p>也可以在验证器中手动输入密钥，选择基于时间、6 位、每 30 秒更新。</p><code data-sensitive id="secret">{{.Enroll.Secret}}</code>
 <h2 class="section-title">保存恢复码</h2><p class="muted">仅展示一次，请离线保存。用于确认的那枚恢复码会立即失效。</p>
 <ul class="panel-muted" data-sensitive>{{range .Enroll.Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
-<form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}">
+<form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}" data-sensitive>
 {{template "otp"}}<label class="field">任意一枚已保存的恢复码<input name="saved" autocomplete="off" required></label>
 <button type="submit" class="btn btn-primary">确认启用并重新登录</button></form>
 {{else if eq .Screen "register"}}

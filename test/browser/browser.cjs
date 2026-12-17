@@ -24,7 +24,7 @@ function otp(secret) {
   });
   const cdp=await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   const click = name => page.getByRole('button',{name,exact:true}).click();
   const fill = (name,value) => page.locator('input[name='+name+']:visible').fill(value);
   const wait = path => page.waitForURL(origin+path);
@@ -137,6 +137,9 @@ function otp(secret) {
   await fill('ticket',ticket);await fill('password',password);await click('设置密码并继续登录');
   await fill('password',password);await click('登录');await wait('/verify');
   await click('设置动态验证码');
+  const adminQR=page.getByRole('img',{name:'动态验证码设置二维码'});
+  await adminQR.waitFor();
+  assert.equal(await adminQR.evaluate(async img=>{await img.decode();return img.naturalWidth;}),192);
   const adminCode=await page.locator('li code').nth(1).textContent();
   const adminSecret=await page.locator('#secret').textContent();
   await fill('saved',await page.locator('li code').first().textContent());
@@ -175,6 +178,10 @@ function otp(secret) {
   await successor.waitForURL(origin+'/account');
   const subject=await successor.locator('main code').first().textContent();
   await fill('code',otp(replacement));await click('验证并登录');await wait('/account');
+  await cdp.send('WebAuthn.clearCredentials',{authenticatorId});
+  await click('添加通行密钥');await click('在设备上创建通行密钥');await wait('/login');
+  await click('使用通行密钥登录');await wait('/account');
+  console.log('Chromium: activated administrator can sign in with a passkey');
   const act=async (pg,name)=>pg.getByRole('button',{name,exact:true}).click();
   await successor.goto(origin+'/developer');
   await successor.getByText('申请接入',{exact:true}).click();
