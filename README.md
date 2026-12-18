@@ -270,7 +270,7 @@ go test -coverprofile=coverage.out ./src/internal/authweb ./src/internal/provide
 
 - **真实双库**。用隔离的 MySQL 8.0 和 8.4 TLS 测试实例。设置 `GINKGOID_TEST_MYSQL_DSN` 和 `GINKGOID_TEST_MYSQL_CA_FILE` 后运行 `make test-race`。测试账号需要在隔离实例建删 `gidtest%` 临时库的权限。缺少 MySQL 环境时相关子用例会跳过。实例配置可参考 [CI](.github/workflows/op-tests.yml)。
 - **真实浏览器**。准备 Node.js、Playwright 和 Chromium，必要时用绝对路径设置 `NODE_PATH`、`CHROMIUM_PATH`。执行 `GINKGOID_TEST_BROWSER=1 go test -race -count=1 -run 'Test(Chromium|CrossSite|SharedSiteBrowser)' ./src/internal/authweb`。共享账号浏览器用例以两个启用的客户端核对允许与拒绝路径。对已部署站点可执行 `node test/browser/public-browser.cjs <HTTPS地址> <实际版本>`，只访问公开页面和协议元数据。
-- **运维演练**。运行 `bash test/ops/linux.sh` 和 `sh test/ops/nginx.sh`，覆盖隔离双库部署、权限、断连和限流。将上一版 Linux 同架构二进制作为 `GINKGOID_TEST_PREVIOUS_BINARY` 传入，额外测试换版和程序回退。
+- **运维演练**。运行 `bash test/ops/linux.sh` 和 `sh test/ops/nginx.sh`，覆盖隔离双库部署、权限、断连和限流。将同结构的上一版 Linux 二进制作为 `GINKGOID_TEST_PREVIOUS_BINARY` 传入，可演练同库切换。SQLite 跨结构备份回退使用 [独立演练](#sqlite-rollback)。
 - **网页和公开内容**。改 CSS 后执行 `npm ci` 和 `npm run build:css`。改协议、处理规则或站内指南后运行 `go generate ./docs` 和 `make docs-check`。协议与处理规则的版本分别取各自修订日期，与软件标签独立。
 
 <a id="operations"></a>
@@ -332,12 +332,12 @@ Base64 是编码格式。环境文件、私钥、SMTP 密码、DSN、备份数�
 | 场景 | 运维动作 |
 | --- | --- |
 | 升级 2.0 | 固定 issuer、配置、密钥和挂载。停止原实例，保留镜像并校验一致备份。SQLite 备份整个数据目录，MySQL 备份专用库。用候选版运行 `migrate plan`，确有待应用迁移再离线执行 `migrate apply`。用 `doctor` 核对结构、站点和隔离状态后启动。 |
-| 2.0.3 到 2.0.4 | 备份并停服后执行 `migrate apply`，结构 13 升至 15。记录备份校验和，核对原 Client ID、签名密钥和共享账号的客户端绑定。首次访问应用重新同意一次。若需退回 2.0.3，旧程序拒绝打开结构 15，使用升级前的对应引擎一致备份，并核对升级后写入的业务数据。 |
+| 2.0.3 到 2.0.4 | 停服并验证一致备份后执行 `migrate apply`，结构 13 升至 15。核对原 Client ID、签名密钥和共享账号绑定。首次访问应用重新同意一次。2.0.3 拒绝接管结构 15，升级前的物理备份只可在未放流且未发生业务写入时直接回退。 |
 | RC1 到 2.0.0 | 结构同为 13，预计无待执行迁移。公网查版本、就绪、Discovery、JWKS，实测已启用的登录和邮件功能。未计划签名轮换时公钥应保持一致。 |
 | 程序回退 | 摘流并停止新版。已验证的兼容镜像先对当前库离线运行 `doctor`，再接管该库及现有密钥。RC1 和 2.0.0 已分别在 SQLite、MySQL 上演练。 |
 | 恢复历史数据 | 将备份放入隔离环境。旧快照可能缺失后续注销、改密、撤权和管理员交接，直接公开会使旧状态重新生效。按下方流程核对并放行。 |
 
-出现迁移校验和偏差、未完成迁移或待复核恢复标记时保持隔离。MySQL 部分 DDL 失败需要核对现场，禁止手改结构版本或直接覆盖现库。1.x 维护请按 [RC1 标签中的旧版运维章节](https://github.com/lushi78778/GinkgoID/blob/v2.0.0-rc.1/docs/部署与运维.md#升级和回退)处理。
+出现迁移校验和偏差、未完成迁移或待复核恢复标记时保持隔离。MySQL 部分 DDL 失败需要核对现场，禁止手改结构版本或直接覆盖现库。
 
 ### 同库程序升级示例
 
@@ -353,6 +353,16 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 ~~~
 
 原生二进制部署使用相同子命令并保留同一 `GINKGOID_CONFIG_FILE`。升级后失败时先保留现场和候选日志。旧程序可接管当前库的前提是对该库离线运行诊断通过。恢复较旧的数据可能回退注销和安全策略，需要按隔离恢复流程处理。
+
+<a id="sqlite-rollback"></a>
+### SQLite 跨结构回退
+
+1. **停流并停写。** 摘除公网入口，停止 OP、后台任务和离线写命令。保存镜像标识、issuer、配置和密钥引用。复制整个 SQLite 数据目录。保留随库存在的 WAL 文件，避免单独复制主库或把不同副本的文件混合。另存用于隔离恢复的加密逻辑备份。
+2. **在副本上验收。** 保存备份校验和。用支持当前结构的 SQLite 执行 `PRAGMA integrity_check` 和 `PRAGMA foreign_key_check`，分别要求返回 `ok` 和空结果。用候选版执行 `migrate plan`、`migrate apply` 和 `doctor`，核对迁移终态、站点身份及快照可读性。放流前用独立副本完成有写入的测试。
+3. **未放流且无业务写入。** 保留失败现场，在新的数据目录还原升级前完整备份。用旧版 `doctor` 核对通过后，才切换到旧镜像和还原目录。旧库已经变为新结构时，禁止手工删迁移记录或把旧程序指向升级后的库。
+4. **已经放流或无法核实写入。** 保留现库并优先向前修复。旧物理副本可能重新启用已撤销会话、旧凭据和旧管理员，也会丢失快照后的写入。必须回到历史数据时，在独立环境执行下方隔离恢复流程，复核快照后的账号、角色和客户端处置后再决定切流。
+
+运行 `bash test/ops/sqlite-rollback.sh` 可用已发布的 2.0.3 构建物和当前代码演练迁移、旧程序拒绝接管、备份可恢复，以及历史副本重新满足旧会话校验的情形。脚本只使用临时库，需要本地已有 `v2.0.3` 标签。
 
 ### 离线恢复
 

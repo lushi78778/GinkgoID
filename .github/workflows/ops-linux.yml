@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -26,6 +27,8 @@ jobs:
           docker pull mysql:8.4
       - name: 双库非 root 容器及断连恢复
         run: bash test/ops/linux.sh
+      - name: SQLite 跨结构迁移与回退
+        run: bash test/ops/sqlite-rollback.sh
       - name: HTTPS 超限响应
         run: sh test/ops/nginx.sh
       - name: 临时 ext4 卷慢写与恢复
