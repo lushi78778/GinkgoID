@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// 仅允许同版本、同引擎的离线逻辑恢复。使用契约列顺序，禁止从备份读取可执行 SQL。
+// 逻辑恢复限同引擎和兼容归档格式。读取既定列顺序，旧归档可缺少不会恢复的会话和同意表。
 const SnapshotLimit = 32 << 20
 const format = "GinkgoID/v2/schema13/backup1"
 

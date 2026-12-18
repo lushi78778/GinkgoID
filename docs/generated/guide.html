@@ -157,7 +157,7 @@
 </tr>
 </tbody>
 </table>
-<p>2.0 以查询参数回调。发起时省略 <code>response_mode</code>、<code>display</code> 等未实现字段。显式授权包含用户确认。<code>prompt=none</code> 会返回 <code>login_required</code> 或 <code>consent_required</code>，RP 应引导用户重新发起交互登录。</p>
+<p>2.0 以查询参数回调。发起时省略 <code>response_mode</code>、<code>display</code> 等未实现字段。首次在线授权需用户确认。会话有效且已有同意覆盖该客户端的新请求时，普通授权或 <code>prompt=none</code> 可直接获得一枚新码。没有有效登录态返回 <code>login_required</code>，同意缺失或范围扩大返回 <code>consent_required</code>，不允许访问该客户端返回 <code>access_denied</code>。RP 收到前两种错误后可由用户发起交互登录。显式 <code>prompt=consent</code> 或申请离线刷新时仍需用户确认。</p>
 </li>
 <li>
 <p>回调返回 <code>code</code> 与 <code>state</code>，或 <code>error</code> 与 <code>state</code>。拒绝重复参数、缺少或不匹配的 <code>state</code>、同时出现 <code>code</code> 与 <code>error</code> 的响应。原子消费待办后才允许向该流程预先确定的 OP 换码。Discovery 若声明 <code>authorization_response_iss_parameter_supported=true</code>，授权成功和错误回调都带 <code>iss</code>，RP 必须要求它出现且逐字符匹配预期 issuer。GinkgoID 从 v2.0.1 起声明此能力。在接入多家 OP 时，若某家不提供回调 <code>iss</code>，应为各签发方分别登记回调。ID Token 里的 <code>iss</code> 始终要验。</p>
@@ -253,7 +253,7 @@ grant_type=authorization_code&amp;code=&lt;授权码&gt;&amp;redirect_uri=&lt;�
 </tr>
 </tbody>
 </table>
-<p>用真实浏览器检查登录、拒绝同意、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。</p>
+<p>用真实浏览器检查首次同意、同范围静默续接、撤回及扩权后重新同意、拒绝、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。</p>
 <h2 id="9--demo-rp-">9. 现有 Demo RP 迁移</h2>
 <p><a href="https://demo.sso.xray.top/">Demo 站点</a> 独立于 OP 部署。<a href="https://sso.xray.top/.well-known/openid-configuration">线上 Discovery</a> 可核对当前 OP 公布的能力。为此 RP 重新登记时，域名为 <code>demo.sso.xray.top</code>，登录回调为 <code>https://demo.sso.xray.top/callback</code>，建议从 <code>openid profile</code> 开始。隐私链接须指向 RP 实际生效的隐私说明。这个 Demo 的公开数据处理说明在 <code>https://demo.sso.xray.top/terms</code>，可核对内容后用于申请。若以首页作为退出返回地址，登记 <code>https://demo.sso.xray.top/</code> 并在 RP 的退出实现中使用同一个地址。</p>
 <p>Demo v0.1.3 沿用 1.x 回调约定，硬性要求回调含 <code>iss</code>。迁移时使用支持该字段的 v2.0.1 或更新版本，并在 Discovery 核对已宣告此能力。完成兼容性准备、审批及领密后，更新 RP 私有配置并重新创建它的容器以加载配置。</p>

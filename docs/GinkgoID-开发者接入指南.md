@@ -79,7 +79,7 @@ sequenceDiagram
    | `prompt` | 可省略，或取 `login`、`consent`、`login consent`、`none` |
    | `max_age` | 可省略，允许距认证的最大秒数，`0` 要求重新认证 |
 
-   2.0 以查询参数回调。发起时省略 `response_mode`、`display` 等未实现字段。显式授权包含用户确认。`prompt=none` 会返回 `login_required` 或 `consent_required`，RP 应引导用户重新发起交互登录。
+   2.0 以查询参数回调。发起时省略 `response_mode`、`display` 等未实现字段。首次在线授权需用户确认。会话有效且已有同意覆盖该客户端的新请求时，普通授权或 `prompt=none` 可直接获得一枚新码。没有有效登录态返回 `login_required`，同意缺失或范围扩大返回 `consent_required`，不允许访问该客户端返回 `access_denied`。RP 收到前两种错误后可由用户发起交互登录。显式 `prompt=consent` 或申请离线刷新时仍需用户确认。
 
 3. 回调返回 `code` 与 `state`，或 `error` 与 `state`。拒绝重复参数、缺少或不匹配的 `state`、同时出现 `code` 与 `error` 的响应。原子消费待办后才允许向该流程预先确定的 OP 换码。Discovery 若声明 `authorization_response_iss_parameter_supported=true`，授权成功和错误回调都带 `iss`，RP 必须要求它出现且逐字符匹配预期 issuer。GinkgoID 从 v2.0.1 起声明此能力。在接入多家 OP 时，若某家不提供回调 `iss`，应为各签发方分别登记回调。ID Token 里的 `iss` 始终要验。
 4. 回调处理完毕用 303 跳转到干净的站内地址。过期或失败重新发起授权。未知客户端或回调不匹配时，OP 就地拒绝请求。
@@ -148,7 +148,7 @@ OP 确认后结束当前浏览器相关会话及授权。其他浏览器的 OP �
 | `invalid_grant` | 授权码是否消费或过期、verifier 和回调是否匹配、刷新是否重用或已撤销。 |
 | 429 或 503 | 显示可恢复提示并遵循 `Retry-After`。换码和刷新提交结果未知时要避免盲目重放。 |
 
-用真实浏览器检查登录、拒绝同意、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。
+用真实浏览器检查首次同意、同范围静默续接、撤回及扩权后重新同意、拒绝、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。
 
 ## 9. 现有 Demo RP 迁移
 

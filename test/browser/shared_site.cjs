@@ -10,13 +10,14 @@ let stage = '启动';
   try {
     const page = await browser.newPage({ignoreHTTPSErrors: true});
     page.setDefaultTimeout(10000);
-    async function start(client) {
+    async function start(client, prompt) {
       const verifier = randomBytes(32).toString('base64url');
       const state = randomBytes(16).toString('hex');
       const redirect = rp + '/' + client;
       const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: redirect,
         scope: 'openid profile', state, nonce: state, code_challenge_method: 'S256',
         code_challenge: createHash('sha256').update(verifier).digest('base64url')});
+      if (prompt) params.set('prompt', prompt);
       await page.goto(rp);
       await page.evaluate(url => {
         const a = document.createElement('a');
@@ -46,6 +47,17 @@ let stage = '启动';
     const info = await api.get(op + '/userinfo', {headers: {Authorization: 'Bearer ' + (await token.json()).access_token}});
     assert.equal(info.status(), 200);
     assert.equal((await info.json()).preferred_username, 'sample');
+    stage = '同一浏览器静默续接';
+    const renewal = await start('alpha', 'none');
+    await page.waitForURL(renewal.redirect + '?*');
+    const renewed = new URL(page.url()).searchParams;
+    assert.equal(renewed.get('state'), renewal.state);
+    assert.equal(renewed.get('iss'), op);
+    assert.ok(renewed.get('code'));
+    assert.notEqual(renewed.get('code'), granted.get('code'));
+    const renewedToken = await api.post(op + '/token', {headers: {Authorization: 'Basic ' + Buffer.from('alpha:' + secret).toString('base64')},
+      form: {grant_type: 'authorization_code', code: renewed.get('code'), redirect_uri: renewal.redirect, code_verifier: renewal.verifier}});
+    assert.equal(renewedToken.status(), 200);
     stage = '另一启用客户端拒绝';
     const forbidden = await start('beta');
     await page.waitForURL(forbidden.redirect + '?*');
@@ -54,7 +66,7 @@ let stage = '启动';
     assert.equal(denied.get('iss'), op);
     assert.equal(denied.get('error'), 'access_denied');
     assert.equal(denied.has('code'), false);
-    console.log('无个人邮箱共享账号，白名单内授权换码成功，白名单外活动客户端 access_denied，无授权码');
+    console.log('无个人邮箱共享账号，白名单内首次同意、静默续接及换码，白名单外返回 access_denied');
   } finally {
     await api.dispose();
     await browser.close();

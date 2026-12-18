@@ -81,6 +81,9 @@ func ensureUserExists(ctx context.Context, st *storage.Store, userID int64) erro
 
 // revokeUserGrants 在账号写事务内终止待办、未消费授权码及已签发授权。
 func revokeUserGrants(ctx context.Context, st *storage.Store, userID int64) error {
+	if _, err := st.Exec(ctx, "DELETE FROM op_consents WHERE user_id=?", userID); err != nil {
+		return err
+	}
 	if _, err := st.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND phase IN ('pending','code','issued')", userID); err != nil {
 		return err
 	}

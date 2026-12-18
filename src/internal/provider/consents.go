@@ -1,0 +1,80 @@
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"math"
+	"strings"
+
+	"github.com/lushi78778/GinkgoID/src/internal/model"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+type consentSession struct {
+	version, issued, expires int64
+	shared                   bool
+}
+
+// 私人账号按账号和客户端复用。共享账号只复用当前 OP 会话里的同意。
+func (s consentSession) binding(token string) []byte {
+	if s.shared {
+		return hash(token)
+	}
+	return make([]byte, sha256.Size)
+}
+
+func noticeDigest(c Client) []byte {
+	raw, _ := json.Marshal([3]string{c.Title, c.Privacy, c.Redirect})
+	return hash(string(raw))
+}
+
+func consentKey(id int64, c Client, binding []byte) []byte {
+	key := binary.BigEndian.AppendUint64(nil, uint64(id))
+	key = append(key, binding...)
+	key = append(key, c.ID...)
+	return hash(string(key))
+}
+
+func consentCovers(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token, version string, requested []string, now int64) (bool, error) {
+	var scope string
+	err := tx.QueryRow(ctx, `SELECT scope FROM op_consents WHERE consent_key=? AND policy_version=? AND notice_digest=?
+ AND security_version=? AND expires_at>?`, consentKey(id, c, session.binding(token)), version, noticeDigest(c), session.version, now).Scan(&scope)
+	if storage.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return model.IsScopeSubset(strings.Join(requested, " "), scope), nil
+}
+
+// 同一版本下增补范围，不因更窄的交互请求丢掉先前同意。离线访问独立确认，永不写进可静默复用的范围。
+func rememberConsent(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token, version, scope string, now int64) error {
+	scope = model.RemoveScope(scope, "offline_access")
+	binding := session.binding(token)
+	key, notice := consentKey(id, c, binding), noticeDigest(c)
+	var previous string
+	var current bool
+	err := tx.QueryRow(ctx, `SELECT scope, (policy_version=? AND notice_digest=? AND security_version=? AND expires_at>?)
+ FROM op_consents WHERE consent_key=?`, version, notice, session.version, now, key).Scan(&previous, &current)
+	if err != nil && !storage.IsNoRows(err) {
+		return err
+	}
+	if current {
+		scope = model.MergeScopes(previous, scope)
+	}
+	expiry := int64(math.MaxInt64)
+	if session.shared {
+		expiry = session.expires
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `UPDATE op_consents SET scope=?,policy_version=?,notice_digest=?,security_version=?,accepted_at=?,expires_at=? WHERE consent_key=?`,
+			scope, version, notice, session.version, now, expiry, key)
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO op_consents(consent_key,user_id,client_id,session_key,scope,policy_version,notice_digest,security_version,accepted_at,expires_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`, key, id, c.ID, binding, scope, version, notice, session.version, now, expiry)
+	return err
+}

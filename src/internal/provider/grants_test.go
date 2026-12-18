@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestGrantLifecycle(t *testing.T) {
 		a, other := client("alpha"), client("beta")
 		begin := func(c Client) string {
 			t.Helper()
-			h, err := Begin(ctx, s, Request{Client: c.ID, Redirect: c.Redirect, Scope: "openid profile offline_access", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
+			h, err := startInteractive(ctx, s, Request{Client: c.ID, Redirect: c.Redirect, Scope: "openid profile offline_access", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,7 +41,7 @@ func TestGrantLifecycle(t *testing.T) {
 		}
 		code := func(c Client) string {
 			t.Helper()
-			r, err := Decide(ctx, s, b, begin(c), "allow")
+			r, err := Decide(ctx, s, b, begin(c), "allow", "policy")
 			if err != nil || r.Code == "" {
 				t.Fatal("授权失败", err)
 			}
@@ -127,7 +128,7 @@ func TestGrantLifecycle(t *testing.T) {
 		}
 		active(r.Access, a, false)
 		active(keep.Access, other, true)
-		if result, err := Decide(ctx, s, b, pending, "allow"); err != nil || !result.Denied {
+		if result, err := Decide(ctx, s, b, pending, "allow", "policy"); err != nil || !result.Denied {
 			t.Fatal(err)
 		}
 		// 保持会话不变，独立验证共享策略会拦截旧表单和非白名单授权。
@@ -140,18 +141,18 @@ func TestGrantLifecycle(t *testing.T) {
 		if err := Withdraw(ctx, s, b, other.ID); !errors.Is(err, identity.ErrForbidden) {
 			t.Fatal("受限账号可撤回授权", err)
 		}
-		if result, err := Decide(ctx, s, b, begin(a), "allow"); err != nil || !result.Denied || result.Code != "" {
+		if h, err := startInteractive(ctx, s, Request{Client: a.ID, Redirect: a.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier)}, b); !errors.Is(err, ErrAccessDenied) || h != "" {
 			t.Fatal("白名单外授权未拒绝", err)
 		}
-		if result, err := Decide(ctx, s, b, begin(other), "allow"); err != nil || !result.Denied || result.Code != "" {
+		if _, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid offline_access", Challenge: oidc.ComputeS256Challenge(verifier)}, b); !errors.Is(err, ErrAccessDenied) {
 			t.Fatal("受限账号离线授权未拒绝", err)
 		}
 		// 受限账号允许对白名单内的客户端进行非离线授权。
-		hNoOffline, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid profile", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
+		hNoOffline, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid profile", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rNoOffline, err := Decide(ctx, s, b, hNoOffline, "allow")
+		rNoOffline, err := Decide(ctx, s, b, hNoOffline, "allow", "policy")
 		if err != nil || rNoOffline.Denied || rNoOffline.Code == "" {
 			t.Fatal("白名单内普通授权应成功", err)
 		}
@@ -166,18 +167,18 @@ func TestGrantLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		shortAge := int64(30)
-		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &shortAge}, b); !errors.Is(err, ErrLogin) {
+		if _, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &shortAge}, b); !errors.Is(err, ErrLogin) {
 			t.Fatalf("超过 max_age 应返回 ErrLogin，实际 %v", err)
 		}
 		exactAge := int64(120)
 		if r := (Request{MaxAge: &exactAge}); !r.RequiresReauth(now-120, now) || r.RequiresReauth(now-119, now) {
 			t.Fatal("授权入口与数据库必须使用相同的到期边界")
 		}
-		if _, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &exactAge}, b); !errors.Is(err, ErrLogin) {
+		if _, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &exactAge}, b); !errors.Is(err, ErrLogin) {
 			t.Fatalf("恰好达到 max_age 边界应返回 ErrLogin，实际 %v", err)
 		}
 		longAge := int64(300)
-		hAged, err := Begin(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &longAge}, b)
+		hAged, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &longAge}, b)
 		if err != nil {
 			t.Fatalf("未超过 max_age 应允许发起授权: %v", err)
 		}
@@ -190,8 +191,15 @@ func TestGrantLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		active(tNoOffline.Access, other, false)
-		if result, err := Decide(ctx, s, b, pending, "allow"); err != nil || !result.Denied {
+		if result, err := Decide(ctx, s, b, pending, "allow", "policy"); err != nil || !result.Denied {
 			t.Fatal(err)
 		}
 	})
+}
+
+// 令牌族测试每次显式发起新的同意，避免复用掩盖一次性授权挑战。
+func startInteractive(ctx context.Context, s *storage.Store, r Request, b Session) (string, error) {
+	r.ForceConsent = true
+	result, err := Start(ctx, s, r, b, "policy")
+	return result.Handle, err
 }

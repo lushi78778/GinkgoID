@@ -28,7 +28,8 @@ var personalParts = []exportPart{
 	{"external", "SELECT provider,bound_at FROM external_links WHERE user_id=?"},
 	{"agreements", "SELECT terms_version,privacy_version,accepted_at FROM signup_agreements WHERE user_id=?"},
 	{"applications", "SELECT title,domain,stage FROM portal_apps WHERE owner_id=?"},
-	{"consents", "SELECT client_id,scope,phase,consent_at,expires_at FROM op_grants WHERE user_id=? AND consent_at IS NOT NULL"},
+	{"consents", "SELECT client_id,scope,policy_version,accepted_at FROM op_consents WHERE user_id=?"},
+	{"grants", "SELECT client_id,scope,phase,consent_at,expires_at FROM op_grants WHERE user_id=? AND phase IN ('code','issued')"},
 	{"security", "SELECT kind,outcome,created_at FROM privacy_events WHERE user_id=?"},
 }
 

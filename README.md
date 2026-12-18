@@ -231,7 +231,7 @@ SQLite 使用 WAL、单写连接和独立读池。MySQL 使用有限连接池及
 
 **浏览器登录。** `authweb` 先解析请求并校验 Host、Origin 和 CSRF。用户名识别、密码校验、第二因素和正式会话分段进行。密码由 `identity/password.go` 使用 Argon2id 验证和哈希，耗时计算有并发上限。管理员完成密码验证后还需动态码，初次设置须确认恢复码已保存。浏览器凭据使用 Secure、HttpOnly、SameSite Cookie。登录凭据绑定浏览器和账号安全版本，修改高敏状态后旧版本凭据失效。
 
-**提交 OIDC 授权。** `authweb/portal.go` 验证客户端和回调，再进入交互认证或同意。`provider/grants.go` 保管待确认授权并在写入时重新核对会话、账号策略和客户端。拒绝同意会结束该授权请求。签出的短期授权码通过 `provider/tokens.go` 一次性核销，访问令牌与刷新令牌绑定授权族。RP 后端的换码和 UserInfo 请求不依赖浏览器登录 Cookie。
+**提交 OIDC 授权。** `authweb/portal.go` 验证客户端和回调，再进入交互认证或同意。`provider/grants.go` 保管待确认授权并在写入时重新核对会话、账号策略和客户端。拒绝同意只结束该授权请求。在线同意与授权码、令牌分开存储。个人账号按账号和客户端复用，共享账号限定在本次 OP 会话。账号安全版本、客户端告知、OP 规则、请求范围和当前会话均需匹配。主动撤回同时清除记忆同意、待办和派生授权。签出的短期授权码通过 `provider/tokens.go` 一次性核销，访问令牌与刷新令牌绑定授权族。RP 后端的换码和 UserInfo 请求不依赖浏览器登录 Cookie。
 
 **修改账号或客户端。** `identity/portal.go` 与 `identity/management.go` 在事务内复核调用者角色、账号安全版本、应用修订和近期认证。管理员交接同时复核双方。邮箱、DNS 和上游平台需要网络交互，发信与查询不占用业务写事务。状态变更时写入需要持久化的事实或通知待办，由后台任务异步处理适合延后的对外投递。
 
@@ -248,7 +248,7 @@ SQLite 使用 WAL、单写连接和独立读池。MySQL 使用有限连接池及
 
 SQLite 使用 WAL、`synchronous=FULL`、单写连接和最多四条只读连接，写事务使用 `BEGIN IMMEDIATE`。数据库文件、WAL、SHM 和实例锁保留在同一本地持久目录。MySQL 写事务使用 Read Committed，快照读取使用独立只读事务，账户与管理操作使用显式锁约束竞争。运行时使用数据库命名锁持有单实例权。选择引擎时考虑真实部署磁盘与网络延迟。
 
-迁移在 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql) 各有一份编号 SQL。当前发布版迁移从 `0001` 到 `0013`。新增结构时先定义约束，再追加双引擎迁移并更新 [结构契约](src/internal/storage/contract.go)，测空库、上一版升级和两种引擎业务不变量。已发行迁移文件应保持相同字节和校验和。服务启动检查结构，实际变更走独占的 `migrate apply`。
+迁移在 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql) 各有一份编号 SQL。当前迁移从 `0001` 到 `0014`。新增结构时先定义约束，再追加双引擎迁移并更新 [结构契约](src/internal/storage/contract.go)，测空库、上一版升级和两种引擎业务不变量。已发行迁移文件应保持相同字节和校验和。服务启动检查结构，实际变更走独占的 `migrate apply`。
 
 <a id="development"></a>
 ## 开发与测试

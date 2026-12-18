@@ -45,11 +45,11 @@ func TestCapacity(t *testing.T) {
 		encoded, err := hasher.HashContext(ctx, "capacity-test-123")
 		must(err)
 		grant := func(ctx context.Context) (string, error) {
-			h, err := Begin(ctx, s, Request{Client: client.ID, Redirect: client.Redirect, Scope: "openid offline_access", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
+			h, err := startInteractive(ctx, s, Request{Client: client.ID, Redirect: client.Redirect, Scope: "openid offline_access", Challenge: oidc.ComputeS256Challenge(verifier)}, b)
 			if err != nil {
 				return "", err
 			}
-			r, err := Decide(ctx, s, b, h, "allow")
+			r, err := Decide(ctx, s, b, h, "allow", "policy")
 			return r.Code, err
 		}
 		last := 1

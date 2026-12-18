@@ -28,7 +28,13 @@ func (s *Store) LockAdministration(ctx context.Context) error {
 func (s *Store) LockUser(ctx context.Context, id int64) error {
 	return s.lockRow(ctx, "SELECT id FROM users WHERE id=?", id)
 }
-func (s *Store) lockRow(ctx context.Context, q string, id int64) error {
+
+// LockClient 串行化客户端变更与记忆同意的核对。认证事务先锁账号，再锁客户端。
+func (s *Store) LockClient(ctx context.Context, id string) error {
+	return s.lockRow(ctx, "SELECT 1 FROM clients WHERE client_id=?", id)
+}
+
+func (s *Store) lockRow(ctx context.Context, q string, id any) error {
 	if s.tx == nil || s.readOnly {
 		return ErrConstraint
 	}

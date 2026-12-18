@@ -328,6 +328,9 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		if !admin && a.Owner != p.id || a.Stage == "admin_paused" && !admin {
 			return ErrForbidden
 		}
+		if err := tx.LockClient(ctx, a.ID); err != nil {
+			return err
+		}
 		status := "active"
 		switch op {
 		case "claim", "rotate":
@@ -383,6 +386,9 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 			return err
 		}
 		if op == "pause" || op == "delete" || op == "paths" {
+			if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE client_id=?", a.ID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE client_id=?", a.ID); err != nil {
 				return err
 			}

@@ -139,6 +139,9 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 		if _, err := tx.Exec(ctx, "UPDATE op_grants SET phase='revoked' WHERE browser_hash=? AND phase<>'revoked'", bh[:]); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE session_key IN (SELECT token_hash FROM login_credentials WHERE browser_hash=?)", bh[:]); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM external_flows WHERE browser_hash=?", bh[:]); err != nil {
 			return err
 		}

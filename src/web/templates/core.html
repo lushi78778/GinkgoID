@@ -64,6 +64,8 @@
 <button class="btn btn-primary" type="submit">登录</button></form>
 {{else if eq .Screen "consent"}}
 <h1 class="page-title">授权给 {{.Provider}}</h1>
+<p class="muted">登录后返回 <code>{{.ReturnURI}}</code></p>
+{{if .ApplicationPrivacy}}<p><a class="link" href="{{.ApplicationPrivacy}}" target="_blank" rel="noopener noreferrer">查看应用的个人信息处理规则</a></p>{{end}}
 <p>应用将获得你的固定主体标识。请求范围为 <code>{{.Scope}}</code>。</p>
 {{if .Profile}}<p>应用还可读取你的用户名。</p>{{end}}
 {{if .Offline}}<p>应用可以离线刷新令牌。登录自然过期后仍可使用，主动退出当前浏览器或撤回授权后失效。</p>{{end}}

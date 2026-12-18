@@ -134,7 +134,7 @@ func resolveClosure(ctx context.Context, s *storage.Store, id int64, key []byte,
 		if _, err := tx.Exec(ctx, "DELETE FROM admin_transfers WHERE source_subject=(SELECT subject FROM users WHERE id=?) OR target_subject=(SELECT subject FROM users WHERE id=?)", id, id); err != nil {
 			return err
 		}
-		for _, table := range []string{"privacy_outbox", "admin_recoveries", "external_flows", "external_links", "login_credentials", "login_totp", "login_passkeys", "signup_agreements", "bootstrap_tokens", "authorization_codes", "op_grants", "user_passwords", "account_allowed_clients", "account_policies", "user_roles", "user_emails"} {
+		for _, table := range []string{"privacy_outbox", "admin_recoveries", "external_flows", "external_links", "login_credentials", "login_totp", "login_passkeys", "signup_agreements", "bootstrap_tokens", "authorization_codes", "op_grants", "op_consents", "user_passwords", "account_allowed_clients", "account_policies", "user_roles", "user_emails"} {
 			if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE user_id=?", id); err != nil {
 				return err
 			}

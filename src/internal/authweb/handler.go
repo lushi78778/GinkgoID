@@ -83,6 +83,7 @@ type page struct {
 	Registration                          bool
 	Article                               template.HTML
 	Version, DocumentTitle                string
+	ApplicationPrivacy                    string
 	PrivacyDocument                       bool
 	Issuer, LegalEffectiveDate            string
 	PrivacyController, PrivacyContact     string
@@ -440,7 +441,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					return err
 				}
 				if a.signing != nil {
-					p.Applications, err = provider.Applications(ctx, a.st, id)
+					p.Applications, err = provider.Applications(ctx, a.st, id, a.cfg.PrivacyPolicyVersion)
 					if err != nil {
 						return err
 					}

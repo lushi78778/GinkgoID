@@ -117,13 +117,14 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return err
 		}
 		need := err != nil || request.RequiresReauth(issued, now) || strings.Contains(prompt, "login")
-		put(w, resumeOP, "", -1)
-		put(w, flowOP, "", -1)
-		if prompt == "none" {
-			if need {
-				return reject("login_required")
-			}
-			return reject("consent_required")
+		request.ForceConsent = strings.Contains(prompt, "consent")
+		request.Silent = prompt == "none"
+		if request.Silent && need {
+			return reject("login_required")
+		}
+		if !request.Silent {
+			put(w, resumeOP, "", -1)
+			put(w, flowOP, "", -1)
 		}
 		if need {
 			data, _ := json.Marshal(pendingOP{request, now + 600, a.resumeTag(b.Browser, b.Token)})
@@ -137,9 +138,20 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return nil
 		}
 	}
-	handle, err := provider.Begin(r.Context(), a.st, request, b)
-	if errors.Is(err, provider.ErrLogin) {
-		// 恢复授权和并发到期共用数据库判定。回跳前再次核对当前客户端与回调地址。
+	result, err := provider.Start(r.Context(), a.st, request, b, a.cfg.PrivacyPolicyVersion)
+	var denied string
+	switch {
+	case errors.Is(err, provider.ErrLogin):
+		denied = "login_required"
+	case errors.Is(err, provider.ErrConsentRequired):
+		denied = "consent_required"
+	case errors.Is(err, provider.ErrAccessDenied):
+		denied = "access_denied"
+	case err != nil:
+		return err
+	}
+	if denied != "" {
+		// 恢复授权及并发状态变化时，回跳前核对客户端仍启用且回调地址未改变。
 		c, err := provider.Lookup(r.Context(), a.st, request.Client)
 		if err != nil {
 			return err
@@ -147,13 +159,14 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 		if c.Redirect != request.Redirect {
 			return provider.ErrGrant
 		}
-		a.authorizationResponse(w, r, c.Redirect, request.State, "error", "login_required")
+		a.authorizationResponse(w, r, c.Redirect, request.State, "error", denied)
 		return nil
 	}
-	if err != nil {
-		return err
+	if result.Code != "" {
+		a.authorizationResponse(w, r, request.Redirect, request.State, "code", result.Code)
+		return nil
 	}
-	put(w, flowOP, handle, 600)
+	put(w, flowOP, result.Handle, 600)
 	redirect(w, r, "/consent")
 	return nil
 }
@@ -171,7 +184,7 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b pro
 			return identity.ErrInvalidInput
 		}
 	}
-	result, err := provider.Decide(r.Context(), a.st, b, read(r, flowOP), decision)
+	result, err := provider.Decide(r.Context(), a.st, b, read(r, flowOP), decision, a.cfg.PrivacyPolicyVersion)
 	if err != nil {
 		put(w, flowOP, "", -1)
 		return err
@@ -180,7 +193,8 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b pro
 		allowCallback(w, result.Redirect)
 		p.Profile = model.HasScope(result.Scope, "profile")
 		p.Offline = model.HasScope(result.Scope, "offline_access")
-		p.Screen, p.Provider, p.Scope = "consent", result.Client, result.Scope
+		p.Screen, p.Provider, p.Scope = "consent", result.Title, result.Scope
+		p.ApplicationPrivacy, p.ReturnURI = result.Privacy, result.Redirect
 		return nil
 	}
 	put(w, flowOP, "", -1)
