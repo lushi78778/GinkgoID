@@ -24,7 +24,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 14 || len(plan.Pending) != 14 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 15 || len(plan.Pending) != 15 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -35,7 +35,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 14 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 15 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -55,7 +55,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 14 || baseline != 1 {
+		if rows != 15 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -446,6 +446,52 @@ func TestUpgradeBaselineToIdentity(t *testing.T) {
 		plan, err := Plan(ctx, st)
 		if err != nil || string(plan.InstanceID) != string(id) || plan.Current != len(steps) {
 			t.Fatal("升级状态不一致", err)
+		}
+	})
+}
+
+// TestUpgradeFromV203 从已发布的结构 13 迁移两种申请，只有离线审计明确的应用归站点。
+func TestUpgradeFromV203(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := t.Context()
+		st := openTestStore(t, driver)
+		now := fixedNow()
+		migrations, err := loadMigrations(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.createMigrationTable(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range migrations[:13] {
+			if err := st.applyMigration(ctx, m, m.Version == 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := st.Exec(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const issuer = "https://id.example.org"
+		exec("INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES(1,?,?,?)", []byte("0123456789abcdef"), issuer, now.Unix())
+		exec("INSERT INTO users(id,subject,username,username_key,created_at) VALUES(1,?,'owner','owner',?)", []byte("0123456789abcdef"), now.Unix())
+		for _, name := range []string{"private", "site"} {
+			exec(`INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason)
+ VALUES(?,1,1,?,'demo.example.org','https://demo.example.org/terms','https://demo.example.org/callback','https://demo.example.org/',0,0,'dns','proof',?,'')`, name, name, now.Unix()+86400)
+		}
+		exec("INSERT INTO management_events(event_id,actor_id,target,operation,reason,happened_at) VALUES(?,1,'site','site_submit','offline',?)", make([]byte, 32), now.Unix())
+		if err := Apply(ctx, st, issuer, now); err != nil {
+			t.Fatal(err)
+		}
+		var count, consents int
+		var id string
+		if err := st.QueryRow(ctx, "SELECT COUNT(*),MIN(app_id) FROM site_owned_apps").Scan(&count, &id); err != nil || count != 1 || id != "site" {
+			t.Fatal("旧版站点自有应用的迁移不正确", id, count, err)
+		}
+		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM op_consents").Scan(&consents); err != nil || consents != 0 {
+			t.Fatal("升级不应推断历史用户已经同意", consents, err)
 		}
 	})
 }

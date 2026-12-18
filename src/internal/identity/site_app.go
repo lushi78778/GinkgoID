@@ -41,6 +41,7 @@ func PrepareSiteApp(ctx context.Context, st *storage.Store, owner string, a Appl
 		return Application{}, err
 	}
 	a.ID, a.Revision, a.Stage, a.Proof, a.Deadline = hex.EncodeToString(raw[:]), 1, "dns", NewBrowserToken(), now+86400
+	a.SiteOwned = true
 	err := st.WithTx(ctx, func(tx *storage.Store) error {
 		id, err := siteOwner(ctx, tx, owner)
 		if err != nil {
@@ -56,6 +57,9 @@ func PrepareSiteApp(ctx context.Context, st *storage.Store, owner string, a Appl
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason) VALUES(?,?,1,?,?,?,?,?,?,?,'dns',?,?,'')`, a.ID, id, a.Title, a.Domain, a.Privacy, a.Redirect, a.Logout, a.Offline, a.Introspect, a.Proof, a.Deadline)
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO site_owned_apps(app_id) VALUES(?)", a.ID); err != nil {
 			return err
 		}
 		return auditManagement(ctx, tx, id, a.ID, "site_submit", "本地站点自有应用登记", now)
@@ -78,7 +82,7 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 	if err != nil {
 		return "", err
 	}
-	if a.Stage != "dns" || a.Deadline <= time.Now().Unix() {
+	if !a.SiteOwned || a.Stage != "dns" || a.Deadline <= time.Now().Unix() {
 		return "", ErrInvalidState
 	}
 	if err := a.validate(); err != nil {
@@ -114,13 +118,10 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 		if err != nil {
 			return err
 		}
-		if current.Owner != actor || current != a || current.Deadline <= now {
+		if current != a || current.Deadline <= now {
 			return ErrInvalidState
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO clients(client_id,secret_digest,status,created_at) VALUES(?,?,'active',?)", a.ID, digest[:], now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO op_clients(client_id,redirect_uri,logout_uri,offline,introspection) VALUES(?,?,?,?,?)", a.ID, a.Redirect, a.Logout, a.Offline, a.Introspect); err != nil {
+		if err := registerClient(ctx, tx, a, digest, "active", now); err != nil {
 			return err
 		}
 		res, err := tx.Exec(ctx, "UPDATE portal_apps SET stage='active',revision=revision+1,reserved_domain=domain,proof='',deadline=0 WHERE app_id=? AND revision=?", a.ID, a.Revision)

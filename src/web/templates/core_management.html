@@ -78,6 +78,7 @@
 {{define "applicationCard"}}
 <section class="panel space-y-4">
 <h2>{{.Title}} · {{stageName .Stage}}</h2>
+{{if .SiteOwned}}<p class="muted">站点自有应用{{if eq .Stage "dns"}} · 待本地运维启用{{end}}</p>{{end}}
 <p>{{.Domain}} · 修订 {{.Revision}}</p><code>{{.ID}}</code>
 <p>隐私链接 {{.Privacy}}</p><p>登录回调 {{.Redirect}}</p><p>退出回调 {{.Logout}}</p>
 <p>openid、profile{{if .Offline}}、离线刷新{{end}}{{if .Introspect}}、令牌内省{{end}}</p>
@@ -88,7 +89,7 @@
 {{template "applicationFields" .}}<button name="op" value="save" class="btn btn-secondary">保存修改</button></form></details>{{end}}
 <form method="post" action="{{.Path}}" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
-{{if eq .Stage "review"}}
+{{if and (eq .Stage "review") (not .SiteOwned)}}
 {{if and .Admin .Own}}请其他管理员审核。{{else if .Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
 <button name="op" value="return" class="btn btn-secondary">退回修改</button>
 <button name="op" value="reject" class="btn btn-secondary">拒绝申请</button>
@@ -108,7 +109,7 @@
 {{if eq .Stage "active"}}<button name="op" value="pause" class="btn btn-secondary">暂停应用</button>
 {{else}}{{if and .Admin (eq .Stage "owner_paused")}}<button name="op" value="pause" class="btn btn-secondary">改为管理员暂停</button>{{end}}<button name="op" value="resume" class="btn btn-secondary">恢复应用</button>{{end}}
 <label><input type="checkbox" name="confirm"> 确认轮换或删除会导致原密钥失效</label>
-{{if and (not .Admin) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
+{{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
 <button name="op" value="delete" class="btn btn-secondary">删除应用</button>
 {{end}}</form>
 {{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">

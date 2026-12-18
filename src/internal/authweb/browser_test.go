@@ -99,7 +99,10 @@ func runChromium(t *testing.T, d storage.Driver) {
 			break
 		}
 		approved = true
-		err = approveTestRecovery(ctx, srv.Config.Handler.(*handler).st, pipe)
+		err = prepareTestSiteApp(ctx, a)
+		if err == nil {
+			err = approveTestRecovery(ctx, a.st, pipe)
+		}
 		if err != nil {
 			cancel()
 			break
@@ -127,5 +130,19 @@ func approveTestRecovery(ctx context.Context, st *storage.Store, pipe io.Writer)
 		return err
 	}
 	_, err = fmt.Fprintln(pipe, permit)
+	return err
+}
+
+// 测试用站点自有客户端与普通 RP 同时出现在真实管理页面，用于核对交接权限。
+func prepareTestSiteApp(ctx context.Context, a *handler) error {
+	draft := identity.Application{
+		Title: "站点自有示例", Domain: "site.example.org", Privacy: "https://site.example.org/terms",
+		Redirect: "https://site.example.org/callback", Logout: "https://site.example.org/",
+	}
+	app, err := identity.PrepareSiteApp(ctx, a.st, "siteowner", draft, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	_, err = identity.ActivateSiteApp(ctx, a.st, a.h, "siteowner", app.ID, "site-demo", "public-demo-synthetic", nil)
 	return err
 }

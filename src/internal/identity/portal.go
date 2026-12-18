@@ -25,7 +25,7 @@ func (Operator) GoString() string { return "<redacted>" }
 type Application struct {
 	ID, Title, Domain, Privacy, Redirect, Logout, Stage, Proof, Reason string
 	Owner, Revision, Deadline                                          int64
-	Offline, Introspect, Own                                           bool
+	Offline, Introspect, Own, SiteOwned                                bool
 }
 type FieldError string
 
@@ -100,18 +100,19 @@ func (a *Application) validate() error {
 	return nil
 }
 
-const appSelect = `SELECT app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason FROM portal_apps`
+const appSelect = `SELECT p.app_id,p.owner_id,p.revision,p.title,p.domain,p.privacy_uri,p.redirect_uri,p.logout_uri,p.offline,p.introspect,p.stage,p.proof,p.deadline,p.reason,
+ a.app_id IS NOT NULL FROM portal_apps p LEFT JOIN site_owned_apps a ON a.app_id=p.app_id`
 
 func scanApp(row interface{ Scan(...any) error }) (Application, error) {
 	var a Application
-	err := row.Scan(&a.ID, &a.Owner, &a.Revision, &a.Title, &a.Domain, &a.Privacy, &a.Redirect, &a.Logout, &a.Offline, &a.Introspect, &a.Stage, &a.Proof, &a.Deadline, &a.Reason)
+	err := row.Scan(&a.ID, &a.Owner, &a.Revision, &a.Title, &a.Domain, &a.Privacy, &a.Redirect, &a.Logout, &a.Offline, &a.Introspect, &a.Stage, &a.Proof, &a.Deadline, &a.Reason, &a.SiteOwned)
 	if storage.IsNoRows(err) {
 		return a, ErrNotFound
 	}
 	return a, storage.Classify(err)
 }
 func loadApp(ctx context.Context, s *storage.Store, id string) (Application, error) {
-	a, err := scanApp(s.QueryRow(ctx, appSelect+" WHERE app_id=?", id))
+	a, err := scanApp(s.QueryRow(ctx, appSelect+" WHERE p.app_id=?", id))
 	if err == nil && a.ID != id {
 		return a, ErrNotFound
 	}
@@ -127,12 +128,12 @@ func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]App
 	q := appSelect
 	var args []any
 	if !admin {
-		q += " WHERE owner_id=?"
+		q += " WHERE p.owner_id=? AND a.app_id IS NULL"
 		args = append(args, p.id)
 	} else {
-		q += " WHERE stage NOT IN ('draft','dns','withdrawn')"
+		q += " WHERE a.app_id IS NOT NULL OR p.stage NOT IN ('draft','dns','withdrawn')"
 	}
-	rows, err := s.Query(ctx, q+" ORDER BY app_id", args...)
+	rows, err := s.Query(ctx, q+" ORDER BY p.app_id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +170,7 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 			return "", err
 		}
 		now := time.Now().Unix()
-		if a.Owner != p.id || a.Stage != "dns" || a.Revision != in.Revision || a.Deadline <= now || lookup == nil {
+		if a.SiteOwned || a.Owner != p.id || a.Stage != "dns" || a.Revision != in.Revision || a.Deadline <= now || lookup == nil {
 			return "", ErrInvalidState
 		}
 		if err := s.WithTx(ctx, func(tx *storage.Store) error {
@@ -218,7 +219,7 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 		if a.Revision != in.Revision {
 			return ErrInvalidState
 		}
-		if review == (a.Owner == p.id) {
+		if a.SiteOwned || review == (a.Owner == p.id) {
 			return ErrForbidden
 		}
 		var reserved any
@@ -279,11 +280,7 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 				a.Stage = "unclaimed"
 				reserved = a.Domain
 				// 未领取前保持暂停，随机占位摘要没有可用的明文。
-				digest := digestKey(NewBrowserToken())
-				if _, err := tx.Exec(ctx, "INSERT INTO clients(client_id,secret_digest,status,created_at) VALUES(?,?,'paused',?)", id, digest[:], now); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, "INSERT INTO op_clients(client_id,redirect_uri,logout_uri,offline,introspection) VALUES(?,?,?,?,?)", id, a.Redirect, a.Logout, a.Offline, a.Introspect); err != nil {
+				if err := registerClient(ctx, tx, a, digestKey(NewBrowserToken()), "paused", now); err != nil {
 					return err
 				}
 			} else {
@@ -314,6 +311,15 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 	return id, err
 }
 
+// 在线审批和离线自有应用登记使用相同的客户端写入约束。
+func registerClient(ctx context.Context, tx *storage.Store, a Application, digest [32]byte, status string, now int64) error {
+	if _, err := tx.Exec(ctx, "INSERT INTO clients(client_id,secret_digest,status,created_at) VALUES(?,?,?,?)", a.ID, digest[:], status, now); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO op_clients(client_id,redirect_uri,logout_uri,offline,introspection) VALUES(?,?,?,?,?)", a.ID, a.Redirect, a.Logout, a.Offline, a.Introspect)
+	return err
+}
+
 // ManageClient 只有成功提交的领取或轮换才返回明文。无可预取的 GET 领取句柄。
 func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Application, op string, admin bool) (string, error) {
 	secret := ""
@@ -325,7 +331,8 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		if a.Revision != in.Revision {
 			return ErrInvalidState
 		}
-		if !admin && a.Owner != p.id || a.Stage == "admin_paused" && !admin {
+		// 站点自有客户端跟随当前管理角色。登记人降级后不再拥有个人管理权限。
+		if !admin && (a.SiteOwned || a.Owner != p.id || a.Stage == "admin_paused") {
 			return ErrForbidden
 		}
 		if err := tx.LockClient(ctx, a.ID); err != nil {
@@ -334,7 +341,7 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		status := "active"
 		switch op {
 		case "claim", "rotate":
-			if admin || op == "claim" && a.Stage != "unclaimed" || op == "rotate" && a.Stage != "active" {
+			if admin != a.SiteOwned || op == "claim" && (a.SiteOwned || a.Stage != "unclaimed") || op == "rotate" && a.Stage != "active" {
 				return ErrInvalidState
 			}
 			for bucket, key := range map[string][32]byte{"secret-session": p.token, "secret-user": digestKey(strconv.FormatInt(p.id, 10))} {

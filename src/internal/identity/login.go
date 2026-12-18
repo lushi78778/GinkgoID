@@ -135,11 +135,11 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 	// 登记挑战绑定到会话，随会话失效。独立登录挑战需要显式取消。
 	scope := keyScope(browser, "")
 	return st.WithTx(ctx, func(tx *storage.Store) error {
-		// 离线授权允许会话自然过期，但用户主动退出时必须同时撤销当前浏览器的所有授权族。
-		if _, err := tx.Exec(ctx, "UPDATE op_grants SET phase='revoked' WHERE browser_hash=? AND phase<>'revoked'", bh[:]); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE session_key IN (SELECT token_hash FROM login_credentials WHERE browser_hash=?)", bh[:]); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE session_key IN (SELECT token_hash FROM login_credentials WHERE browser_hash=?)", bh[:]); err != nil {
+		// 离线授权允许会话自然过期，但用户主动退出时必须同时撤销当前浏览器的所有授权族。
+		if _, err := tx.Exec(ctx, "UPDATE op_grants SET phase='revoked' WHERE browser_hash=? AND phase<>'revoked'", bh[:]); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM external_flows WHERE browser_hash=?", bh[:]); err != nil {

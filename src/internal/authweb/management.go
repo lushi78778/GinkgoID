@@ -98,7 +98,7 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 		}
 		for _, app := range apps {
 			card := applicationCard{Application: app, Admin: admin, Path: path, CSRF: p.CSRF}
-			if admin && app.Stage == "review" {
+			if admin && app.Stage == "review" && !app.SiteOwned {
 				p.ReviewApps = append(p.ReviewApps, card)
 			} else {
 				p.Apps = append(p.Apps, card)

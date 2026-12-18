@@ -158,3 +158,88 @@ func TestSiteAppDomainReservation(t *testing.T) {
 		}
 	})
 }
+
+func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
+		root, _ := bootstrapUsableAdmin(t, s, h, "owner", "owner@example.org", now)
+		next := registerUser(t, s, h, "successor", "successor@example.org", "source", now)
+		enrollTestFactor(t, s, h, next.Username, "user-password-123", now)
+
+		operator := func(u User, admin bool) Operator {
+			t.Helper()
+			browser := NewBrowserToken()
+			p := factorProof{id: u.ID, version: securityVersion(t, s, u.ID), browser: digestKey(browser), admin: admin}
+			var r LoginResult
+			if err := s.WithTx(ctx, func(tx *storage.Store) error {
+				var err error
+				r, err = issueVerifiedSession(ctx, tx, p, now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return Operator{r.Token, browser}
+		}
+		old, _ := operator(root, true), operator(next, false)
+		draft := Application{Title: "Site Demo", Domain: "demo.example.org", Privacy: "https://demo.example.org/terms", Redirect: "https://demo.example.org/callback", Logout: "https://demo.example.org/"}
+		a, err := PrepareSiteApp(ctx, s, root.Username, draft, now)
+		if err != nil || !a.SiteOwned {
+			t.Fatal(a, err)
+		}
+		if _, err := old.Apply(ctx, s, a, "withdraw", nil); !errors.Is(err, ErrForbidden) {
+			t.Fatal("站点申请不应通过私人门户处置", err)
+		}
+		if _, err := ActivateSiteApp(ctx, s, h, root.Username, a.ID, "demo", "public-password-123", nil); err != nil {
+			t.Fatal(err)
+		}
+		ordinaryID, err := old.Apply(ctx, s, draft, "save", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Apply(ctx, s, Application{ID: ordinaryID, Revision: 1}, "submit", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ActivateSiteApp(ctx, s, h, root.Username, ordinaryID, "otherdemo", "public-password-123", nil); !errors.Is(err, ErrInvalidState) {
+			t.Fatal("普通申请不能走离线直通", err)
+		}
+
+		if err := TransferAdmin(ctx, s, AdminTransfer{Token: old.Token, Browser: old.Browser, Action: NewBrowserToken(), Subject: next.Subject}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Apps(ctx, s, true); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("交接后原管理员会话仍有效", err)
+		}
+		former := operator(root, false)
+		apps, err := former.Apps(ctx, s, false)
+		if err != nil || len(apps) != 1 || apps[0].ID != ordinaryID {
+			t.Fatal("交接后原管理员应只看到自己的普通申请", apps, err)
+		}
+		if _, err := former.Apply(ctx, s, apps[0], "withdraw", nil); err != nil {
+			t.Fatal(err)
+		}
+		current, err := loadApp(ctx, s, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secret, err := former.ManageClient(ctx, s, current, "rotate", false); !errors.Is(err, ErrForbidden) || secret != "" {
+			t.Fatal("原登记人仍能轮换站点应用", err)
+		}
+		admin := operator(next, true)
+		if secret, err := admin.ManageClient(ctx, s, current, "rotate", true); err != nil || len(secret) != 43 {
+			t.Fatal("接任管理员没有接管应用密钥", err)
+		}
+		ticket := NewBrowserToken()
+		due, err := former.RequestClosure(ctx, s, ticket, "policy")
+		if err != nil {
+			t.Fatal("站点自有应用不能阻止原登记人注销", err)
+		}
+		key := digestKey(ticket)
+		if err := resolveClosure(ctx, s, root.ID, key[:], func() time.Time { return time.Unix(due, 0) }, true); err != nil {
+			t.Fatal(err)
+		}
+		if kept, err := loadApp(ctx, s, a.ID); err != nil || !kept.SiteOwned || kept.Stage != "active" {
+			t.Fatal("原登记人注销影响仍在使用的站点应用", kept, err)
+		}
+	})
+}

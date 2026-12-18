@@ -147,7 +147,7 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 			}
 			if op == "shared" {
 				var blocked bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portal_apps WHERE owner_id=? AND stage NOT IN ('rejected','deleted','withdrawn')) OR EXISTS(SELECT 1 FROM external_links WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_totp WHERE user_id=?)`, id, id, id, id).Scan(&blocked); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('rejected','deleted','withdrawn') AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id)) OR EXISTS(SELECT 1 FROM external_links WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_totp WHERE user_id=?)`, id, id, id, id).Scan(&blocked); err != nil {
 					return err
 				}
 				if blocked || policy.RequireMFA {

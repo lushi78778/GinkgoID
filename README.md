@@ -2,7 +2,7 @@
 
 GinkgoID 2.0 是一个用 Go 编写的自托管 OpenID Connect 身份提供方（OP）。用户在 GinkgoID 验证身份，接入网站（RP）通过授权码获取身份结果，再建立自己的会话和权限。一个发行版本可在部署时选择 SQLite 或 MySQL 8。
 
-[正式版 v2.0.3](https://github.com/lushi78778/GinkgoID/tree/v2.0.3) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+[正式版 v2.0.4](https://github.com/lushi78778/GinkgoID/tree/v2.0.4) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
 
 - **启动与配置**。按[本地启动](#quickstart)验证探针，按[初始管理员](#first-admin)启用账号和管理入口。
 - **接入站点**。阅读 [OIDC 能力与接入](#oidc)，了解客户端申请、授权时序、令牌和退出的实际边界。
@@ -146,7 +146,7 @@ docker compose -p ginkgoid-v2 up -d --no-deps ginkgoid
 
 ### Demo RP 与共享账号
 
-[Demo RP](https://demo.sso.xray.top/) 是独立站点。迁入 2.0 时需要重新申请客户端、核对 RP 回调兼容性并部署新凭据。先以普通私有账号持有应用，再在 `/admin/users` 给另一普通账号设置「共享账号（仅允许指定应用）」，填入已启用的完整 Client ID。共享账号用于实际演示登录，身份资料与可访问应用由策略限制。公开共享账号按来源限流，散列计算仍受进程并发上限保护。普通申请通过 DNS 验证后才保留域名。单管理员自托管站点也可使用本机独占运维命令登记自己持有的站点并创建无个人邮箱的共享账号，见接入指南。核对一次 Demo 登录和一次其它客户端被拒绝，再发布演示凭据。具体迁移顺序与版本差异见 [Demo RP 接入](docs/GinkgoID-开发者接入指南.md#9-现有-demo-rp-迁移)。
+[Demo RP](https://demo.sso.xray.top/) 是独立站点。迁入 2.0 时需要重新申请客户端、核对 RP 回调兼容性并部署新凭据。先以普通私有账号持有应用，再在 `/admin/users` 给另一普通账号设置「共享账号（仅允许指定应用）」，填入已启用的完整 Client ID。共享账号用于实际演示登录，身份资料与可访问应用由策略限制。公开共享账号按来源限流，散列计算仍受进程并发上限保护。普通申请通过 DNS 验证后才保留域名。单管理员自托管站点可通过本机独占运维命令登记站点自有 RP 并创建无个人邮箱的共享账号。登记人保留为历史记录，管理权随当前管理员角色，交接后从 RP 管理页处置或轮换密钥。核对一次 Demo 登录和一次其它客户端被拒绝，再发布演示凭据。具体迁移顺序与版本差异见 [Demo RP 接入](docs/GinkgoID-开发者接入指南.md#9-现有-demo-rp-迁移)。
 
 ### 可选上游登录
 
@@ -248,7 +248,7 @@ SQLite 使用 WAL、单写连接和独立读池。MySQL 使用有限连接池及
 
 SQLite 使用 WAL、`synchronous=FULL`、单写连接和最多四条只读连接，写事务使用 `BEGIN IMMEDIATE`。数据库文件、WAL、SHM 和实例锁保留在同一本地持久目录。MySQL 写事务使用 Read Committed，快照读取使用独立只读事务，账户与管理操作使用显式锁约束竞争。运行时使用数据库命名锁持有单实例权。选择引擎时考虑真实部署磁盘与网络延迟。
 
-迁移在 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql) 各有一份编号 SQL。当前迁移从 `0001` 到 `0014`。新增结构时先定义约束，再追加双引擎迁移并更新 [结构契约](src/internal/storage/contract.go)，测空库、上一版升级和两种引擎业务不变量。已发行迁移文件应保持相同字节和校验和。服务启动检查结构，实际变更走独占的 `migrate apply`。
+迁移在 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql) 各有一份编号 SQL。当前迁移从 `0001` 到 `0015`。新增结构时先定义约束，再追加双引擎迁移并更新 [结构契约](src/internal/storage/contract.go)，测空库、上一版升级和两种引擎业务不变量。已发行迁移文件应保持相同字节和校验和。服务启动检查结构，实际变更走独占的 `migrate apply`。
 
 <a id="development"></a>
 ## 开发与测试
@@ -332,6 +332,7 @@ Base64 是编码格式。环境文件、私钥、SMTP 密码、DSN、备份数�
 | 场景 | 运维动作 |
 | --- | --- |
 | 升级 2.0 | 固定 issuer、配置、密钥和挂载。停止原实例，保留镜像并校验一致备份。SQLite 备份整个数据目录，MySQL 备份专用库。用候选版运行 `migrate plan`，确有待应用迁移再离线执行 `migrate apply`。用 `doctor` 核对结构、站点和隔离状态后启动。 |
+| 2.0.3 到 2.0.4 | 备份并停服后执行 `migrate apply`，结构 13 升至 15。记录备份校验和，核对原 Client ID、签名密钥和共享账号的客户端绑定。首次访问应用重新同意一次。若需退回 2.0.3，旧程序拒绝打开结构 15，使用升级前的对应引擎一致备份，并核对升级后写入的业务数据。 |
 | RC1 到 2.0.0 | 结构同为 13，预计无待执行迁移。公网查版本、就绪、Discovery、JWKS，实测已启用的登录和邮件功能。未计划签名轮换时公钥应保持一致。 |
 | 程序回退 | 摘流并停止新版。已验证的兼容镜像先对当前库离线运行 `doctor`，再接管该库及现有密钥。RC1 和 2.0.0 已分别在 SQLite、MySQL 上演练。 |
 | 恢复历史数据 | 将备份放入隔离环境。旧快照可能缺失后续注销、改密、撤权和管理员交接，直接公开会使旧状态重新生效。按下方流程核对并放行。 |

@@ -88,9 +88,10 @@ type Consent struct {
 	Denied               bool
 }
 
-// 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期，且仅限个人未受限账号。
+// Authorization 返回待确认流程句柄或已签发的一次性授权码。
 type Authorization struct{ Handle, Code string }
 
+// 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期，且仅限个人未受限账号。
 const active = `u.status='active' AND u.security_version=g.security_version AND c.status='active'
  AND o.redirect_uri=g.redirect_uri AND (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id)))
  AND (g.scope NOT LIKE '%offline_access%' OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
@@ -243,15 +244,16 @@ func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, 
 			phase = "code"
 			out.Code = identity.NewBrowserToken()
 			digest, consentAt = hash(out.Code), now
+			// 与撤回、退出和客户端处置保持相同的加锁顺序。流程更新失败时整笔同意回滚。
+			if err := rememberConsent(ctx, tx, c, id, session, b.Token, policyVersion, out.Scope, now); err != nil {
+				return err
+			}
 		}
 		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(deadline, now+60), key)
 		if err != nil {
 			return err
 		}
-		if err := one(res.RowsAffected()); err != nil || out.Denied {
-			return err
-		}
-		return rememberConsent(ctx, tx, c, id, session, b.Token, policyVersion, out.Scope, now)
+		return one(res.RowsAffected())
 	})
 	if err != nil {
 		return Consent{}, err

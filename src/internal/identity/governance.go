@@ -40,7 +40,7 @@ func (o Operator) RequestClosure(ctx context.Context, s *storage.Store, ticket, 
 			return ErrForbidden
 		}
 		var owned bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps WHERE owner_id=? AND stage NOT IN ('deleted','withdrawn','rejected','draft','returned'))", p.id).Scan(&owned); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('deleted','withdrawn','rejected','draft','returned') AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id))", p.id).Scan(&owned); err != nil {
 			return err
 		}
 		if owned {
@@ -119,7 +119,7 @@ func resolveClosure(ctx context.Context, s *storage.Store, id int64, key []byte,
 		for _, q := range []string{
 			"DELETE FROM security_notices WHERE address IN (SELECT address FROM user_emails WHERE user_id=?)",
 			"DELETE FROM email_challenges WHERE address_key IN (SELECT address_key FROM user_emails WHERE user_id=?)",
-			"DELETE FROM portal_apps WHERE owner_id=?",
+			"DELETE FROM portal_apps WHERE owner_id=? AND app_id NOT IN (SELECT app_id FROM site_owned_apps)",
 			"UPDATE privacy_events SET user_id=0 WHERE user_id=?",
 			"UPDATE management_events SET actor_id=0,reason='' WHERE actor_id=?",
 			"UPDATE user_roles SET granted_by=NULL WHERE granted_by=?",

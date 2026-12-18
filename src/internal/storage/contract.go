@@ -28,6 +28,7 @@ var logicalContract = []tableSpec{
 	{Name: "offline_guards", Columns: []columnSpec{{"purpose", true}, {"detail", true}}, UniqueKeys: [][]string{{"purpose"}}},
 
 	{Name: "portal_apps", Columns: []columnSpec{{"app_id", true}, {"owner_id", true}, {"revision", true}, {"title", true}, {"domain", true}, {"reserved_domain", false}, {"privacy_uri", true}, {"redirect_uri", true}, {"logout_uri", true}, {"offline", true}, {"introspect", true}, {"stage", true}, {"proof", true}, {"deadline", true}, {"reason", true}}, UniqueKeys: [][]string{{"app_id"}, {"reserved_domain"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"owner_id"}, ReferencedTable: "users"}}},
+	{Name: "site_owned_apps", Columns: []columnSpec{{"app_id", true}}, UniqueKeys: [][]string{{"app_id"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"app_id"}, ReferencedTable: "portal_apps"}}},
 	{Name: "management_events", Columns: []columnSpec{{"event_id", true}, {"actor_id", true}, {"target", true}, {"operation", true}, {"reason", true}, {"happened_at", true}}, UniqueKeys: [][]string{{"event_id"}}, ForeignKeys: []foreignKeySpec{}},
 
 	{Name: "op_clients", Columns: []columnSpec{{"client_id", true}, {"redirect_uri", true}, {"logout_uri", true}, {"introspection", true}, {"offline", true}}, UniqueKeys: [][]string{{"client_id"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"client_id"}, ReferencedTable: "clients"}}},

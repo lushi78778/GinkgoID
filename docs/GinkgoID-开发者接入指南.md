@@ -158,13 +158,13 @@ Demo v0.1.3 沿用 1.x 回调约定，硬性要求回调含 `iss`。迁移时使
 
 演示账号应为普通账号，与应用所有者分开。客户端启用后，管理员在 `/admin/users` 将演示账号设为「共享账号（仅允许指定应用）」并填入完整 Client ID。通过公开注册创建的共享账号须具备独立验证邮箱；共享账号不持有应用、不绑定第三方、不登记通行密钥或动态码。策略生效后重新登录，验证演示账号可以进入 Demo、访问其他客户端则被拒绝。公开仓库仅记录接入方式。
 
-单管理员自托管站点可以由已经完成强认证设置的唯一管理员持有站点自有应用。停服、备份并获取实例独占锁后，通过 `site-app` 运维命令登记和启用。一般开发者申请仍由另一管理员进行线上审批。
+单管理员自托管站点可由已经完成强认证设置的唯一管理员登记站点自有应用。应用归站点，登记人只作为历史记录保留。管理员交接后，由接任人在「RP 管理」里管理自有应用及轮换凭据。原登记人降级后不能通过开发者门户操作该应用。停服、备份并获取实例独占锁后，通过 `site-app` 运维命令登记和启用。一般开发者申请仍由另一管理员进行线上审批。
 
 ```sh
 ginkgoid site-app prepare owner 'Demo' demo.example.org \
   https://demo.example.org/terms https://demo.example.org/callback https://demo.example.org/
 ```
 
-命令返回应用编号、TXT 名称和值。添加 TXT 后，在独占实例期间将演示密码从私密文件或标准输入交给 `site-app activate owner <应用编号> demo`，将命令输出重定向到仅运维者可读的文件。已有自营域名可在本机显式添加 `--confirm-domain-owned`，由运维者确认域名归属并记录人工确认原因。启用事务同时创建客户端和无个人邮箱的共享演示账号，不写入虚构的邮箱验证记录，也不会把共享账号提升为应用所有者。Client ID 与一次性密钥分别位于输出文件的两行，完成 RP 配置后妥善清理该文件。
+命令返回应用编号、TXT 名称和值。添加 TXT 后，在独占实例期间将演示密码从私密文件或标准输入交给 `site-app activate owner <应用编号> demo`，将命令输出重定向到仅运维者可读的文件。已有自营域名可在本机显式添加 `--confirm-domain-owned`，由运维者确认域名归属并记录人工确认原因。启用事务同时创建客户端和无个人邮箱的共享演示账号，不写入虚构的邮箱验证记录，也不会把共享账号提升为应用所有者。Client ID 与一次性密钥分别位于输出文件的两行，完成 RP 配置后妥善清理该文件。如果启用已提交但交付文件丢失，当前管理员可在「RP 管理」中完成近期强认证后轮换该站点自有 RP 的密钥。
 
 协议参考可查阅 [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 7636 PKCE](https://www.rfc-editor.org/rfc/rfc7636)、[RFC 9207 回调签发方标识](https://www.rfc-editor.org/rfc/rfc9207) 与 [RP 发起退出规范](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)。

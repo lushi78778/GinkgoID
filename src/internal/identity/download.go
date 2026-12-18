@@ -27,7 +27,7 @@ var personalParts = []exportPart{
 	{"methods", "SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=u.id) AS password_set,EXISTS(SELECT 1 FROM login_totp WHERE user_id=u.id) AS totp_set,(SELECT COUNT(*) FROM login_passkeys WHERE user_id=u.id) AS passkeys FROM users u WHERE id=?"},
 	{"external", "SELECT provider,bound_at FROM external_links WHERE user_id=?"},
 	{"agreements", "SELECT terms_version,privacy_version,accepted_at FROM signup_agreements WHERE user_id=?"},
-	{"applications", "SELECT title,domain,stage FROM portal_apps WHERE owner_id=?"},
+	{"applications", "SELECT p.title,p.domain,p.stage FROM portal_apps p WHERE p.owner_id=? AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id)"},
 	{"consents", "SELECT client_id,scope,policy_version,accepted_at FROM op_consents WHERE user_id=?"},
 	{"grants", "SELECT client_id,scope,phase,consent_at,expires_at FROM op_grants WHERE user_id=? AND phase IN ('code','issued')"},
 	{"security", "SELECT kind,outcome,created_at FROM privacy_events WHERE user_id=?"},
