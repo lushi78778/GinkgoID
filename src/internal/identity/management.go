@@ -54,9 +54,9 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 	if offset < 0 {
 		return nil, ErrInvalidInput
 	}
-	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,e.address,u.status,u.security_version,a.can_edit_identity=0,
+	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
- FROM users u JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
+ FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,9 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 		}
 		u.Subject = base64.RawURLEncoding.EncodeToString(sub)
 		u.Self = id == actor.id
-		u.Email = model.MaskEmail(u.Email)
+		if u.Email != "" {
+			u.Email = model.MaskEmail(u.Email)
+		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -133,6 +135,15 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 		case "restrict", "shared", "standard":
 			if admin {
 				return ErrForbidden
+			}
+			if op != "shared" {
+				var hasEmail bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_emails WHERE user_id=?)", id).Scan(&hasEmail); err != nil {
+					return err
+				}
+				if !hasEmail {
+					return FieldError("无个人邮箱的共享演示账号仅支持指定应用")
+				}
 			}
 			if op == "shared" {
 				var blocked bool

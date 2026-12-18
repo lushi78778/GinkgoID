@@ -2,7 +2,7 @@
 
 GinkgoID 2.0 是一个用 Go 编写的自托管 OpenID Connect 身份提供方（OP）。用户在 GinkgoID 验证身份，接入网站（RP）通过授权码获取身份结果，再建立自己的会话和权限。一个发行版本可在部署时选择 SQLite 或 MySQL 8。
 
-[正式版 v2.0.2](https://github.com/lushi78778/GinkgoID/tree/v2.0.2) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+[正式版 v2.0.3](https://github.com/lushi78778/GinkgoID/tree/v2.0.3) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
 
 - **启动与配置**。按[本地启动](#quickstart)验证探针，按[初始管理员](#first-admin)启用账号和管理入口。
 - **接入站点**。阅读 [OIDC 能力与接入](#oidc)，了解客户端申请、授权时序、令牌和退出的实际边界。
@@ -146,11 +146,11 @@ docker compose -p ginkgoid-v2 up -d --no-deps ginkgoid
 
 ### Demo RP 与共享账号
 
-[Demo RP](https://demo.sso.xray.top/) 是独立站点。迁入 2.0 时需要重新申请客户端、核对 RP 回调兼容性并部署新凭据。先以普通私有账号持有应用，再在 `/admin/users` 给另一普通账号设置「共享账号（仅允许指定应用）」，填入已启用的完整 Client ID。共享账号用于实际演示登录，身份资料与可访问应用由策略限制。核对一次 Demo 登录和一次其它客户端被拒绝，再发布演示凭据。具体迁移顺序与版本差异见 [Demo RP 接入](docs/GinkgoID-开发者接入指南.md#9-现有-demo-rp-迁移)。
+[Demo RP](https://demo.sso.xray.top/) 是独立站点。迁入 2.0 时需要重新申请客户端、核对 RP 回调兼容性并部署新凭据。先以普通私有账号持有应用，再在 `/admin/users` 给另一普通账号设置「共享账号（仅允许指定应用）」，填入已启用的完整 Client ID。共享账号用于实际演示登录，身份资料与可访问应用由策略限制。单管理员自托管站点也可使用本机独占运维命令登记自己持有的站点并创建无个人邮箱的共享账号，见接入指南。核对一次 Demo 登录和一次其它客户端被拒绝，再发布演示凭据。具体迁移顺序与版本差异见 [Demo RP 接入](docs/GinkgoID-开发者接入指南.md#9-现有-demo-rp-迁移)。
 
 ### 可选上游登录
 
-GitHub 或 Gitee 应用各自配置客户端 ID 和密钥，回调为 `<issuer>/auth/github/callback` 或 `<issuer>/auth/gitee/callback`。同邮箱不会自动合并账号，绑定走站内确认，缺少符合要求的上游邮箱时需在本站验证。首次启用时从发起上游授权到回调确认做一次真实联调。
+GitHub 或 Gitee 应用各自配置客户端 ID 和密钥，回调为 `<issuer>/auth/github/callback` 或 `<issuer>/auth/gitee/callback`。同邮箱不会自动合并账号，绑定走站内确认，创建账号必须在本站验证邮箱。首次启用时从发起上游授权到回调确认做一次真实联调。
 
 <a id="accounts"></a>
 ## 账号与数据治理

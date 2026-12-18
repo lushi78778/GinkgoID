@@ -61,13 +61,16 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 	var result LoginResult
 	err = st.WithTx(ctx, func(tx *storage.Store) error {
 		// 验证期间的改密、停用及权限变更均使这次首验失效。
+		// 无个人邮箱仅允许已锁定身份资料和客户端白名单的运维共享账号。
 		if err := tx.LockUser(ctx, id); err != nil {
 			return err
 		}
 		var required, admin bool
 		err := tx.QueryRow(ctx, `SELECT (p.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
- FROM users u JOIN account_policies p ON p.user_id=u.id JOIN user_emails e ON e.user_id=u.id
- WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?`, id, version, name).Scan(&required, &admin)
+ FROM users u JOIN account_policies p ON p.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
+ WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?
+ AND (e.user_id IS NOT NULL OR (p.client_mode='allowlist' AND p.can_edit_identity=0 AND p.can_bind_external=0 AND p.can_close_account=0 AND p.can_export_data=0 AND p.require_mfa=0
+ AND NOT EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id) AND EXISTS(SELECT 1 FROM account_allowed_clients ac WHERE ac.user_id=u.id)))`, id, version, name).Scan(&required, &admin)
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}

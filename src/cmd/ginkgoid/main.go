@@ -91,6 +91,8 @@ func run(ctx context.Context, args []string, lookup func(string) (string, bool),
 		return runUserCLI(ctx, args[1:], lookup, stdin, stdout)
 	case "maintenance":
 		return runMaintenanceCLI(ctx, args[1:], lookup, stdout)
+	case "site-app":
+		return runSiteApp(ctx, args[1:], lookup, stdin, stdout)
 	case "bootstrap":
 		return runBootstrap(ctx, args[1:], lookup, stdout)
 	case "init":

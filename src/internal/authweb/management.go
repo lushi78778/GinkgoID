@@ -164,6 +164,7 @@ var managementActionNames = map[string]string{
 	"disable": "停用账号", "enable": "启用账号", "revoke": "撤销会话",
 	"restrict": "限制身份修改", "shared": "设为共享账号", "standard": "解除账号限制",
 	"promote": "提升为管理员", "demote": "撤销管理员",
+	"site_submit": "登记站点自有应用", "site_approve": "启用站点自有应用", "site_shared": "创建共享演示账号",
 }
 
 func actionName(op string) string {
