@@ -138,7 +138,7 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return nil
 		}
 	}
-	result, err := provider.Start(r.Context(), a.st, request, b, a.cfg.PrivacyPolicyVersion)
+	result, err := provider.Start(r.Context(), a.st, request, b)
 	var denied string
 	switch {
 	case errors.Is(err, provider.ErrLogin):

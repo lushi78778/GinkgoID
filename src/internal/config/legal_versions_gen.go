@@ -4,5 +4,5 @@ package config
 
 const (
 	termsRevision   = "2026-12-18"
-	privacyRevision = "2026-12-18"
+	privacyRevision = "2026-12-19"
 )

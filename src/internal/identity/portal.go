@@ -340,8 +340,8 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		}
 		status := "active"
 		switch op {
-		case "claim", "rotate":
-			if admin != a.SiteOwned || op == "claim" && (a.SiteOwned || a.Stage != "unclaimed") || op == "rotate" && a.Stage != "active" {
+		case "claim", "rotate", "rotate_revoke":
+			if admin != a.SiteOwned || op == "claim" && (a.SiteOwned || a.Stage != "unclaimed") || op != "claim" && a.Stage != "active" {
 				return ErrInvalidState
 			}
 			for bucket, key := range map[string][32]byte{"secret-session": p.token, "secret-user": digestKey(strconv.FormatInt(p.id, 10))} {
@@ -364,6 +364,18 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 				return err
 			}
 			if _, err := tx.Exec(ctx, "UPDATE op_clients SET redirect_uri=?,logout_uri=? WHERE client_id=?", a.Redirect, a.Logout, a.ID); err != nil {
+				return err
+			}
+		case "notice":
+			if admin != a.SiteOwned || a.Stage != "active" {
+				return ErrInvalidState
+			}
+			a.Privacy = in.Privacy
+			if err := a.validate(); err != nil {
+				return err
+			}
+			// 正文可以在同一个链接更新。显式发布修订使旧授权不能继续生效。
+			if _, err := tx.Exec(ctx, "UPDATE op_clients SET notice_revision=notice_revision+1 WHERE client_id=?", a.ID); err != nil {
 				return err
 			}
 		case "pause":
@@ -392,15 +404,18 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		if _, err := tx.Exec(ctx, "UPDATE clients SET status=? WHERE client_id=?", status, a.ID); err != nil {
 			return err
 		}
-		if op == "pause" || op == "delete" || op == "paths" {
+		if slices.Contains([]string{"pause", "delete", "paths", "notice", "rotate_revoke"}, op) {
 			if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE client_id=?", a.ID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE client_id=?", a.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE op_grants SET
+ expires_at=CASE WHEN phase='pending' THEN expires_at ELSE 0 END,
+ phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END
+ WHERE client_id=? AND phase IN ('pending','code','issued')`, a.ID); err != nil {
 				return err
 			}
 		}
-		res, err := tx.Exec(ctx, "UPDATE portal_apps SET stage=?,revision=revision+1,redirect_uri=?,logout_uri=?,reserved_domain=CASE WHEN ?='deleted' THEN NULL ELSE domain END WHERE app_id=? AND revision=?", a.Stage, a.Redirect, a.Logout, a.Stage, a.ID, a.Revision)
+		res, err := tx.Exec(ctx, "UPDATE portal_apps SET stage=?,revision=revision+1,privacy_uri=?,redirect_uri=?,logout_uri=?,reserved_domain=CASE WHEN ?='deleted' THEN NULL ELSE domain END WHERE app_id=? AND revision=?", a.Stage, a.Privacy, a.Redirect, a.Logout, a.Stage, a.ID, a.Revision)
 		if err != nil {
 			return err
 		}

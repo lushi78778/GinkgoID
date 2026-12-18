@@ -129,6 +129,11 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html", "templates/core_public.html"); err != nil {
 		return nil, err
 	}
+	if a.signing != nil {
+		if err := provider.AdvanceAuthorizationRevision(ctx, st, cfg.OIDCAuthRevision); err != nil {
+			return nil, err
+		}
+	}
 	return a, nil
 }
 
@@ -425,7 +430,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				p.Portal = a.cfg.PortalEnabled
 				if a.signing != nil && policy.CanWithdrawClientConsent() {
 					p.CanManageAuthorizations = true
-					p.Applications, err = provider.Applications(ctx, a.st, id, a.cfg.PrivacyPolicyVersion)
+					p.Applications, err = provider.Applications(ctx, a.st, id)
 					if err != nil {
 						return err
 					}

@@ -205,3 +205,18 @@ func TestCoreBrowserConfigDemoURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreBrowserAuthorizationRevision(t *testing.T) {
+	const key = "GINKGOID_OIDC_AUTHORIZATION_REVISION"
+	if cfg, err := CoreBrowserConfig(storageLookup(nil)); err != nil || cfg.OIDCAuthRevision != 1 {
+		t.Fatal("默认授权修订应为 1", err)
+	}
+	if cfg, err := CoreBrowserConfig(storageLookup(map[string]string{key: "42"})); err != nil || cfg.OIDCAuthRevision != 42 {
+		t.Fatal("应读取显式授权修订", err)
+	}
+	for _, v := range []string{"", "0", "-1", "2026-12-19", "2147483648"} {
+		if _, err := CoreBrowserConfig(storageLookup(map[string]string{key: v})); err == nil {
+			t.Errorf("接受非法授权修订 %q", v)
+		}
+	}
+}

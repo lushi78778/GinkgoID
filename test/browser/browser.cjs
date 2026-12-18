@@ -233,7 +233,7 @@ function otp(secret) {
   if(initial.length<40||successor.url().includes(initial))throw Error('claim');
   assert.equal((await successor.reload()).request().method(),'GET');
   assert.equal(await successor.locator('code[data-sensitive]').count(),0);
-  await successor.check('[name=confirm]');await act(successor,'轮换密钥');
+  await successor.check('[name=confirm]:visible');await act(successor,'轮换密钥');
   if(await readSecret()===initial)throw Error('rotate');
   const regularRP=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'测试门户新版 · 已启用',exact:true})});
   await page.reload();await act(regularRP,'暂停应用');
@@ -269,8 +269,18 @@ function otp(secret) {
   await successor.goto(origin+'/admin/apps');
   const siteRP=successor.locator('section.panel').filter({has:successor.getByRole('heading',{name:'站点自有示例 · 已启用',exact:true})});
   await siteRP.getByText('站点自有应用',{exact:true}).waitFor();
-  await siteRP.locator('[name=confirm]').check();
+  await siteRP.locator('[name=confirm]:visible').check();
   await act(siteRP,'轮换密钥');
+  await successor.getByRole('heading',{name:'保存客户端密钥',exact:true}).waitFor();
+  assert((await readSecret()).length>=40);
+  await successor.goto(origin+'/admin/apps');
+  await siteRP.getByText('发布授权说明修订',{exact:true}).click();
+  await siteRP.getByRole('checkbox',{name:/确认该应用的旧授权失效/}).check();
+  await act(siteRP,'发布修订');
+  await successor.waitForURL(origin+'/admin/apps');
+  await siteRP.getByText('处置密钥泄露',{exact:true}).click();
+  await siteRP.getByRole('checkbox',{name:/确认旧密钥和该应用/}).check();
+  await act(siteRP,'轮换密钥并撤销授权');
   await successor.getByRole('heading',{name:'保存客户端密钥',exact:true}).waitFor();
   assert((await readSecret()).length>=40);
   await click('使用通行密钥登录');await wait('/account');

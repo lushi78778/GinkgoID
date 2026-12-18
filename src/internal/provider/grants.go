@@ -29,6 +29,7 @@ var (
 type Client struct {
 	ID, Redirect, Logout, Title, Privacy string
 	Introspect, Offline                  bool
+	noticeRevision                       int64
 	digest                               []byte
 }
 
@@ -40,8 +41,8 @@ func encode(b []byte) string      { return base64.RawURLEncoding.EncodeToString(
 // Lookup 对 MySQL 非二进制排序规则额外核对原始客户端编号。
 func Lookup(ctx context.Context, s *storage.Store, id string) (Client, error) {
 	var c Client
-	err := s.QueryRow(ctx, `SELECT c.client_id,c.secret_digest,o.redirect_uri,o.logout_uri,o.introspection,o.offline,COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,'')
- FROM clients c JOIN op_clients o ON c.client_id=o.client_id LEFT JOIN portal_apps p ON p.app_id=c.client_id WHERE c.client_id=? AND c.status='active'`, id).Scan(&c.ID, &c.digest, &c.Redirect, &c.Logout, &c.Introspect, &c.Offline, &c.Title, &c.Privacy)
+	err := s.QueryRow(ctx, `SELECT c.client_id,c.secret_digest,o.redirect_uri,o.logout_uri,o.introspection,o.offline,COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,''),o.notice_revision
+	 FROM clients c JOIN op_clients o ON c.client_id=o.client_id LEFT JOIN portal_apps p ON p.app_id=c.client_id WHERE c.client_id=? AND c.status='active'`, id).Scan(&c.ID, &c.digest, &c.Redirect, &c.Logout, &c.Introspect, &c.Offline, &c.Title, &c.Privacy, &c.noticeRevision)
 	if storage.IsNoRows(err) {
 		return Client{}, ErrClient
 	}
@@ -93,14 +94,15 @@ type Authorization struct{ Handle, Code string }
 
 // 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期，且仅限个人未受限账号。
 const active = `u.status='active' AND u.security_version=g.security_version AND c.status='active'
+ AND g.authorization_revision=i.authorization_revision AND g.notice_revision=o.notice_revision
  AND o.redirect_uri=g.redirect_uri AND (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id)))
  AND (g.scope NOT LIKE '%offline_access%' OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
 const joins = ` JOIN users u ON u.id=g.user_id JOIN account_policies a ON a.user_id=u.id
- JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id `
+ JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id JOIN instance_meta i ON i.id=1 `
 const live = `EXISTS(SELECT 1 FROM login_credentials s WHERE s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version AND s.expires_at>?)`
 
 // Start 在同一事务内复核会话、当前客户端和已保存的同意。成功时只写一条待确认流程或直接签发新码。
-func Start(ctx context.Context, s *storage.Store, r Request, b Session, policyVersion string) (Authorization, error) {
+func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authorization, error) {
 	var out Authorization
 	ctxUser, err := identity.SessionUser(ctx, s, b.Token, b.Browser, time.Now().Unix())
 	if errors.Is(err, identity.ErrInvalidCredentials) {
@@ -135,11 +137,11 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session, policyVe
 		now := time.Now().Unix()
 		var session consentSession
 		var authorized, canEdit bool
-		err = tx.QueryRow(ctx, `SELECT s.security_version,s.issued_at,s.expires_at,a.client_mode='allowlist',a.can_edit_identity,
+		err = tx.QueryRow(ctx, `SELECT s.security_version,s.issued_at,s.expires_at,i.authorization_revision,a.client_mode='allowlist',a.can_edit_identity,
  (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=?)))
- FROM login_credentials s JOIN users u ON u.id=s.user_id JOIN account_policies a ON a.user_id=u.id
+ FROM login_credentials s JOIN users u ON u.id=s.user_id JOIN account_policies a ON a.user_id=u.id JOIN instance_meta i ON i.id=1
  WHERE s.token_hash=? AND s.browser_hash=? AND s.user_id=? AND s.purpose='session' AND s.expires_at>?
- AND s.issued_at<=? AND s.security_version=u.security_version AND u.status='active'`, c.ID, hash(b.Token), hash(b.Browser), ctxUser, now, now).Scan(&session.version, &session.issued, &session.expires, &session.shared, &canEdit, &authorized)
+ AND s.issued_at<=? AND s.security_version=u.security_version AND u.status='active'`, c.ID, hash(b.Token), hash(b.Browser), ctxUser, now, now).Scan(&session.version, &session.issued, &session.expires, &session.authorizationRevision, &session.shared, &canEdit, &authorized)
 		if storage.IsNoRows(err) {
 			return ErrLogin
 		}
@@ -159,7 +161,7 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session, policyVe
 		}
 		remembered := false
 		if !r.ForceConsent && !offline {
-			remembered, err = consentCovers(ctx, tx, c, ctxUser, session, b.Token, policyVersion, scopes, now)
+			remembered, err = consentCovers(ctx, tx, c, ctxUser, session, b.Token, scopes, now)
 			if err != nil {
 				return err
 			}
@@ -178,9 +180,9 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session, policyVe
 		} else {
 			out.Handle = handle
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,code_hash,expires_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, hash(handle), c.ID, ctxUser, session.version, hash(b.Browser), hash(b.Token), c.Redirect,
-			strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, session.issued, phase, codeHash, deadline)
+		_, err = tx.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,code_hash,expires_at,authorization_revision,notice_revision)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, hash(handle), c.ID, ctxUser, session.version, hash(b.Browser), hash(b.Token), c.Redirect,
+			strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, session.issued, phase, codeHash, deadline, session.authorizationRevision, c.noticeRevision)
 		return err
 	})
 	if err != nil {
@@ -217,9 +219,9 @@ func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, 
 		var deadline int64
 		var session consentSession
 		err := tx.QueryRow(ctx, `SELECT g.client_id,g.redirect_uri,g.scope,g.nonce,g.rp_state,g.challenge,
- g.security_version,g.expires_at,a.client_mode='allowlist',
+ g.security_version,g.expires_at,g.authorization_revision,a.client_mode='allowlist',
  COALESCE((SELECT expires_at FROM login_credentials s WHERE s.token_hash=g.session_hash),0),
- (g.phase='pending' AND `+active+` AND `+live+`) FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.phase IN ('pending','denied') AND g.expires_at>? AND o.redirect_uri=g.redirect_uri`, now, key, now).Scan(&out.Client, &out.Redirect, &out.Scope, &out.Nonce, &out.State, &out.Challenge, &session.version, &deadline, &session.shared, &session.expires, &allowed)
+ (g.phase='pending' AND `+active+` AND `+live+`) FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.phase IN ('pending','denied') AND g.expires_at>? AND o.redirect_uri=g.redirect_uri`, now, key, now).Scan(&out.Client, &out.Redirect, &out.Scope, &out.Nonce, &out.State, &out.Challenge, &session.version, &deadline, &session.authorizationRevision, &session.shared, &session.expires, &allowed)
 		if storage.IsNoRows(err) {
 			return ErrGrant
 		}
@@ -332,12 +334,14 @@ func CheckHint(ctx context.Context, s *storage.Store, b Session, c oidc.IDClaims
 }
 
 // Applications 同时列出可复用的在线同意和仍有效的授权族，供用户按应用撤回。
-func Applications(ctx context.Context, s *storage.Store, id int64, policyVersion string) ([]string, error) {
+func Applications(ctx context.Context, s *storage.Store, id int64) ([]string, error) {
 	now := time.Now().Unix()
-	rows, err := s.Query(ctx, `SELECT c.client_id FROM op_consents c JOIN users u ON u.id=c.user_id
- WHERE c.user_id=? AND c.security_version=u.security_version AND c.expires_at>? AND c.policy_version=?
- UNION SELECT client_id FROM op_grants WHERE user_id=? AND phase IN ('code','issued') AND expires_at>? ORDER BY client_id`,
-		id, now, policyVersion, id, now)
+	rows, err := s.Query(ctx, `SELECT a.client_id AS client_id FROM op_consents a JOIN users u ON u.id=a.user_id
+ JOIN clients c ON c.client_id=a.client_id JOIN op_clients o ON o.client_id=c.client_id JOIN instance_meta i ON i.id=1
+ WHERE a.user_id=? AND a.security_version=u.security_version AND a.expires_at>? AND c.status='active'
+ AND a.authorization_revision=i.authorization_revision AND a.notice_revision=o.notice_revision
+ UNION SELECT g.client_id FROM op_grants g`+joins+` WHERE g.user_id=? AND g.phase IN ('code','issued') AND g.expires_at>? AND `+active+` ORDER BY client_id`,
+		id, now, id, now)
 	if err != nil {
 		return nil, err
 	}

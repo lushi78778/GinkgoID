@@ -115,5 +115,16 @@
 {{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">
 <input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}{{template "paths" .}}
 <button name="op" value="paths" class="btn btn-secondary">保存回调</button></form></details>{{end}}
+{{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}
+<details><summary>发布授权说明修订</summary><form method="post" action="{{.Path}}" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
+<label class="field">隐私链接<input name="privacy" required type="url" value="{{.Privacy}}"></label>
+<label><input type="checkbox" name="confirm" required> 确认该应用的旧授权失效，用户需要重新同意</label>
+<button name="op" value="notice" class="btn btn-secondary">发布修订</button></form></details>
+<details><summary>处置密钥泄露</summary><form method="post" action="{{.Path}}" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
+<label><input type="checkbox" name="confirm" required> 确认旧密钥和该应用的现有授权全部失效</label>
+<button name="op" value="rotate_revoke" class="btn btn-secondary">轮换密钥并撤销授权</button></form></details>
+{{end}}
 </section>{{end}}
 {{define "revision"}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">{{end}}

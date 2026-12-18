@@ -17,6 +17,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
+	"github.com/lushi78778/GinkgoID/src/internal/provider"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
 )
@@ -88,6 +89,16 @@ func runTestCrossSiteViewport(t *testing.T, width string) {
 		}
 		var switched atomic.Bool
 		op.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// 仅在测试实例中驱动修订切换，浏览器仍通过公开 OIDC 端点观察结果。
+			if r.Method == http.MethodPost && r.URL.Path == "/test/advance-authorization-revision" {
+				if err := provider.AdvanceAuthorizationRevision(r.Context(), a.st, 2); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			if switched.Load() {
 				rotated.ServeHTTP(w, r)
 				return

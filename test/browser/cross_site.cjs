@@ -32,12 +32,17 @@ let stage='启动';
    assert.equal(await target.locator('main').textContent(),'RP');
    return u.searchParams;
   };
-  const grant=async (allow,target=page,scope='openid profile offline_access')=>{
+  const begin=async (target,scope,prompt)=>{
    stage='授权导航';
    const verifier=randomBytes(32).toString('base64url');
    const state=randomBytes(16).toString('hex');
    const q=new URLSearchParams({response_type:'code',client_id:'alpha',redirect_uri:rp+'/cb',state,nonce:state,scope,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+   if(prompt)q.set('prompt',prompt);
    await nav(op+'/authorize?'+q,target);
+   return {verifier,state};
+  };
+  const grant=async (allow,target=page,scope='openid profile offline_access')=>{
+   const {verifier,state}=await begin(target,scope,'consent');
    await target.waitForURL(op+'/consent');
    stage='同意回调';
    await target.getByRole('button',{name:allow?'同意授权':'拒绝授权'}).click();
@@ -85,6 +90,16 @@ let stage='启动';
   await protectedPage.getByRole('button',{name:'撤回授权'}).click();
   await protectedPage.getByText('当前没有已授权站点。').waitFor();
   assert.equal(await status(protectedGrant),401);
-  console.log('跨站拒绝、授权、双 kid 验签、退出隔离及受保护个人账号撤回通过');
+  const beforeRevision=await grant(true,peer,'openid profile');
+  const silentBefore=await begin(peer,'openid profile','none');
+  assert.ok((await callback('/cb',silentBefore.state,peer)).get('code'));
+  stage='发布全站授权修订';
+  assert.equal((await api.post(op+'/test/advance-authorization-revision')).status(),204);
+  assert.equal(await status(beforeRevision),401);
+  const silentAfter=await begin(peer,'openid profile','none');
+  assert.equal((await callback('/cb',silentAfter.state,peer)).get('error'),'consent_required');
+  const afterRevision=await grant(true,peer,'openid profile');
+  assert.equal(await status(afterRevision),200);
+  console.log('跨站授权、验签轮换、退出隔离、个人撤回及授权修订后重新同意通过');
  }finally{await api.dispose();await browser.close()}
 })().catch(e=>{console.error(stage,e.name);process.exit(1)});

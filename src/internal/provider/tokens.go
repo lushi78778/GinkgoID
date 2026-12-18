@@ -59,6 +59,10 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		if err := tx.LockUser(ctx, uid); err != nil {
 			return err
 		}
+		// 轮换、暂停和发布修订共用客户端行锁。旧批准不能跨越客户端变更兑换。
+		if err := tx.LockClient(ctx, c.ID); err != nil {
+			return err
+		}
 		now := time.Now().Unix()
 		var family, sub, digest []byte
 		var redirect, challenge, status string

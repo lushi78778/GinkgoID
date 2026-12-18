@@ -14,6 +14,7 @@ import (
 
 type consentSession struct {
 	version, issued, expires int64
+	authorizationRevision    int64
 	shared                   bool
 }
 
@@ -37,10 +38,10 @@ func consentKey(id int64, c Client, binding []byte) []byte {
 	return hash(string(key))
 }
 
-func consentCovers(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token, version string, requested []string, now int64) (bool, error) {
+func consentCovers(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token string, requested []string, now int64) (bool, error) {
 	var scope string
-	err := tx.QueryRow(ctx, `SELECT scope FROM op_consents WHERE consent_key=? AND policy_version=? AND notice_digest=?
- AND security_version=? AND expires_at>?`, consentKey(id, c, session.binding(token)), version, noticeDigest(c), session.version, now).Scan(&scope)
+	err := tx.QueryRow(ctx, `SELECT scope FROM op_consents WHERE consent_key=? AND authorization_revision=? AND notice_revision=? AND notice_digest=?
+ AND security_version=? AND expires_at>?`, consentKey(id, c, session.binding(token)), session.authorizationRevision, c.noticeRevision, noticeDigest(c), session.version, now).Scan(&scope)
 	if storage.IsNoRows(err) {
 		return false, nil
 	}
@@ -57,8 +58,9 @@ func rememberConsent(ctx context.Context, tx *storage.Store, c Client, id int64,
 	key, notice := consentKey(id, c, binding), noticeDigest(c)
 	var previous string
 	var current bool
-	err := tx.QueryRow(ctx, `SELECT scope, (policy_version=? AND notice_digest=? AND security_version=? AND expires_at>?)
- FROM op_consents WHERE consent_key=?`, version, notice, session.version, now, key).Scan(&previous, &current)
+	// 文档日期保留为同意证据。核验授权范围时使用独立的授权修订。
+	err := tx.QueryRow(ctx, `SELECT scope, (authorization_revision=? AND notice_revision=? AND notice_digest=? AND security_version=? AND expires_at>?)
+ FROM op_consents WHERE consent_key=?`, session.authorizationRevision, c.noticeRevision, notice, session.version, now, key).Scan(&previous, &current)
 	if err != nil && !storage.IsNoRows(err) {
 		return err
 	}
@@ -70,11 +72,11 @@ func rememberConsent(ctx context.Context, tx *storage.Store, c Client, id int64,
 		expiry = session.expires
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE op_consents SET scope=?,policy_version=?,notice_digest=?,security_version=?,accepted_at=?,expires_at=? WHERE consent_key=?`,
-			scope, version, notice, session.version, now, expiry, key)
+		_, err = tx.Exec(ctx, `UPDATE op_consents SET scope=?,policy_version=?,notice_digest=?,security_version=?,accepted_at=?,expires_at=?,authorization_revision=?,notice_revision=? WHERE consent_key=?`,
+			scope, version, notice, session.version, now, expiry, session.authorizationRevision, c.noticeRevision, key)
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO op_consents(consent_key,user_id,client_id,session_key,scope,policy_version,notice_digest,security_version,accepted_at,expires_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, key, id, c.ID, binding, scope, version, notice, session.version, now, expiry)
+	_, err = tx.Exec(ctx, `INSERT INTO op_consents(consent_key,user_id,client_id,session_key,scope,policy_version,notice_digest,security_version,accepted_at,expires_at,authorization_revision,notice_revision)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, key, id, c.ID, binding, scope, version, notice, session.version, now, expiry, session.authorizationRevision, c.noticeRevision)
 	return err
 }

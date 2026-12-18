@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 dir=$(mktemp -d)
 trap 'rm -rf -- "$dir"' EXIT
-git archive v2.0.3 | tar -x -C "$dir"
-(cd "$dir" && go build -buildvcs=false -o "$dir/ginkgoid-2.0.3" ./src/cmd/ginkgoid)
-GINKGOID_TEST_SQLITE_203="$dir/ginkgoid-2.0.3" go test -count=1 -run '^TestSQLiteMigrationRollbackExercise$' -v ./src/cmd/ginkgoid
+for tag in v2.0.3 v2.0.4; do
+  mkdir "$dir/$tag"
+  git archive "$tag" | tar -x -C "$dir/$tag"
+  (cd "$dir/$tag" && go build -buildvcs=false -o "$dir/ginkgoid-$tag" ./src/cmd/ginkgoid)
+done
+GINKGOID_TEST_SQLITE_203="$dir/ginkgoid-v2.0.3" GINKGOID_TEST_SQLITE_204="$dir/ginkgoid-v2.0.4" \
+  go test -count=1 -run '^TestSQLiteMigrationRollbackExercise$' -v ./src/cmd/ginkgoid

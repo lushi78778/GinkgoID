@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -216,6 +217,13 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
+	authRevision := int64(1)
+	if raw, present := lookup("GINKGOID_OIDC_AUTHORIZATION_REVISION"); present {
+		authRevision, err = strconv.ParseInt(strings.TrimSpace(raw), 10, 31)
+		if err != nil || authRevision < 1 {
+			return Config{}, errors.New("GINKGOID_OIDC_AUTHORIZATION_REVISION 必须是正整数")
+		}
+	}
 	demo := get("GINKGOID_DEMO_URL")
 	if demo != "" {
 		if err := ValidateIssuer(strings.TrimSuffix(demo, "/")); err != nil {
@@ -239,7 +247,7 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 	return Config{
 		PortalEnabled: portal, External: clients, AllowRegistration: allow, TrustedProxyCIDRs: proxies, DemoURL: demo,
 		ICPRecordNumber: get("GINKGOID_ICP_RECORD_NUMBER"), PSBRecordNumber: get("GINKGOID_PSB_RECORD_NUMBER"),
-		TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, LegalEffectiveDate: effective,
+		TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, OIDCAuthRevision: authRevision, LegalEffectiveDate: effective,
 		PrivacyController: get("GINKGOID_PRIVACY_CONTROLLER_NAME"), PrivacyContactEmail: contact,
 		PrivacyStorage: get("GINKGOID_PRIVACY_STORAGE"), PrivacyMailDelivery: get("GINKGOID_PRIVACY_MAIL_DELIVERY"),
 		PrivacyDistribution: get("GINKGOID_PRIVACY_DISTRIBUTION"),

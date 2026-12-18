@@ -200,6 +200,6 @@ func TestGrantLifecycle(t *testing.T) {
 // 令牌族测试每次显式发起新的同意，避免复用掩盖一次性授权挑战。
 func startInteractive(ctx context.Context, s *storage.Store, r Request, b Session) (string, error) {
 	r.ForceConsent = true
-	result, err := Start(ctx, s, r, b, "policy")
+	result, err := Start(ctx, s, r, b)
 	return result.Handle, err
 }

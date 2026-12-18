@@ -50,6 +50,7 @@ type Config struct {
 	PSBRecordNumber      string
 	TermsVersion         string
 	PrivacyPolicyVersion string
+	OIDCAuthRevision     int64
 	PrivacyController    string
 	PrivacyContactEmail  string
 	LegalEffectiveDate   string

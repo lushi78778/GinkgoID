@@ -249,6 +249,21 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 		if secret, err := admin.ManageClient(ctx, s, current, "rotate", true); err != nil || len(secret) != 43 {
 			t.Fatal("接任管理员没有接管应用密钥", err)
 		}
+		current, err = loadApp(ctx, s, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := former.ManageClient(ctx, s, current, "notice", false); !errors.Is(err, ErrForbidden) {
+			t.Fatal("原登记人不能发布站点应用授权修订", err)
+		}
+		// 仍使用原链接可发布新修订，例如 RP 更新了该链接下的隐私说明。
+		if _, err := admin.ManageClient(ctx, s, current, "notice", true); err != nil {
+			t.Fatal(err)
+		}
+		var notice int64
+		if err := s.QueryRow(ctx, "SELECT notice_revision FROM op_clients WHERE client_id=?", a.ID).Scan(&notice); err != nil || notice != 2 {
+			t.Fatal("接任管理员发布修订后应递增版本", notice, err)
+		}
 		ticket := NewBrowserToken()
 		due, err := former.RequestClosure(ctx, s, ticket, "policy")
 		if err != nil {

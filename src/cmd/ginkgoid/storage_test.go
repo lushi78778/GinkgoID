@@ -49,7 +49,7 @@ func TestCLI_InitMigrateDoctor(t *testing.T) {
 	if err := run(ctx, []string{"init"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("init 失败: %v", err)
 	}
-	if !strings.Contains(out.String(), "基线初始化完成") || !strings.Contains(out.String(), "结构版本: 15") {
+	if !strings.Contains(out.String(), "基线初始化完成") || !strings.Contains(out.String(), "结构版本: 16") {
 		t.Fatalf("init 输出不符: %s", out.String())
 	}
 	if strings.Contains(out.String(), dir) {
@@ -73,7 +73,7 @@ func TestCLI_InitMigrateDoctor(t *testing.T) {
 	if err := run(ctx, []string{"migrate", "apply"}, lookup, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("migrate apply 失败: %v", err)
 	}
-	if !strings.Contains(out.String(), "版本 15 → 15") {
+	if !strings.Contains(out.String(), "版本 16 → 16") {
 		t.Fatalf("apply 输出不符: %s", out.String())
 	}
 
