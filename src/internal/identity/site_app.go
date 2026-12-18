@@ -48,11 +48,11 @@ func PrepareSiteApp(ctx context.Context, st *storage.Store, owner string, a Appl
 		}
 		a.Owner = id
 		var exists bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps WHERE domain=? AND stage NOT IN ('rejected','deleted','withdrawn','returned'))", a.Domain).Scan(&exists); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps WHERE reserved_domain=?)", a.Domain).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
-			return FieldError("该域名已有申请")
+			return FieldError("该域名已被已验证的申请或应用保留")
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason) VALUES(?,?,1,?,?,?,?,?,?,?,'dns',?,?,'')`, a.ID, id, a.Title, a.Domain, a.Privacy, a.Redirect, a.Logout, a.Offline, a.Introspect, a.Proof, a.Deadline)
 		if err != nil {

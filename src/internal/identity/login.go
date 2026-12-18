@@ -27,6 +27,12 @@ func NewBrowserToken() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
+// 公开共享权限需在扣减预算和签发会话时使用同一条件。其他账号均使用个人账号额度。
+const sharedLoginPolicy = `a.client_mode='allowlist' AND a.can_edit_identity=0 AND a.can_bind_external=0
+ AND a.can_close_account=0 AND a.can_export_data=0 AND a.require_mfa=0
+ AND NOT EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id)
+ AND EXISTS(SELECT 1 FROM account_allowed_clients ac WHERE ac.user_id=u.id)`
+
 // LoginPassword 先独立提交尝试预算，再在写锁之外计算 Argon2id。
 func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, password, source, browser string, now int64) (LoginResult, error) {
 	if _, ok := decodeToken32(browser); !ok || strings.TrimSpace(source) == "" {
@@ -36,20 +42,27 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 	if err != nil {
 		return LoginResult{}, ErrInvalidCredentials
 	}
+	var id, version int64
+	var encoded string
 	err = st.WithTx(ctx, func(tx *storage.Store) error {
 		if err := reserveBudget(ctx, tx, "password-source", digestKey(source), 30, 900, now); err != nil {
 			return err
+		}
+		var shared bool
+		err := tx.QueryRow(ctx, `SELECT u.id,u.security_version,p.encoded_hash,COALESCE((`+sharedLoginPolicy+`),0)
+ FROM users u JOIN user_passwords p ON p.user_id=u.id LEFT JOIN account_policies a ON a.user_id=u.id
+ WHERE u.username_key=?`, name).Scan(&id, &version, &encoded, &shared)
+		if err != nil && !storage.IsNoRows(err) {
+			return storage.Classify(err)
+		}
+		// 公开共享账号依赖来源额度与进程散列并发上限，避免陌生浏览器共用个人账号额度。
+		if shared {
+			return nil
 		}
 		return reserveBudget(ctx, tx, "password-account", digestKey(name), 10, 900, now)
 	})
 	if err != nil {
 		return LoginResult{}, err
-	}
-	var id, version int64
-	var encoded string
-	err = st.QueryRow(ctx, `SELECT u.id,u.security_version,p.encoded_hash FROM users u JOIN user_passwords p ON p.user_id=u.id WHERE u.username_key=?`, name).Scan(&id, &version, &encoded)
-	if err != nil && !storage.IsNoRows(err) {
-		return LoginResult{}, storage.Classify(err)
 	}
 	ok, err := h.Verify(ctx, encoded, password)
 	if err != nil {
@@ -66,11 +79,10 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 			return err
 		}
 		var required, admin bool
-		err := tx.QueryRow(ctx, `SELECT (p.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
- FROM users u JOIN account_policies p ON p.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
+		err := tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+ FROM users u JOIN account_policies a ON a.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
  WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?
- AND (e.user_id IS NOT NULL OR (p.client_mode='allowlist' AND p.can_edit_identity=0 AND p.can_bind_external=0 AND p.can_close_account=0 AND p.can_export_data=0 AND p.require_mfa=0
- AND NOT EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id) AND EXISTS(SELECT 1 FROM account_allowed_clients ac WHERE ac.user_id=u.id)))`, id, version, name).Scan(&required, &admin)
+ AND (e.user_id IS NOT NULL OR (`+sharedLoginPolicy+`))`, id, version, name).Scan(&required, &admin)
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}
