@@ -16,6 +16,35 @@ type ManagedUser struct {
 	Admin, Restricted, Self      bool
 }
 
+// ManagementEvent 是管理员页面显示的一条已提交操作记录。
+type ManagementEvent struct {
+	Actor, Target, Operation, Reason string
+	HappenedAt                       int64
+}
+
+// ManagementEvents 返回最近的操作记录，仅向可用管理员开放。
+func (o Operator) ManagementEvents(ctx context.Context, s *storage.Store) ([]ManagementEvent, error) {
+	if _, err := o.actor(ctx, s, true, false); err != nil {
+		return nil, err
+	}
+	rows, err := s.Query(ctx, `SELECT COALESCE(u.username,''),e.target,e.operation,e.reason,e.happened_at
+ FROM management_events e LEFT JOIN users u ON u.id=e.actor_id
+ ORDER BY e.happened_at DESC,e.event_id DESC LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []ManagementEvent
+	for rows.Next() {
+		var event ManagementEvent
+		if err := rows.Scan(&event.Actor, &event.Target, &event.Operation, &event.Reason, &event.HappenedAt); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
 // Users 按稳定主键分页，查询结果仅返回掩码邮箱。
 func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]ManagedUser, error) {
 	actor, err := o.actor(ctx, s, true, false)

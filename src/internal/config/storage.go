@@ -216,6 +216,12 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
+	demo := get("GINKGOID_DEMO_URL")
+	if demo != "" {
+		if err := ValidateIssuer(strings.TrimSuffix(demo, "/")); err != nil {
+			return Config{}, fmt.Errorf("GINKGOID_DEMO_URL: %w", err)
+		}
+	}
 	contact := get("GINKGOID_PRIVACY_CONTACT_EMAIL")
 	if contact != "" {
 		email, _, err := model.NormalizeEmail(contact)
@@ -231,7 +237,7 @@ func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return Config{
-		PortalEnabled: portal, External: clients, AllowRegistration: allow, TrustedProxyCIDRs: proxies,
+		PortalEnabled: portal, External: clients, AllowRegistration: allow, TrustedProxyCIDRs: proxies, DemoURL: demo,
 		ICPRecordNumber: get("GINKGOID_ICP_RECORD_NUMBER"), PSBRecordNumber: get("GINKGOID_PSB_RECORD_NUMBER"),
 		TermsVersion: termsRevision, PrivacyPolicyVersion: privacyRevision, LegalEffectiveDate: effective,
 		PrivacyController: get("GINKGOID_PRIVACY_CONTROLLER_NAME"), PrivacyContactEmail: contact,

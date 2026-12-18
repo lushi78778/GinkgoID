@@ -37,6 +37,14 @@ function otp(secret) {
   const inbox = require('node:readline').createInterface({input:process.stdin});
   const lines = inbox[Symbol.asyncIterator]();
   const ticket = (await lines.next()).value;
+  await page.goto(origin+'/');
+  await page.getByRole('heading',{name:'GinkgoID',exact:true}).waitFor();
+  assert.equal(await page.locator('main').getAttribute('data-page'), 'home');
+  await fits();
+  await page.getByRole('link',{name:'开发者文档',exact:true}).click();
+  await wait('/developers');
+  await page.getByRole('heading',{name:'开发者接入指南',exact:true}).waitFor();
+  await fits();
   await page.goto(origin+'/login');
   await page.getByRole('heading', {name:'登录 GinkgoID',exact:true}).waitFor();
   assert.equal(await page.locator('main').getAttribute('data-page'), 'login');
@@ -54,6 +62,9 @@ function otp(secret) {
   await page.check('[name=terms]');await page.check('[name=privacy]');await fits();
   await click('完成注册');await wait('/login');await login();await wait('/account');
   await page.getByRole('heading', {name:'我的账号',exact:true}).waitFor();
+  await page.getByRole('link',{name:'账户信息',exact:true}).click();
+  assert.equal(new URL(page.url()).hash,'#account-info');
+  assert.match(await page.locator('#account-info + dl').innerText(),/w\*\*\*r@example.org/);
   const [profileBox, settingsBox] = await Promise.all([
     page.locator('.account-heading').boundingBox(),
     page.locator('.account-grid .settings').boundingBox(),
@@ -176,7 +187,7 @@ function otp(secret) {
   await successor.fill('[name=code]',otp(next));
   await successor.getByRole('button',{name:'验证并登录'}).click();
   await successor.waitForURL(origin+'/account');
-  const subject=await successor.locator('main code').first().textContent();
+  const subject=await successor.locator('#account-subject').textContent();
   await fill('code',otp(replacement));await click('验证并登录');await wait('/account');
   await cdp.send('WebAuthn.clearCredentials',{authenticatorId});
   await click('添加通行密钥');await click('在设备上创建通行密钥');await wait('/login');
@@ -192,6 +203,8 @@ function otp(secret) {
   await act(successor,'提交申请');
   await act(successor,'验证并送审');
   await page.goto(origin+'/admin/apps');
+  await page.getByRole('heading',{name:'接入审批',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'RP 管理',exact:true}).waitFor();
   await fill('reason','请修改应用名');await act(page,'退回修改');
   await successor.reload();
   await successor.getByText('修改申请',{exact:true}).click();
@@ -218,6 +231,10 @@ function otp(secret) {
   await page.getByText(subject,{exact:true}).waitFor();
   await page.check('form[action="/admin/download"] [name=confirm]');
   await download('下载账号清单','users.csv');
+  await page.goto(origin+'/admin/audit');
+  await page.getByRole('heading',{name:'操作审计',exact:true}).waitFor();
+  await page.getByText('批准接入',{exact:true}).waitFor();
+  await page.getByText('恢复应用',{exact:true}).waitFor();
   await page.goto(origin+'/account');
   console.log('Chromium: application revision, review, prefetch, claim, rotation, pause and account list OK');
   await page.getByText('交接管理员权限',{exact:true}).click();

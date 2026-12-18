@@ -55,6 +55,9 @@ type handler struct {
 
 type page struct {
 	ReleaseVersion    string
+	DemoURL           string
+	GuideSections     []docs.GuideSection
+	OIDCEnabled       bool
 	Restart           string
 	Receipt, Deadline string
 	ICPRecordNumber   string
@@ -65,6 +68,7 @@ type page struct {
 	Profile, Offline                      bool
 	Scope, Hint, ReturnURI, State         string
 	Applications                          []string
+	MaskedEmail, CreatedAt, CreatedISO    string
 	TransferAction                        string
 	CanChangeEmail                        bool
 	emailHandle                           string
@@ -119,7 +123,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if err = a.initProviders(ctx); err != nil {
 		return nil, err
 	}
-	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html"); err != nil {
+	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html", "templates/core_public.html"); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -333,7 +337,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	switch path {
 	case "/account/privacy", "/account/close", "/account/download", "/admin/download", "/closure", "/closure/cancel":
 		return a.privacy(w, r, p, identity.Operator{Token: token, Browser: browser})
-	case "/developer", "/admin/apps", "/admin/users":
+	case "/developer", "/admin/apps", "/admin/users", "/admin/audit":
 		return a.management(w, r, p, identity.Operator{Token: token, Browser: browser})
 	}
 	if a.signing != nil {
@@ -370,6 +374,33 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	}
 	if r.Method == "GET" {
 		switch path {
+		// 旧界面的书签进入 2.0 的等价页面。只处理 GET，写入仍受原 2.0 路由校验。
+		case "/account/login-methods":
+			redirect(w, r, "/account#account-security")
+		case "/account/password":
+			redirect(w, r, "/account#account-password")
+		case "/account/email":
+			if a.send == nil {
+				redirect(w, r, "/account#account-info")
+			} else {
+				redirect(w, r, "/account#account-email")
+			}
+		case "/account/closure":
+			redirect(w, r, "/account/privacy")
+		case "/account/developer", "/account/apps":
+			redirect(w, r, "/developer")
+		case "/admin/applications":
+			redirect(w, r, "/admin/apps#application-review")
+		case "/admin/clients":
+			redirect(w, r, "/admin/apps#client-management")
+		case "/developers":
+			body, sections, err := docs.RenderDeveloperGuideWithTOC(a.host)
+			if err != nil {
+				return err
+			}
+			p.Screen, p.Article, p.GuideSections = "guide", body, sections
+			p.Issuer, p.OIDCEnabled = a.origin, a.signing != nil
+			p.Portal = a.cfg.PortalEnabled
 		case "/", "/login", "/account", "/register":
 			id, err := identity.SessionUser(ctx, a.st, token, browser, now)
 			if err != nil && !errors.Is(err, identity.ErrInvalidCredentials) {
@@ -393,6 +424,15 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					p.Restricted = true
 					p.Screen, p.Name = "account", u.Username
 					return nil
+				}
+				var created int64
+				p.MaskedEmail, created, err = identity.AccountDetails(ctx, a.st, id)
+				if err != nil {
+					return err
+				}
+				if created > 0 {
+					p.CreatedAt = localTime(created)
+					p.CreatedISO = time.Unix(created, 0).UTC().Format(time.RFC3339)
 				}
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
 				if err != nil {
@@ -423,6 +463,8 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					p.TransferAction = identity.NewBrowserToken()
 				}
 				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
+			} else if path == "/" {
+				p.Screen, p.DemoURL = "home", a.cfg.DemoURL
 			} else if path == "/register" && p.Registration {
 				p.Screen = "register"
 			} else if path == "/login" {

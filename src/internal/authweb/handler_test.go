@@ -49,16 +49,16 @@ func testApp(t *testing.T, driver storage.Driver, origin string, send func(conte
 func TestFilingFooter(t *testing.T) {
 	const origin = "https://id.example.org"
 	app := testApp(t, storage.DriverSQLite, origin, func(context.Context, mailer.Message) error { return nil }).(*handler)
-	render := func() string {
+	render := func(path string) string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, origin+"/login", nil))
+		app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, origin+path, nil))
 		if w.Code != http.StatusOK {
 			t.Fatal(w.Code)
 		}
 		return w.Body.String()
 	}
-	if body := render(); strings.Contains(body, "beian.miit.gov.cn") || strings.Contains(body, "beian.mps.gov.cn") {
+	if body := render("/"); strings.Contains(body, "beian.miit.gov.cn") || strings.Contains(body, "beian.mps.gov.cn") {
 		t.Fatal("未配置备案时不应展示链接")
 	}
 	settings := map[string]string{
@@ -73,13 +73,15 @@ func TestFilingFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.cfg = cfg
-	body := render()
-	for _, want := range []string{
-		`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">示例ICP备00000000号-1`,
-		`href="https://beian.mps.gov.cn/#/query/webSearch?code=00000000000000" target="_blank" rel="noopener noreferrer">示例公网安备00000000000000号`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("页脚缺少 %s", want)
+	for _, path := range []string{"/", "/login", "/developers"} {
+		body := render(path)
+		for _, want := range []string{
+			`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">示例ICP备00000000号-1`,
+			`href="https://beian.mps.gov.cn/#/query/webSearch?code=00000000000000" target="_blank" rel="noopener noreferrer">示例公网安备00000000000000号`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s 页脚缺少 %s", path, want)
+			}
 		}
 	}
 }
@@ -201,6 +203,30 @@ func TestBrowserFlow(t *testing.T) {
 			}
 		}
 		adminSetup()
+		app.(*handler).cfg.DemoURL = "https://demo.example.org/"
+		landing := get("/", 200)
+		for _, want := range []string{`data-page="home"`, `href="/login"`, `href="/register"`, `href="/developers"`, `href="https://demo.example.org/"`} {
+			if !strings.Contains(landing, want) {
+				t.Errorf("公开首页缺少 %s", want)
+			}
+		}
+		guide := get("/developers", 200)
+		if !strings.Contains(guide, `aria-label="接入指南目录"`) || !strings.Contains(guide, origin+"/token") {
+			t.Fatal("开发者指南应展示目录和当前实例的示例端点")
+		}
+		for path, want := range map[string]string{
+			"/account/login-methods": "/account#account-security",
+			"/account/password":      "/account#account-password",
+			"/account/email":         "/account#account-email",
+			"/account/closure":       "/account/privacy",
+			"/account/apps":          "/developer",
+			"/admin/applications":    "/admin/apps#application-review",
+			"/admin/clients":         "/admin/apps#client-management",
+		} {
+			if got := request(path, "", "", "", 303).Header().Get("Location"); got != want {
+				t.Errorf("旧入口 %s 跳到 %s，期望 %s", path, got, want)
+			}
+		}
 		home := get("/login", 200)
 		if !strings.Contains(home, version.Release) {
 			t.Fatal("2.0 登录页未显示当前服务版本")
@@ -244,10 +270,13 @@ func TestBrowserFlow(t *testing.T) {
 			t.Fatal("登录跳转")
 		}
 		get("/login", 303)
+		if got := request("/", "", "", "", 303).Header().Get("Location"); got != "/account" {
+			t.Fatalf("已登录访问首页跳到了 %s", got)
+		}
 		post(password, "/login", name, 403)
 		account := get("/account", 200)
-		if !strings.Contains(account, "tester") {
-			t.Fatal("未显示账号")
+		if !strings.Contains(account, `id="account-info"`) || !strings.Contains(account, "t***t@example.org") || strings.Contains(account, "test@example.org") {
+			t.Fatal("账号信息缺失或输出了完整邮箱")
 		}
 		const next = "changed-password-456"
 		change := url.Values{"current": {"wrong"}, "next": {next}, "repeat": {next}}
@@ -509,13 +538,14 @@ func TestPortalBoundaries(t *testing.T) {
 		get("/developer", 404)
 		get("/admin/apps", 403)
 		get("/admin/users", 403)
+		get("/admin/audit", 403)
 		a.cfg.PortalEnabled = true
 		html := get("/developer", 200)
 		// 模拟策略更新前打开的旧表单，校验后台不能只依赖页面隐藏按钮。
 		if _, err := a.st.Exec(context.Background(), "UPDATE account_policies SET can_edit_identity=0 WHERE user_id=1"); err != nil {
 			t.Fatal(err)
 		}
-		if account := get("/account", 200); !strings.Contains(account, "受管理策略限制") || strings.Contains(account, "/developer") || strings.Contains(account, "/account/transfer") {
+		if account := get("/account", 200); !strings.Contains(account, "受管理策略限制") || strings.Contains(account, `href="/developer"`) || strings.Contains(account, "/account/transfer") || strings.Contains(account, `id="account-info"`) {
 			t.Fatal("受限账号仍可见管理操作")
 		}
 		get("/developer", 403)

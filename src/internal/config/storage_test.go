@@ -192,3 +192,16 @@ func TestStorageConfig_Redacted(t *testing.T) {
 		t.Fatalf("摘要不符: %q", cfg.Summary())
 	}
 }
+
+func TestCoreBrowserConfigDemoURL(t *testing.T) {
+	const demo = "https://demo.example.org/"
+	cfg, err := CoreBrowserConfig(storageLookup(map[string]string{"GINKGOID_DEMO_URL": " " + demo + " "}))
+	if err != nil || cfg.DemoURL != demo {
+		t.Fatalf("2.0 首页 Demo 配置无效: %v", err)
+	}
+	for _, url := range []string{"http://demo.example.org", "https://demo.example.org/callback", "javascript:alert(1)"} {
+		if _, err := CoreBrowserConfig(storageLookup(map[string]string{"GINKGOID_DEMO_URL": url})); err == nil {
+			t.Errorf("接受了无效的 Demo 地址 %q", url)
+		}
+	}
+}

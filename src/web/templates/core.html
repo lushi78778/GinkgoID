@@ -9,18 +9,21 @@
 {{define "core_logout"}}<form action="/logout" method="post" class="panel"><input type="hidden" name="csrf" value="{{call .CSRF "/logout"}}"><button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>{{end}}
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GinkgoID · 账号中心</title><link rel="icon" type="image/png" href="/static/logo.png"><link rel="stylesheet" href="/static/core.css"><script src="/static/core.js" defer></script><link rel="stylesheet" href="/static/app.css">{{if ne .Screen "secret"}}<script src="/static/passkeys.js" defer></script>{{end}}{{if .Path}}<link rel="stylesheet" href="/static/core_portal.css">{{if ne .Screen "secret"}}<script src="/static/core_portal.js" defer></script>{{end}}{{end}}</head>
+<title>{{if eq .Screen "home"}}GinkgoID{{else if eq .Screen "guide"}}开发者接入指南 · GinkgoID{{else}}GinkgoID · 账号中心{{end}}</title><link rel="icon" type="image/png" href="/static/logo.png"><link rel="stylesheet" href="/static/core.css"><script src="/static/core.js" defer></script><link rel="stylesheet" href="/static/app.css">{{if and (ne .Screen "secret") (ne .Screen "home") (ne .Screen "guide")}}<script src="/static/passkeys.js" defer></script>{{end}}{{if .Path}}<link rel="stylesheet" href="/static/core_portal.css">{{if ne .Screen "secret"}}<script src="/static/core_portal.js" defer></script>{{end}}{{end}}</head>
 <body class="flex min-h-screen flex-col" data-restart="{{.Restart}}">
 <a class="skip-main focus:fixed focus:top-2 focus:left-2 focus:z-20 focus:rounded-lg focus:bg-white focus:p-3" href="#main">跳至主要内容</a>
 <header class="site-header">
   <div class="shell site-nav">
-    <a class="site-name" href="/"><img src="/static/logo.png" alt="" width="32" height="32">GinkgoID</a>
+    <a class="site-name" href="/"{{if eq .Screen "home"}} aria-current="page"{{end}}><img src="/static/logo.png" alt="" width="32" height="32">GinkgoID</a>
     <nav aria-label="主导航"><a class="link" href="/account"{{if eq .Screen "account"}} aria-current="page"{{end}}>我的账户</a></nav>
   </div>
 </header>
 {{/* 1.5 的登录居中样式沿用 data-page 标识。表单仍按 2.0 的页面状态处理。 */}}
 <main id="main" tabindex="-1" class="shell main-content flex-1" data-page="{{if eq .Screen "password"}}login{{else}}{{.Screen}}{{end}}">
-{{if eq .Screen "account"}}{{template "core_account" .}}{{else}}
+{{if eq .Screen "account"}}{{template "core_account" .}}
+{{else if eq .Screen "home"}}{{template "core_home" .}}
+{{else if eq .Screen "guide"}}{{template "core_guide" .}}
+{{else}}
 <section class="{{if .Path}}management{{else}}narrow{{end}} space-y-5">
 {{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}
 {{if .Path}}{{template "management" .}}
@@ -190,6 +193,7 @@
 <footer class="site-footer">
   <div class="shell site-nav text-sm text-muted">
     <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="服务规则">
+      <a class="hover:text-brand hover:underline" href="/developers"{{if eq .Screen "guide"}} aria-current="page"{{end}}>开发者文档</a>
       <a class="hover:text-brand hover:underline" href="/terms">账号服务协议</a>
       <a class="hover:text-brand hover:underline" href="/privacy">个人信息处理规则</a>
     </nav>

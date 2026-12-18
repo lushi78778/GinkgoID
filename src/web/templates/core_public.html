@@ -1,0 +1,41 @@
+{{/* 访客首页沿用 1.x 的入口顺序，使用 2.0 的功能配置。 */}}
+{{define "core_home"}}
+<section class="narrow space-y-5" aria-labelledby="home-title">
+  <img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72">
+  <h1 id="home-title" class="page-title">GinkgoID</h1>
+  <p class="muted">使用同一个账号登录已接入的网站。</p>
+  <div class="button-row">
+    <a class="btn btn-primary" href="/login">登录</a>
+    {{if .DemoURL}}<a class="btn btn-secondary" href="{{.DemoURL}}">体验统一登录</a>{{end}}
+    {{if .Registration}}<a class="link" href="/register">注册</a>{{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "core_guide"}}
+<article class="mx-auto max-w-4xl space-y-8">
+  <header class="guide-hero space-y-5">
+    <h1 class="page-title">开发者接入指南</h1>
+    <dl class="guide-endpoints">
+      <div><dt class="muted">Issuer</dt><dd class="copy-row" data-copy-group>
+        <code id="guide-issuer">{{.Issuer}}</code>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-issuer" hidden>复制</button>
+        <span class="sr-only" role="status"></span>
+      </dd></div>
+      {{if .OIDCEnabled}}
+      <div><dt class="muted">Discovery 元数据</dt><dd class="copy-row" data-copy-group>
+        <a class="link" href="{{.Issuer}}/.well-known/openid-configuration" id="guide-discovery">{{.Issuer}}/.well-known/openid-configuration</a>
+        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-discovery" hidden>复制</button>
+        <span class="sr-only" role="status"></span>
+      </dd></div>
+      {{else}}<div><dt class="muted">协议服务</dt><dd>本站暂未启用 OIDC</dd></div>{{end}}
+    </dl>
+    {{if .Portal}}<a class="btn btn-primary" href="/developer">打开接入申请</a>{{end}}
+  </header>
+  {{if .GuideSections}}<nav aria-label="接入指南目录" class="guide-toc">
+    <span class="guide-toc-label">目录</span>
+    <ul class="guide-toc-list">{{range .GuideSections}}<li><a class="guide-toc-link" href="#{{.ID}}">{{.Title}}</a></li>{{end}}</ul>
+  </nav>{{end}}
+  <div class="policy-body">{{.Article}}</div>
+</article>
+{{end}}

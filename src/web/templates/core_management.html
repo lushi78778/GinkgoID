@@ -17,6 +17,16 @@
 {{else if eq .Screen "secret"}}
 <h1 class="page-title">保存客户端密钥</h1><p>仅显示本次，请立即保存到安全位置。遗失后需重新轮换。</p>
 <code data-sensitive>{{.Secret}}</code><p><a class="link" href="/developer">返回开发者门户</a></p>
+{{else if eq .Screen "audit"}}
+<h1 class="page-title">操作审计</h1>
+<p class="muted">最近 50 条账号和接入操作，时间为北京时间。</p>
+<ul class="event-list">
+{{range .AuditEvents}}<li class="space-y-2">
+  <p><strong>{{actionName .Operation}}</strong> · {{localTime .HappenedAt}}</p>
+  <p class="muted">操作账号 {{if .Actor}}{{.Actor}}{{else}}已匿名{{end}}{{if .Target}} · 对象 <code>{{.Target}}</code>{{end}}</p>
+  {{if .Reason}}<p>{{.Reason}}</p>{{end}}
+</li>{{else}}<li class="muted">当前没有操作记录。</li>{{end}}
+</ul>
 {{else if eq .Screen "users"}}
 <h1 class="page-title">账号管理</h1><p>管理操作需要五分钟内的强认证。账号策略变更后需重新登录。</p>
 <form method="post" action="/admin/download"><input type="hidden" name="csrf" value="{{call .CSRF "/admin/download"}}"><label><input type="checkbox" name="confirm" required> 确认导出用户名、状态和创建时间</label><button class="btn btn-secondary">下载账号清单</button></form>
@@ -45,44 +55,64 @@
 {{template "applicationFields" .EmptyApp}}
 <button class="btn btn-primary" name="op" value="save">保存草稿</button></form></details>
 {{end}}
-{{range .Apps}}
+{{if .Admin}}
+<nav class="button-row" aria-label="接入管理导航">
+  <a class="link" href="#application-review">接入审批</a>
+  <a class="link" href="#client-management">RP 管理</a>
+</nav>
+<section class="space-y-4" aria-labelledby="application-review">
+  <h2 class="section-title" id="application-review">接入审批</h2>
+  {{range .ReviewApps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有待审核的接入申请。</p>{{end}}
+</section>
+<section class="space-y-4" aria-labelledby="client-management">
+  <h2 class="section-title" id="client-management">RP 管理</h2>
+  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有已审核的应用。</p>{{end}}
+</section>
+{{else}}
+<section class="space-y-4" aria-labelledby="my-applications">
+  <h2 class="section-title" id="my-applications">我的接入申请</h2>
+  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有接入申请。</p>{{end}}
+</section>
+{{end}}
+{{end}}{{end}}
+{{define "applicationCard"}}
 <section class="panel space-y-4">
 <h2>{{.Title}} · {{stageName .Stage}}</h2>
 <p>{{.Domain}} · 修订 {{.Revision}}</p><code>{{.ID}}</code>
 <p>隐私链接 {{.Privacy}}</p><p>登录回调 {{.Redirect}}</p><p>退出回调 {{.Logout}}</p>
 <p>openid、profile{{if .Offline}}、离线刷新{{end}}{{if .Introspect}}、令牌内省{{end}}</p>
 {{if .Reason}}<p>审核意见 {{.Reason}}</p>{{end}}
-{{if and (not $.Admin) (or (eq .Stage "draft") (eq .Stage "dns") (eq .Stage "returned") (eq .Stage "withdrawn"))}}
+{{if and (not .Admin) (or (eq .Stage "draft") (eq .Stage "dns") (eq .Stage "returned") (eq .Stage "withdrawn"))}}
 <details><summary>修改申请</summary>
-<form method="post" action="/developer" class="space-y-4"><input type="hidden" name="csrf" value="{{call $.CSRF "/developer"}}">{{template "revision" .}}
+<form method="post" action="/developer" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/developer"}}">{{template "revision" .}}
 {{template "applicationFields" .}}<button name="op" value="save" class="btn btn-secondary">保存修改</button></form></details>{{end}}
-<form method="post" action="{{$.Path}}" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call $.CSRF $.Path}}">{{template "revision" .}}
+<form method="post" action="{{.Path}}" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
 {{if eq .Stage "review"}}
-{{if and $.Admin .Own}}请其他管理员审核。{{else if $.Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
+{{if and .Admin .Own}}请其他管理员审核。{{else if .Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
 <button name="op" value="return" class="btn btn-secondary">退回修改</button>
 <button name="op" value="reject" class="btn btn-secondary">拒绝申请</button>
 <button name="op" value="approve" class="btn btn-primary">批准接入</button>
 {{else}}<button name="op" value="withdraw" class="btn btn-secondary">撤回申请</button>{{end}}
-{{else if and (not $.Admin) (eq .Stage "dns")}}
+{{else if and (not .Admin) (eq .Stage "dns")}}
 <p>24 小时内为 _ginkgoid.{{.Domain}} 添加 TXT 记录</p><code data-proof>ginkgoid={{.Proof}}</code>
 <button name="op" value="verify" class="btn btn-primary">验证并送审</button>
 <button name="op" value="withdraw" class="btn btn-secondary">撤回申请</button>
-{{else if and (not $.Admin) (or (eq .Stage "draft") (eq .Stage "withdrawn") (eq .Stage "returned"))}}
+{{else if and (not .Admin) (or (eq .Stage "draft") (eq .Stage "withdrawn") (eq .Stage "returned"))}}
 <button class="btn btn-primary" name="op" value="submit">提交申请</button>
 {{else if eq .Stage "unclaimed"}}
-{{if not $.Admin}}
+{{if not .Admin}}
 <button class="btn btn-primary" name="op" value="claim">领取密钥</button>{{end}}
 <label><input type="checkbox" name="confirm"> 确认删除未领取的应用</label><button name="op" value="delete" class="btn btn-secondary">删除应用</button>
-{{else if or (eq .Stage "active") (eq .Stage "owner_paused") (and $.Admin (eq .Stage "admin_paused"))}}
+{{else if or (eq .Stage "active") (eq .Stage "owner_paused") (and .Admin (eq .Stage "admin_paused"))}}
 {{if eq .Stage "active"}}<button name="op" value="pause" class="btn btn-secondary">暂停应用</button>
-{{else}}{{if and $.Admin (eq .Stage "owner_paused")}}<button name="op" value="pause" class="btn btn-secondary">改为管理员暂停</button>{{end}}<button name="op" value="resume" class="btn btn-secondary">恢复应用</button>{{end}}
+{{else}}{{if and .Admin (eq .Stage "owner_paused")}}<button name="op" value="pause" class="btn btn-secondary">改为管理员暂停</button>{{end}}<button name="op" value="resume" class="btn btn-secondary">恢复应用</button>{{end}}
 <label><input type="checkbox" name="confirm"> 确认轮换或删除会导致原密钥失效</label>
-{{if and (not $.Admin) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
+{{if and (not .Admin) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
 <button name="op" value="delete" class="btn btn-secondary">删除应用</button>
 {{end}}</form>
-{{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{$.Path}}" class="space-y-4" data-domain="{{.Domain}}">
-<input type="hidden" name="csrf" value="{{call $.CSRF $.Path}}">{{template "revision" .}}{{template "paths" .}}
+{{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">
+<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}{{template "paths" .}}
 <button name="op" value="paths" class="btn btn-secondary">保存回调</button></form></details>{{end}}
-</section>{{end}}{{end}}{{end}}
+</section>{{end}}
 {{define "revision"}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">{{end}}

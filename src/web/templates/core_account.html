@@ -11,23 +11,31 @@
       <div>
         <h1 id="account-title" class="page-title">我的账号</h1>
         <p class="muted">{{.Name}}</p>
-        {{if not .Restricted}}<p class="muted">主体标识 <code>{{.Subject}}</code></p>{{end}}
       </div>
     </div>
     <nav class="account-links" aria-label="账号页面导航">
-      {{if not .Restricted}}<a href="#account-security">登录方式</a>{{end}}
-      {{if .Applications}}<a href="#account-authorizations">已授权站点</a>{{end}}
-      <a href="#account-signout">退出</a>
+      {{if not .Restricted}}
+      <a href="#account-security">账号安全</a>
+      {{if .Providers}}<a href="#external">第三方登录</a>{{end}}
+      <a href="#account-info">账户信息</a>
+      <a href="#account-authorizations">已授权站点</a>
+      <a href="#account-signout">退出与注销</a>
+      {{else}}<a href="#account-signout">退出</a>{{end}}
     </nav>
     {{if not .Restricted}}
-    <nav class="admin-links" aria-label="账号功能">
-      <a href="/account/privacy">个人数据与注销</a>
-      {{if .Portal}}<a href="/developer">开发者门户</a>{{end}}
-      {{if .TransferAction}}
-      <a href="/admin/apps">接入审核与客户端管理</a>
+    {{if .Portal}}<nav class="admin-links" aria-label="开发者工具">
+      <h2 class="muted">开发者</h2>
+      <a href="/developer">接入申请</a>
+      <a href="/developers">接入文档</a>
+    </nav>{{end}}
+    {{if .TransferAction}}<nav class="admin-links" aria-label="管理员工具">
+      <h2 class="muted">管理员工具</h2>
       <a href="/admin/users">账号管理</a>
-      {{end}}
+      <a href="/admin/audit">操作审计</a>
+      <a href="/admin/apps#application-review">接入审批</a>
+      <a href="/admin/apps#client-management">RP 管理</a>
     </nav>
+    {{end}}
     {{end}}
   </header>
 
@@ -37,7 +45,7 @@
     <p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>
     {{else}}
     <section class="panel space-y-4" aria-labelledby="account-security">
-      <h2 class="section-title" id="account-security">登录方式</h2>
+      <h2 class="section-title" id="account-security">账号安全</h2>
       <p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
       {{template "passkey" .}}
       {{if .CanEnroll}}{{template "enroll" .}}{{end}}
@@ -68,7 +76,7 @@
     {{end}}
 
     {{if .CanChangeEmail}}
-    <details class="panel">
+    <details id="account-email" class="panel">
       <summary>更换邮箱</summary>
       <form method="post" action="/account/email/send" class="space-y-4">
         <input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
@@ -79,7 +87,7 @@
     </details>
     {{end}}
 
-    <details class="panel">
+    <details id="account-password" class="panel">
       <summary>修改密码</summary>
       <form method="post" action="/account/password" class="space-y-4">
         <input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
@@ -92,8 +100,8 @@
     </details>
 
     {{if .Providers}}
-    <section class="panel space-y-4">
-      <h2 class="section-title">第三方账号</h2>
+    <section class="panel space-y-4" aria-labelledby="external">
+      <h2 class="section-title" id="external">第三方登录</h2>
       <p>请在本地强认证后 5 分钟内操作，完成后需重新登录。</p>
       {{range $name, $bound := .Providers}}
       {{if $bound}}
@@ -111,9 +119,20 @@
       {{end}}
     </section>
     {{end}}
-    {{end}}
-
-    {{if .Applications}}
+    <section class="panel space-y-4" aria-labelledby="account-info">
+      <h2 class="section-title" id="account-info">账户信息</h2>
+      <dl class="details-grid">
+        <div><dt>用户名</dt><dd>{{.Name}}</dd></div>
+        <div><dt>用户 ID</dt><dd class="copy-row" data-copy-group>
+          <code id="account-subject">{{.Subject}}</code>
+          <button class="btn btn-secondary btn-small" type="button" data-copy="account-subject" aria-label="复制用户 ID" hidden>复制</button>
+          <span class="muted" role="status"></span>
+        </dd></div>
+        <div><dt>已验证邮箱</dt><dd>{{if .MaskedEmail}}{{.MaskedEmail}}{{else}}未绑定{{end}}</dd></div>
+        <div><dt>账号类型</dt><dd>{{if .TransferAction}}管理员{{else}}普通账号{{end}}</dd></div>
+        {{if .CreatedAt}}<div><dt>注册时间（北京时间）</dt><dd><time datetime="{{.CreatedISO}}">{{.CreatedAt}}</time></dd></div>{{end}}
+      </dl>
+    </section>
     <section class="panel space-y-4" aria-labelledby="account-authorizations">
       <h2 class="section-title" id="account-authorizations">已授权站点</h2>
       {{range .Applications}}
@@ -123,11 +142,15 @@
         <label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
         <button class="btn btn-secondary">撤回授权</button>
       </form>
-      {{end}}
+      {{else}}<p class="muted">当前没有已授权站点。</p>{{end}}
     </section>
     {{end}}
 
-    <div id="account-signout">{{template "core_logout" .}}</div>
+    <section class="panel space-y-4" aria-labelledby="account-signout">
+      <h2 class="section-title" id="account-signout">{{if .Restricted}}退出{{else}}退出与注销{{end}}</h2>
+      {{template "core_logout" .}}
+      {{if not .Restricted}}<p><a class="link" href="/account/privacy">个人数据与注销</a></p>{{end}}
+    </section>
   </div>
 </section>
 {{end}}
