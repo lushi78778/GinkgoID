@@ -106,6 +106,12 @@ func TestBrowserFlow(t *testing.T) {
 				}
 			}
 		}
+		app.(*handler).cfg.LegalEffectiveDate = ""
+		for path, version := range map[string]string{"/terms": app.(*handler).cfg.TermsVersion, "/privacy": app.(*handler).cfg.PrivacyPolicyVersion} {
+			if body := get(path, 200); !strings.Contains(body, `<time datetime="`+version+`">`+version+`</time>`) {
+				t.Errorf("%s 未采用文档自己的生效日期", path)
+			}
+		}
 		const form = "application/x-www-form-urlencoded"
 		adminSetup := func() {
 			st := app.(*handler).st

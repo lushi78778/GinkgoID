@@ -52,3 +52,13 @@ func TestGuideHostAndDocumentBoundary(t *testing.T) {
 		t.Fatal("非公开源文不能作为站内正文读取")
 	}
 }
+
+// 正式规则应直接说明实际注销期限和撤销票据。
+func TestPublishedLegalArticles(t *testing.T) {
+	for _, name := range []string{"GinkgoID-账号服务协议.md", "GinkgoID-个人信息处理规则.md"} {
+		body, err := RenderArticle(name)
+		if err != nil || strings.Contains(string(body), "测试站适用说明") || !strings.Contains(string(body), "15 天") || !strings.Contains(string(body), "撤销票据") {
+			t.Fatalf("正式协议正文不完整 %s: %v", name, err)
+		}
+	}
+}

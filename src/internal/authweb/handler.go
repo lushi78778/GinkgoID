@@ -503,6 +503,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			}
 			// 站点地址以数据库登记的 issuer 为准，联系信息仅采用运维明确配置的公开值。
 			p.Issuer, p.LegalEffectiveDate = a.origin, a.cfg.LegalEffectiveDate
+			if p.LegalEffectiveDate == "" {
+				// 默认沿用各文档的修订日期，显式部署值可覆盖。
+				p.LegalEffectiveDate = p.Version
+			}
 			p.PrivacyController, p.PrivacyContact = a.cfg.PrivacyController, a.cfg.PrivacyContactEmail
 			p.PrivacyStorage, p.PrivacyMail = a.cfg.PrivacyStorage, a.cfg.PrivacyMailDelivery
 			p.PrivacyDistribution = a.cfg.PrivacyDistribution
