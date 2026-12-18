@@ -73,6 +73,24 @@ func TestPasswordBudget(t *testing.T) {
 				t.Fatalf("尝试 %d: %v", i+1, err)
 			}
 		}
+		ctx := t.Context()
+		const source = "new-source"
+		for i := range 31 {
+			_, err := LoginPassword(ctx, st, h, "unknownuser", "bad-password", source, browser, now)
+			want := "password-account"
+			if i == 30 {
+				want = "password-source"
+			}
+			var limit *BudgetExceededError
+			if !errors.As(err, &limit) || limit.Bucket != want {
+				t.Fatalf("第 %d 次应命中 %s: %v", i+1, want, err)
+			}
+		}
+		key := digestKey(source)
+		var count int
+		if err := st.QueryRow(ctx, "SELECT count FROM security_budgets WHERE bucket='password-source' AND key_digest=?", key[:]).Scan(&count); err != nil || count != 30 {
+			t.Fatalf("账号拒绝仍应扣来源额度，满额后保持上限: %d, %v", count, err)
+		}
 	})
 }
 

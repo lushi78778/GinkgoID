@@ -69,6 +69,9 @@ func (p Policy) AllowsClient(clientID string, allowlist []string) bool {
 	}
 }
 
+// CanWithdrawClientConsent 允许个人账号管理自己的授权。共享账号仅能退出当前浏览器。
+func (p Policy) CanWithdrawClientConsent() bool { return p.ClientMode == ClientModeAll }
+
 // Action 表示需要账号策略判定的操作。
 type Action string
 

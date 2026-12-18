@@ -283,12 +283,12 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 		if _, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix()); err != nil {
 			return err
 		}
-		// 受限账号不能通过旧表单处置其他使用者的授权。
-		allowed, _, err := identity.CheckAccountAction(ctx, tx, id, identity.ActionEditIdentity)
+		// 个人账号撤回授权独立于资料编辑权限。共享账号使用当前浏览器退出。
+		policy, err := identity.PolicyOf(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if !allowed {
+		if !policy.CanWithdrawClientConsent() {
 			return identity.ErrForbidden
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE user_id=? AND client_id=?", id, client); err != nil {

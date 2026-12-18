@@ -94,8 +94,9 @@ func TestOnlineConsentLifecycle(t *testing.T) {
 		exec("UPDATE portal_apps SET privacy_uri='https://alpha.example.org/new' WHERE app_id='alpha'")
 		wantConsent(r, b, "policy-1")
 		exec("UPDATE portal_apps SET privacy_uri='https://alpha.example.org/terms' WHERE app_id='alpha'")
+		exec("UPDATE account_policies SET can_edit_identity=0 WHERE user_id=1")
 		if err := Withdraw(ctx, s, b, "alpha"); err != nil {
-			t.Fatal(err)
+			t.Fatal("受保护个人账号仍可撤回", err)
 		}
 		wantConsent(r, peer, "policy-1")
 		exec("UPDATE account_policies SET client_mode='allowlist',can_edit_identity=0 WHERE user_id=1")

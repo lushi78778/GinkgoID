@@ -2,7 +2,7 @@
 const { chromium, request } = require('playwright-core');
 const { createHash, randomBytes, createPublicKey, verify } = require('node:crypto');
 const assert = require('node:assert/strict');
-const [op,rp,token,browserID,secret,second,other] = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const [op,rp,token,browserID,secret,second,other,protectedToken,protectedBrowser] = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let stage='启动';
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -20,28 +20,28 @@ let stage='启动';
   const keys=async()=> (await (await api.get(op+'/jwks.json')).json()).keys;
   const before=await keys();
   assert.equal(before.length,2);
-  const nav=async url=>{
-   await page.goto(rp);
-   await page.evaluate(href=>{const a=document.createElement('a');a.href=href;a.textContent='Go';document.body.append(a)},url);
-   await page.getByRole('link',{name:'Go'}).click();
+  const nav=async (url,target=page)=>{
+   await target.goto(rp);
+   await target.evaluate(href=>{const a=document.createElement('a');a.href=href;a.textContent='Go';document.body.append(a)},url);
+   await target.getByRole('link',{name:'Go'}).click();
   };
-  const callback=async(path,state)=>{
-   await page.waitForURL(rp+path+'?*');
-   const u=new URL(page.url());
+  const callback=async(path,state,target=page)=>{
+   await target.waitForURL(rp+path+'?*');
+   const u=new URL(target.url());
    assert.equal(u.searchParams.get('state'),state);
-   assert.equal(await page.locator('main').textContent(),'RP');
+   assert.equal(await target.locator('main').textContent(),'RP');
    return u.searchParams;
   };
-  const grant=async allow=>{
+  const grant=async (allow,target=page,scope='openid profile offline_access')=>{
    stage='授权导航';
    const verifier=randomBytes(32).toString('base64url');
    const state=randomBytes(16).toString('hex');
-   const q=new URLSearchParams({response_type:'code',client_id:'alpha',redirect_uri:rp+'/cb',state,nonce:state,scope:'openid profile offline_access',code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
-   await nav(op+'/authorize?'+q);
-   await page.waitForURL(op+'/consent');
+   const q=new URLSearchParams({response_type:'code',client_id:'alpha',redirect_uri:rp+'/cb',state,nonce:state,scope,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+   await nav(op+'/authorize?'+q,target);
+   await target.waitForURL(op+'/consent');
    stage='同意回调';
-   await page.getByRole('button',{name:allow?'同意授权':'拒绝授权'}).click();
-   const params=await callback('/cb',state);
+   await target.getByRole('button',{name:allow?'同意授权':'拒绝授权'}).click();
+   const params=await callback('/cb',state,target);
    assert.deepEqual(params.getAll('iss'),[op]);
    if(!allow){assert.equal(params.get('error'),'access_denied');return;}
    stage='换码';
@@ -76,6 +76,15 @@ let stage='启动';
   assert.equal(await status(next),401);
   await page.goto(op+'/account');await page.waitForURL(op+'/login');
   await peer.goto(op+'/account');await peer.waitForURL(op+'/account');
-  console.log('跨站拒绝、授权、双 kid 验签、旧签名退出及另一浏览器隔离通过');
+  const protectedPage=await session(protectedToken,protectedBrowser);
+  const protectedGrant=await grant(true,protectedPage,'openid profile');
+  stage='受保护个人账号撤回';
+  await protectedPage.goto(op+'/account');
+  assert.equal(await protectedPage.getByText('修改密码',{exact:true}).count(),0);
+  await protectedPage.getByRole('checkbox',{name:/撤回 alpha/}).check();
+  await protectedPage.getByRole('button',{name:'撤回授权'}).click();
+  await protectedPage.getByText('当前没有已授权站点。').waitFor();
+  assert.equal(await status(protectedGrant),401);
+  console.log('跨站拒绝、授权、双 kid 验签、退出隔离及受保护个人账号撤回通过');
  }finally{await api.dispose();await browser.close()}
 })().catch(e=>{console.error(stage,e.name);process.exit(1)});

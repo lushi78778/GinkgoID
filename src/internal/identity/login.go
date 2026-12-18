@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
@@ -44,7 +45,9 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 	}
 	var id, version int64
 	var encoded string
-	err = st.WithTx(ctx, func(tx *storage.Store) error {
+	var accountLimit *BudgetExceededError
+	err = st.RetryTx(ctx, func(tx *storage.Store) error {
+		accountLimit = nil
 		if err := reserveBudget(ctx, tx, "password-source", digestKey(source), 30, 900, now); err != nil {
 			return err
 		}
@@ -59,10 +62,18 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		if shared {
 			return nil
 		}
-		return reserveBudget(ctx, tx, "password-account", digestKey(name), 10, 900, now)
+		err = reserveBudget(ctx, tx, "password-account", digestKey(name), 10, 900, now)
+		// 账号拒绝是业务结果。提交已用的来源额度，再向请求返回限流。
+		if errors.As(err, &accountLimit) {
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		return LoginResult{}, err
+	}
+	if accountLimit != nil {
+		return LoginResult{}, accountLimit
 	}
 	ok, err := h.Verify(ctx, encoded, password)
 	if err != nil {
@@ -78,11 +89,11 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		if err := tx.LockUser(ctx, id); err != nil {
 			return err
 		}
-		var required, admin bool
-		err := tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+		var required, admin, shared bool
+		err := tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
  FROM users u JOIN account_policies a ON a.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
  WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?
- AND (e.user_id IS NOT NULL OR (`+sharedLoginPolicy+`))`, id, version, name).Scan(&required, &admin)
+ AND ((a.client_mode='all' AND e.user_id IS NOT NULL) OR (`+sharedLoginPolicy+`))`, id, version, name).Scan(&required, &admin, &shared)
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}
@@ -90,6 +101,12 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 			return storage.Classify(err)
 		}
 		purpose, ttl := "session", int64(30*86400)
+		if shared {
+			if err := checkSharedClient(ctx, tx, id); err != nil {
+				return err
+			}
+			ttl = 8 * 3600
+		}
 		if required || admin {
 			purpose, ttl = "first", 600
 		}
@@ -102,6 +119,35 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		return LoginResult{}, err
 	}
 	return result, nil
+}
+
+// checkSharedClient 仅接受唯一绑定。签发与客户端暂停共用客户端行锁。
+// 调用方已锁账号，因账号策略变更造成的绑定变化不能跨越本次签发。
+func checkSharedClient(ctx context.Context, tx *storage.Store, id int64) error {
+	var client string
+	err := tx.QueryRow(ctx, `SELECT MIN(client_id) FROM account_allowed_clients WHERE user_id=? GROUP BY user_id HAVING COUNT(*)=1`, id).Scan(&client)
+	if storage.IsNoRows(err) {
+		return ErrInvalidCredentials
+	}
+	if err != nil {
+		return storage.Classify(err)
+	}
+	if err := tx.LockClient(ctx, client); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return ErrInvalidCredentials
+		}
+		return err
+	}
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM clients c JOIN op_clients o ON o.client_id=c.client_id
+ WHERE c.client_id=? AND c.status='active')`, client).Scan(&active)
+	if err != nil {
+		return storage.Classify(err)
+	}
+	if !active {
+		return ErrInvalidCredentials
+	}
+	return nil
 }
 
 // SessionUser 只接受正式会话。写操作仍需在业务事务内复核当前权限。

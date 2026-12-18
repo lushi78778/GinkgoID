@@ -74,40 +74,34 @@ func lowerASCII(s string) string {
 
 func digestKey(s string) [32]byte { return sha256.Sum256([]byte(s)) }
 
-// reserveBudget 在事务内原子累加固定窗口计数，超过阈值返回 BudgetExceededError。
-// 先更新后插入再复查，兼容两种引擎且不依赖专有 upsert 语法。
+// reserveBudget 原子扣减固定窗口额度。计数到达阈值后不再增长。
+// 先更新后插入，遇到并发插入再重试条件更新，两种引擎共用。
 func reserveBudget(ctx context.Context, tx *storage.Store, bucket string, key [32]byte, limit int, windowSec, now int64) error {
 	if limit <= 0 || windowSec <= 0 {
 		return nil
 	}
 	windowStart := now - now%windowSec
 	windowEnd := windowStart + windowSec
-	res, err := tx.Exec(ctx, `UPDATE security_budgets SET count = count + 1 WHERE bucket = ? AND key_digest = ? AND window_start = ?`, bucket, key[:], windowStart)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		_, err = tx.Exec(ctx, `INSERT INTO security_budgets(bucket, key_digest, window_start, window_end, count) VALUES(?, ?, ?, ?, 1)`,
-			bucket, key[:], windowStart, windowEnd)
-		if errors.Is(err, storage.ErrConflict) {
-			_, err = tx.Exec(ctx, `UPDATE security_budgets SET count = count + 1 WHERE bucket = ? AND key_digest = ? AND window_start = ?`, bucket, key[:], windowStart)
-		}
+	bump := func() (int64, error) {
+		res, err := tx.Exec(ctx, `UPDATE security_budgets SET count=count+1
+ WHERE bucket=? AND key_digest=? AND window_start=? AND count<?`, bucket, key[:], windowStart, limit)
 		if err != nil {
-			return err
+			return 0, err
 		}
+		return res.RowsAffected()
 	}
-	var count int64
-	if err := tx.QueryRow(ctx, `SELECT count FROM security_budgets WHERE bucket = ? AND key_digest = ? AND window_start = ?`, bucket, key[:], windowStart).Scan(&count); err != nil {
-		return storage.Classify(err)
+	if n, err := bump(); err != nil || n == 1 {
+		return err
 	}
-	if count > int64(limit) {
-		return &BudgetExceededError{Bucket: bucket, RetryAfter: windowEnd - now}
+	_, err := tx.Exec(ctx, `INSERT INTO security_budgets(bucket,key_digest,window_start,window_end,count) VALUES(?,?,?,?,1)`,
+		bucket, key[:], windowStart, windowEnd)
+	if !errors.Is(err, storage.ErrConflict) {
+		return err
 	}
-	return nil
+	if n, err := bump(); err != nil || n == 1 {
+		return err
+	}
+	return &BudgetExceededError{Bucket: bucket, RetryAfter: windowEnd - now}
 }
 
 func writeLenPrefixed(w io.Writer, s string) {

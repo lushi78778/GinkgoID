@@ -59,6 +59,20 @@ func runTestCrossSiteViewport(t *testing.T, width string) {
 		if _, err := a.st.Exec(ctx, "INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) SELECT ?,?,user_id,security_version,purpose,issued_at,expires_at FROM login_credentials WHERE user_id=1", th[:], bh[:]); err != nil {
 			t.Fatal(err)
 		}
+		protected, protectedBrowser := identity.NewBrowserToken(), identity.NewBrowserToken()
+		protectedTokenHash, protectedBrowserHash := sha256.Sum256([]byte(protected)), sha256.Sum256([]byte(protectedBrowser))
+		for _, seed := range []struct {
+			sql  string
+			args []any
+		}{
+			{"INSERT INTO users(id,subject,username,username_key,created_at) VALUES(2,?,'protected','protected',?)", []any{[]byte("fedcba9876543210"), time.Now().Unix()}},
+			{"INSERT INTO account_policies(user_id,can_edit_identity,updated_at) VALUES(2,0,?)", []any{time.Now().Unix()}},
+			{"INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) SELECT ?,?,2,security_version,purpose,issued_at,expires_at FROM login_credentials WHERE token_hash=?", []any{protectedTokenHash[:], protectedBrowserHash[:], th[:]}},
+		} {
+			if _, err := a.st.Exec(ctx, seed.sql, seed.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
 		priv, pub := testPair(t)
 		next, nextPub := testPair(t)
 		var err error
@@ -84,7 +98,7 @@ func runTestCrossSiteViewport(t *testing.T, width string) {
 			}
 		})
 		op.StartTLS()
-		input, _ := json.Marshal([]string{origin, rp.URL, token, browser, secret + "alpha", second, other})
+		input, _ := json.Marshal([]string{origin, rp.URL, token, browser, secret + "alpha", second, other, protected, protectedBrowser})
 		cmd := chromiumCommand(ctx, "cross_site.cjs")
 		cmd.Stdin = bytes.NewReader(input)
 		out, err := cmd.CombinedOutput()

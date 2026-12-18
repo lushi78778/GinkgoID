@@ -71,7 +71,7 @@ func TestSiteAppProvisioning(t *testing.T) {
 		}
 		browser := NewBrowserToken()
 		login, err := LoginPassword(ctx, s, h, "demo", "public-password-123", "test", browser, now)
-		if err != nil || login.FirstOnly {
+		if err != nil || login.FirstOnly || login.ExpiresAt != now+8*3600 {
 			t.Fatal(err)
 		}
 		if _, err := (Operator{login.Token, browser}).Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
@@ -101,6 +101,26 @@ func TestSiteAppProvisioning(t *testing.T) {
 			if err := admin.ManageUser(ctx, s, u.Subject, securityVersion(t, s, id), op, "test", a.ID); err == nil {
 				t.Fatal("无邮箱共享账号策略被放宽", op)
 			}
+		}
+		active, err := loadApp(ctx, s, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.ManageClient(ctx, s, active, "pause", true); err != nil {
+			t.Fatal(err)
+		}
+		if paused, err := LoginPassword(ctx, s, h, "demo", "public-password-123", "pending-demo", NewBrowserToken(), now); !errors.Is(err, ErrInvalidCredentials) || paused.Token != "" {
+			t.Fatal("绑定应用暂停后不能签发共享会话", err)
+		}
+		paused, err := loadApp(ctx, s, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.ManageClient(ctx, s, paused, "resume", true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoginPassword(ctx, s, h, "demo", "public-password-123", "resume-demo", NewBrowserToken(), now); err != nil {
+			t.Fatal("恢复唯一绑定后可以重新登录", err)
 		}
 		manual, err := PrepareSiteApp(ctx, s, root.Username, Application{Title: "Demo 2", Domain: "other.example.org", Privacy: "https://other.example.org/terms", Redirect: "https://other.example.org/callback", Logout: "https://other.example.org/"}, now)
 		if err != nil {

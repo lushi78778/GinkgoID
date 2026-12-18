@@ -18,9 +18,9 @@
       <a href="#account-security">账号安全</a>
       {{if .Providers}}<a href="#external">第三方登录</a>{{end}}
       <a href="#account-info">账户信息</a>
-      <a href="#account-authorizations">已授权站点</a>
-      <a href="#account-signout">退出与注销</a>
-      {{else}}<a href="#account-signout">退出</a>{{end}}
+      {{end}}
+      {{if .CanManageAuthorizations}}<a href="#account-authorizations">已授权站点</a>{{end}}
+      <a href="#account-signout">{{if .Restricted}}退出{{else}}退出与注销{{end}}</a>
     </nav>
     {{if not .Restricted}}
     {{if .Portal}}<nav class="admin-links" aria-label="开发者工具">
@@ -133,6 +133,8 @@
         {{if .CreatedAt}}<div><dt>注册时间（北京时间）</dt><dd><time datetime="{{.CreatedISO}}">{{.CreatedAt}}</time></dd></div>{{end}}
       </dl>
     </section>
+    {{end}}
+    {{if .CanManageAuthorizations}}
     <section class="panel space-y-4" aria-labelledby="account-authorizations">
       <h2 class="section-title" id="account-authorizations">已授权站点</h2>
       {{range .Applications}}

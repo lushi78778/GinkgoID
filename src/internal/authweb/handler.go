@@ -68,6 +68,7 @@ type page struct {
 	Profile, Offline                      bool
 	Scope, Hint, ReturnURI, State         string
 	Applications                          []string
+	CanManageAuthorizations               bool
 	MaskedEmail, CreatedAt, CreatedISO    string
 	TransferAction                        string
 	CanChangeEmail                        bool
@@ -422,6 +423,13 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 					return err
 				}
 				p.Portal = a.cfg.PortalEnabled
+				if a.signing != nil && policy.CanWithdrawClientConsent() {
+					p.CanManageAuthorizations = true
+					p.Applications, err = provider.Applications(ctx, a.st, id, a.cfg.PrivacyPolicyVersion)
+					if err != nil {
+						return err
+					}
+				}
 				if !policy.CanEditIdentity {
 					p.Restricted = true
 					p.Screen, p.Name = "account", u.Username
@@ -439,12 +447,6 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
 				if err != nil {
 					return err
-				}
-				if a.signing != nil {
-					p.Applications, err = provider.Applications(ctx, a.st, id, a.cfg.PrivacyPolicyVersion)
-					if err != nil {
-						return err
-					}
 				}
 				p.Passkeys, err = a.keys.Summaries(ctx, id)
 				if err != nil {
