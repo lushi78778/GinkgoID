@@ -2,7 +2,7 @@
 
 GinkgoID 2.0 是一个用 Go 编写的自托管 OpenID Connect 身份提供方（OP）。用户在 GinkgoID 验证身份，接入网站（RP）通过授权码获取身份结果，再建立自己的会话和权限。一个发行版本可在部署时选择 SQLite 或 MySQL 8。
 
-[正式版 v2.0.1](https://github.com/lushi78778/GinkgoID/tree/v2.0.1) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+[正式版 v2.0.2](https://github.com/lushi78778/GinkgoID/tree/v2.0.2) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
 
 - **启动与配置**。按[本地启动](#quickstart)验证探针，按[初始管理员](#first-admin)启用账号和管理入口。
 - **接入站点**。阅读 [OIDC 能力与接入](#oidc)，了解客户端申请、授权时序、令牌和退出的实际边界。
