@@ -45,6 +45,18 @@ function otp(secret) {
   await wait('/developers');
   await page.getByRole('heading',{name:'开发者接入指南',exact:true}).waitFor();
   await fits();
+  for(const [path,title] of [['/terms','GinkgoID 账号服务协议'],['/privacy','GinkgoID 个人信息处理规则']]){
+    await page.goto(origin+path);
+    assert.equal(await page.title(),title);
+    const article=page.locator('main > article');
+    await article.getByRole('heading',{name:title,exact:true}).waitFor();
+    const grid=article.locator('dl.details-grid');
+    const columns=await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(columns,page.viewportSize().width>=640?2:1);
+    if(page.viewportSize().width>=1024) assert((await article.boundingBox()).width>=750);
+    assert.equal(await article.getByRole('link',{name:'返回首页',exact:true}).getAttribute('href'),'/');
+    await fits();
+  }
   await page.goto(origin+'/login');
   await page.getByRole('heading', {name:'登录 GinkgoID',exact:true}).waitFor();
   assert.equal(await page.locator('main').getAttribute('data-page'), 'login');

@@ -73,7 +73,7 @@ func TestFilingFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.cfg = cfg
-	for _, path := range []string{"/", "/login", "/developers"} {
+	for _, path := range []string{"/", "/login", "/developers", "/terms", "/privacy"} {
 		body := render(path)
 		for _, want := range []string{
 			`href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">示例ICP备00000000号-1`,
@@ -100,7 +100,7 @@ func TestBrowserFlow(t *testing.T) {
 		jar, get, post, request := browserRequests(t, app, origin)
 		for _, path := range []string{"/terms", "/privacy"} {
 			body := get(path, 200)
-			for _, want := range []string{origin, "测试站运营者", "mailto:privacy@example.org", "2026-12-16", "文件版本"} {
+			for _, want := range []string{origin, "测试站运营者", "mailto:privacy@example.org", "2026-12-16", "文件版本", "max-w-3xl panel", "details-grid panel-muted", "返回首页"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s 未显示 %s", path, want)
 				}

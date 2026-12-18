@@ -83,6 +83,7 @@ type page struct {
 	Registration                          bool
 	Article                               template.HTML
 	Version, DocumentTitle                string
+	PrivacyDocument                       bool
 	Issuer, LegalEffectiveDate            string
 	PrivacyController, PrivacyContact     string
 	PrivacyStorage, PrivacyMail           string
@@ -499,6 +500,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			if path == "/privacy" {
 				name = "GinkgoID-个人信息处理规则.md"
 				p.Version = a.cfg.PrivacyPolicyVersion
+				p.PrivacyDocument = true
 				p.DocumentTitle = "GinkgoID 个人信息处理规则"
 			}
 			// 站点地址以数据库登记的 issuer 为准，联系信息仅采用运维明确配置的公开值。

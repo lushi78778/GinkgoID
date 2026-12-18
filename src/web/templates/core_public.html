@@ -39,3 +39,24 @@
   <div class="policy-body">{{.Article}}</div>
 </article>
 {{end}}
+
+{{/* 两份正式文件沿用 1.5 的独立阅读区和字段布局。正文与正式版本由文档生成器提供。 */}}
+{{define "core_legal"}}
+<article class="mx-auto max-w-3xl panel space-y-5" aria-labelledby="legal-title">
+  <header class="space-y-2">
+    <h1 id="legal-title" class="page-title">{{.DocumentTitle}}</h1>
+    <p class="muted">文件版本 <code>{{.Version}}</code></p>
+  </header>
+  <dl class="details-grid panel-muted" aria-label="文件与站点信息">
+    {{if .PrivacyController}}<div><dt>{{if .PrivacyDocument}}个人信息处理者{{else}}服务提供者{{end}}</dt><dd>{{.PrivacyController}}</dd></div>{{end}}
+    <div><dt>服务地址</dt><dd><a class="link" href="{{.Issuer}}">{{.Issuer}}</a></dd></div>
+    {{if .LegalEffectiveDate}}<div><dt>生效日期</dt><dd><time datetime="{{.LegalEffectiveDate}}">{{.LegalEffectiveDate}}</time></dd></div>{{end}}
+    {{if .PrivacyContact}}<div><dt>{{if .PrivacyDocument}}个人信息事务联系邮箱{{else}}联系邮箱{{end}}</dt><dd><a class="link" href="mailto:{{.PrivacyContact}}">{{.PrivacyContact}}</a></dd></div>{{end}}
+    {{if .PrivacyStorage}}<div><dt>运行与数据存储</dt><dd>{{.PrivacyStorage}}</dd></div>{{end}}
+    {{if .PrivacyMail}}<div><dt>邮件投递</dt><dd>{{.PrivacyMail}}</dd></div>{{end}}
+    {{if .PrivacyDistribution}}<div><dt>内容分发</dt><dd>{{.PrivacyDistribution}}</dd></div>{{end}}
+  </dl>
+  <div class="policy-body">{{.Article}}</div>
+  <a class="btn btn-secondary" href="/">返回首页</a>
+</article>
+{{end}}
