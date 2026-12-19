@@ -201,7 +201,7 @@ func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string
 		if _, err := tx.Exec(ctx, "INSERT INTO login_passkeys(key_hash,user_id,credential,created_at) VALUES(?,?,?,?)", hash[:], p.id, raw, now); err != nil {
 			return err
 		}
-		return bumpSecurityVersion(ctx, tx, p.id)
+		return nil
 	})
 }
 
@@ -329,7 +329,7 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 // Remove 只允许本人使用近期正式会话移除。现阶段必须保留密码，强制 MFA 账号还须有可用动态码。
 func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, now int64) error {
 	hash := sha256.Sum256(id)
-	return k.removeHash(ctx, token, browser, hash, now)
+	return k.removeHash(ctx, token, browser, hash, now, nil)
 }
 
 // RemoveByReference 仅接受本地摘要，事务内再按当前用户限定删除范围。
@@ -338,7 +338,20 @@ func (k *Passkeys) RemoveByReference(ctx context.Context, token, browser, ref st
 	if err != nil || len(b) != 32 {
 		return ErrInvalidInput
 	}
-	return k.removeHash(ctx, token, browser, [32]byte(b), now)
+	return k.removeHash(ctx, token, browser, [32]byte(b), now, nil)
+}
+
+// RemoveByReferenceAndRenew 移除通行密钥并使其他设备失效，同时为当前浏览器续签新会话。
+func (k *Passkeys) RemoveByReferenceAndRenew(ctx context.Context, token, browser, ref string, now int64) (LoginResult, error) {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
+	if err != nil || len(b) != 32 {
+		return LoginResult{}, ErrInvalidInput
+	}
+	var out LoginResult
+	if err := k.removeHash(ctx, token, browser, [32]byte(b), now, &out); err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }
 
 // PasskeySummary 不向页面暴露公钥、设备信息或原始凭据。
@@ -368,7 +381,7 @@ func (k *Passkeys) Summaries(ctx context.Context, userID int64) ([]PasskeySummar
 	return out, rows.Err()
 }
 
-func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, now int64) error {
+func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, now int64, renew *LoginResult) error {
 	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
 		if p.method == "external" || p.first || now-p.issued >= 300 {
 			return ErrForbidden
@@ -398,6 +411,11 @@ func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [
 		}
 		if n != 1 {
 			return ErrNotFound
+		}
+		if renew != nil {
+			var err error
+			*renew, err = bumpAndReissue(ctx, tx, p, now)
+			return err
 		}
 		return bumpSecurityVersion(ctx, tx, p.id)
 	})

@@ -291,9 +291,15 @@ func TestBrowserFlow(t *testing.T) {
 			t.Fatal("回显新密码")
 		}
 		change.Set("current", pw)
+		oldSession := jar[sessionCookie].Value
 		post(account, "/account/password", change, 303)
-		get("/account", 303)
+		if jar[sessionCookie] == nil || jar[sessionCookie].Value == oldSession {
+			t.Fatal("改密后应为当前浏览器续签新会话")
+		}
+		refreshed := get("/account", 200)
 		post(account, "/account/password", change, 403)
+		get("/reauth", 200)
+		post(refreshed, "/logout", url.Values{}, 303)
 		password = post(get("/login", 200), "/identify", name, 200).Body.String()
 		post(password, "/login", name, 400)
 		name.Set("password", next)
@@ -310,10 +316,11 @@ func TestBrowserFlow(t *testing.T) {
 		post(account, "/account/passkey/remove", url.Values{"confirm": {"on"}, "reference": {"bad"}}, 400)
 		ref := regexp.MustCompile(`name="reference" value="([^"]+)"`).FindStringSubmatch(account)[1]
 		post(account, "/account/passkey/remove", url.Values{"reference": {ref}}, 400)
+		oldSession = jar[sessionCookie].Value
 		post(account, "/account/passkey/remove", url.Values{"reference": {ref}, "confirm": {"on"}}, 303)
-		get("/account", 303)
-		password = post(get("/login", 200), "/identify", name, 200).Body.String()
-		post(password, "/login", name, 303)
+		if jar[sessionCookie] == nil || jar[sessionCookie].Value == oldSession {
+			t.Fatal("移除通行密钥后应续签当前会话")
+		}
 		account = get("/account", 200)
 		if strings.Contains(account, "已冻结") {
 			t.Fatal("移除未生效")
@@ -472,16 +479,7 @@ func TestExternalBrowser(t *testing.T) {
 		saved := regexp.MustCompile(`<li><code>([^<]+)`).FindStringSubmatch(enroll)[1]
 		step := time.Now().Unix() / 30
 		post(enroll, "/activate", url.Values{"saved": {saved}, "packet": {packet}, "code": {model.TOTPCode(secret, step-1)}}, 303)
-		verify := func() {
-			t.Helper()
-			local()
-			if now := time.Now().Unix() / 30; now > step {
-				step = now
-			}
-			post(get("/verify", 200), "/verify", url.Values{"code": {model.TOTPCode(secret, step)}}, 303)
-			step++
-		}
-		verify()
+		// 账户页启用 TOTP 后保持当前登录态，可直接操作解绑和绑定。
 		post(get("/account", 200), "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 303)
 		// 解绑和绑定不再强制登出，原会话应继续有效。
 		bind := authorize("bind", get("/account", 200))
@@ -526,12 +524,13 @@ func TestChangeEmailWeb(t *testing.T) {
 		data := url.Values{"email": {"after@example.org"}, "code": {code}, "current": {"wrong"}}
 		post(page, "/account/email", data, 400)
 		data.Set("current", pw)
+		oldSession := jar[sessionCookie].Value
 		post(page, "/account/email", data, 303)
-		if jar[emailCookie] != nil || jar[sessionCookie] != nil {
-			t.Fatal("换绑成功后仍保留凭据")
+		if jar[emailCookie] != nil || jar[sessionCookie] == nil || jar[sessionCookie].Value == oldSession {
+			t.Fatal("换绑成功后应清除邮箱挑战并续签新会话")
 		}
 		post(page, "/account/email", data, 403)
-		get("/account", 303)
+		get("/account", 200)
 	})
 }
 

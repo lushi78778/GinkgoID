@@ -46,7 +46,7 @@
     {{else}}
     <section class="panel space-y-4" aria-labelledby="account-security">
       <h2 class="section-title" id="account-security">账号安全</h2>
-      <p class="muted">请在登录后 5 分钟内设置。完成后需要重新登录。</p>
+      <p class="muted">敏感操作需在本地强认证后 5 分钟内完成；如已超时可<a class="link" href="/reauth">重新验证身份</a>。</p>
       {{template "passkey" .}}
       {{if .CanEnroll}}{{template "enroll" .}}{{end}}
       {{range .Passkeys}}
@@ -81,7 +81,7 @@
       <form method="post" action="/account/email/send" class="space-y-4">
         <input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
         <label class="field">新邮箱<input name="email" type="email" autocomplete="email" required></label>
-        <p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，所有设备需重新登录。</p>
+        <p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，其他设备需重新登录。</p>
         <button class="btn btn-primary">发送换绑验证码</button>
       </form>
     </details>
@@ -94,7 +94,7 @@
         <label class="field">当前密码<input type="password" name="current" required autocomplete="current-password"></label>
         <label class="field">新密码（至少 12 个字符）<input type="password" name="next" minlength="12" required autocomplete="new-password"></label>
         <label class="field">再次输入新密码<input type="password" name="repeat" minlength="12" required autocomplete="new-password"></label>
-        <p>修改后所有设备都需要重新登录。</p>
+        <p>修改后其他设备需要重新登录，当前浏览器将保持登录。</p>
         <button class="btn btn-primary">保存新密码</button>
       </form>
     </details>

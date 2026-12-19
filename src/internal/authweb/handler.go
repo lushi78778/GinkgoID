@@ -347,18 +347,24 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	switch path {
 	case "/account/privacy", "/account/close", "/account/download", "/admin/download", "/closure", "/closure/cancel":
 		return a.privacy(w, r, p, identity.Operator{Token: token, Browser: browser})
+	case "/reauth":
+		if r.Method != "GET" {
+			return identity.ErrInvalidInput
+		}
+		if len(r.CookiesNamed(resumeOP)) != 1 {
+			id, err := identity.SessionUser(ctx, a.st, token, browser, now)
+			if err != nil || id == 0 {
+				return identity.ErrInvalidInput
+			}
+		}
+		p.Screen = "login"
+		return nil
 	case "/developer", "/admin/apps", "/admin/users", "/admin/audit":
 		return a.management(w, r, p, identity.Operator{Token: token, Browser: browser})
 	}
 	if a.signing != nil {
 		b := provider.Session{Token: token, Browser: browser}
 		switch path {
-		case "/reauth":
-			if r.Method != "GET" || len(r.CookiesNamed(resumeOP)) != 1 {
-				return identity.ErrInvalidInput
-			}
-			p.Screen = "login"
-			return nil
 		case "/authorize", "/resume":
 			if r.Method != "GET" {
 				return identity.ErrInvalidInput
@@ -583,6 +589,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			p.Screen = "retry"
 			return err
 		}
+		if id, err := identity.SessionUser(ctx, a.st, token, browser, now); err == nil && id != 0 {
+			redirect(w, r, "/account")
+			return nil
+		}
 		put(w, sessionCookie, "", -1)
 		redirect(w, r, "/login")
 		return nil
@@ -607,19 +617,19 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				p.Screen = "security-error"
 				return identity.ErrInvalidInput
 			}
-			err = identity.ChangeSessionPassword(ctx, a.st, a.h, token, browser, f("current"), f("next"))
+			result, err = identity.ChangeSessionPasswordAndRenew(ctx, a.st, a.h, token, browser, f("current"), f("next"))
 		} else {
 			if f("confirm") != "on" {
 				return identity.ErrInvalidInput
 			}
-			err = a.keys.RemoveByReference(ctx, token, browser, f("reference"), now)
+			result, err = a.keys.RemoveByReferenceAndRenew(ctx, token, browser, f("reference"), now)
 		}
 		if err != nil {
 			p.Screen = "security-error"
 			return err
 		}
-		put(w, sessionCookie, "", -1)
-		redirect(w, r, "/login")
+		put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
+		redirect(w, r, "/account")
 		return nil
 	case "/logout":
 		if err := a.logout(w, r, browser); err != nil {
@@ -654,7 +664,6 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			if err := a.keys.FinishRegistration(ctx, token, browser, []byte(f("response")), now); err != nil {
 				return err
 			}
-			put(w, sessionCookie, "", -1)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("{}"))
 			return nil

@@ -214,3 +214,12 @@ func issueVerifiedSession(ctx context.Context, tx *storage.Store, p factorProof,
 	}
 	return out, nil
 }
+
+// bumpAndReissue 抬高安全版本使其他设备会话失效，同时为当前浏览器无缝续签新版本强认证会话。
+func bumpAndReissue(ctx context.Context, tx *storage.Store, p factorProof, now int64) (LoginResult, error) {
+	if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
+		return LoginResult{}, err
+	}
+	p.version++
+	return issueVerifiedSession(ctx, tx, p, now)
+}

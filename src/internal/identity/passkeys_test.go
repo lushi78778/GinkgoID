@@ -110,8 +110,8 @@ func TestPasskeyLifecycle(t *testing.T) {
 		if err := k.FinishRegistration(ctx, token, browser, []byte(registration), now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := SessionUser(ctx, st, token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
-			t.Fatal(err)
+		if id, err := SessionUser(ctx, st, token, browser, now); id != u.ID || err != nil {
+			t.Fatalf("添加通行密钥后应保持当前会话有效: id=%d err=%v", id, err)
 		}
 		handle, err := base64.RawURLEncoding.DecodeString(u.Subject)
 		if err != nil {

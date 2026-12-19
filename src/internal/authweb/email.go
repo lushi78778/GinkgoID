@@ -5,6 +5,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"net/http"
+	"time"
 )
 
 const emailCookie = "__Host-gid2-email"
@@ -41,12 +42,13 @@ func (a *handler) changeEmail(w http.ResponseWriter, r *http.Request, p *page, b
 		return nil
 	}
 	p.Screen = "email-change"
-	if err := c.Confirm(r.Context(), a.st, a.h, address, read(r, emailCookie), f("code"), f("current")); err != nil {
+	result, err := c.ConfirmAndRenew(r.Context(), a.st, a.h, address, read(r, emailCookie), f("code"), f("current"))
+	if err != nil {
 		return err
 	}
 	put(w, emailCookie, "", -1)
-	put(w, sessionCookie, "", -1)
+	put(w, sessionCookie, result.Token, int(result.ExpiresAt-time.Now().Unix()))
 	p.Screen = ""
-	redirect(w, r, "/login")
+	redirect(w, r, "/account")
 	return nil
 }

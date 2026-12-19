@@ -107,7 +107,8 @@ func TestPasswordSessionGuard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return changeSessionPassword(ctx, st, h, login.Token, browser, attempt, next, func() time.Time { return fixedNow() })
+			_, err = changeSessionPassword(ctx, st, h, login.Token, browser, attempt, next, func() time.Time { return fixedNow() }, false)
+			return err
 		}
 		if err := change("siteadmin", "admin-password-123", "admin-password-123", now); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
@@ -121,13 +122,13 @@ func TestPasswordSessionGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls := 0
-		err = changeSessionPassword(ctx, st, h, session.Token, browser, current, next, func() time.Time {
+		_, err = changeSessionPassword(ctx, st, h, session.Token, browser, current, next, func() time.Time {
 			calls++
 			if calls >= 3 {
 				return fixedNow().Add(5 * time.Minute)
 			}
 			return fixedNow()
-		})
+		}, false)
 		if !errors.Is(err, ErrForbidden) {
 			t.Fatal("提交时未拒绝过期会话", err)
 		}

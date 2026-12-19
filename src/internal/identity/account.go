@@ -149,50 +149,70 @@ func insertPassword(ctx context.Context, tx *storage.Store, userID int64, encode
 
 // ChangePassword 校验当前密码后替换新密码，并抬高安全版本。并发改密使旧验证失效。
 func ChangePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64) error {
-	return changePassword(ctx, st, hasher, userID, current, newPassword, now, nil)
+	return changePassword(ctx, st, hasher, userID, current, newPassword, now, nil, nil)
 }
 
 // ChangeSessionPassword 在执行昂贵的密码校验前按账号扣减预算。锁定用户后再次验证会话，
 // 避免校验期间发生的退出、权限变化或首验超时被忽略。
 func ChangeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string) error {
-	return changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now)
+	_, err := changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now, false)
+	return err
 }
 
-func changeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string, clock func() time.Time) error {
+// ChangeSessionPasswordAndRenew 修改密码并使其他设备失效，同时为当前浏览器续签新会话。
+func ChangeSessionPasswordAndRenew(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string) (LoginResult, error) {
+	return changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now, true)
+}
+
+func changeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string, clock func() time.Time, renew bool) (LoginResult, error) {
 	now := clock().Unix()
-	validate := func(s *storage.Store) (int64, error) {
+	validate := func(s *storage.Store) (factorProof, error) {
 		at := clock().Unix()
 		p, err := proof(ctx, s, token, browser, at)
 		if err != nil {
-			return 0, err
+			return factorProof{}, err
 		}
 		if p.first || p.method == "external" || at-p.issued >= 300 {
-			return 0, ErrForbidden
+			return factorProof{}, ErrForbidden
 		}
-		return p.id, nil
+		return p, nil
 	}
-	id, err := validate(st)
+	pre, err := validate(st)
 	if err != nil {
-		return err
+		return LoginResult{}, err
 	}
 	if err := st.WithTx(ctx, func(tx *storage.Store) error {
-		return reserveBudget(ctx, tx, "change-password", digestKey(strconv.FormatInt(id, 10)), 5, 600, now)
+		return reserveBudget(ctx, tx, "change-password", digestKey(strconv.FormatInt(pre.id, 10)), 5, 600, now)
 	}); err != nil {
-		return err
+		return LoginResult{}, err
 	}
-	return changePassword(ctx, st, h, id, current, next, now, func(tx *storage.Store) error {
-		target, err := validate(tx)
+	var out LoginResult
+	err = changePassword(ctx, st, h, pre.id, current, next, now, func(tx *storage.Store) error {
+		cur, err := validate(tx)
 		if err != nil {
 			return err
 		}
-		if target != id {
+		if cur.id != pre.id {
 			return ErrInvalidCredentials
 		}
+		pre = cur
 		return nil
+	}, func(tx *storage.Store) error {
+		if !renew {
+			return nil
+		}
+		var err error
+		pre.version++
+		out, err = issueVerifiedSession(ctx, tx, pre, now)
+		return err
 	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }
 
-func changePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64, guard func(*storage.Store) error) error {
+func changePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64, guard, afterBump func(*storage.Store) error) error {
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}
@@ -247,7 +267,13 @@ func changePassword(ctx context.Context, st *storage.Store, hasher *Hasher, user
 		if !changed {
 			return ErrInvalidCredentials
 		}
-		return bumpSecurityVersion(ctx, tx, userID)
+		if err := bumpSecurityVersion(ctx, tx, userID); err != nil {
+			return err
+		}
+		if afterBump != nil {
+			return afterBump(tx)
+		}
+		return nil
 	})
 }
 

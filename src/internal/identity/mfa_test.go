@@ -69,8 +69,14 @@ func TestMFAFlow(t *testing.T) {
 			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, code, e.Codes[0], now); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := SessionUser(ctx, st, r.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
-				t.Fatal(err)
+			if r.FirstOnly {
+				if _, err := SessionUser(ctx, st, r.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := SessionUser(ctx, st, r.Token, browser, now); err != nil {
+					t.Fatalf("正式会话启用 TOTP 后应保持登录: %v", err)
+				}
 			}
 			return e, key
 		}

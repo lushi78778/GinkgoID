@@ -107,9 +107,9 @@
 <input type="hidden" name="csrf" value="{{call .CSRF "/account/email"}}"><input type="hidden" name="email" value="{{.Email}}">
 <label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>
 <label class="field">本站密码<input type="password" name="current" autocomplete="current-password" required></label>
-<button class="btn btn-primary">确认换绑并重新登录</button></form>
+<button class="btn btn-primary">确认换绑邮箱</button></form>
 <a class="link" href="/account">返回账号页重发或更换地址</a>
-{{else if eq .Screen "security-error"}}<p><a class="link" href="/account">返回账号安全设置</a></p>
+{{else if eq .Screen "security-error"}}<p><a class="link" href="/reauth">重新验证身份</a> · <a class="link" href="/account">返回账号安全设置</a></p>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
 {{if .CanEnroll}}<p class="muted">请先登记动态验证码并保存恢复码。完成后重新登录，可在「我的账户」添加设备上的通行密钥。</p>{{template "enroll" .}}{{else}}
@@ -161,7 +161,7 @@
 <ul class="panel-muted" data-sensitive>{{range .Enroll.Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
 <form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}" data-sensitive>
 {{template "otp"}}<label class="field">任意一枚已保存的恢复码<input name="saved" autocomplete="off" required></label>
-<button type="submit" class="btn btn-primary">确认启用并重新登录</button></form>
+<button type="submit" class="btn btn-primary">确认启用动态验证码</button></form>
 {{else if eq .Screen "register"}}
 <h1 class="page-title">注册账号</h1>
 <form method="post" action="/register/send" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register/send"}}">

@@ -192,8 +192,10 @@ func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, pa
 			rejected = true
 			return nil
 		}
-		if err := consumeProof(ctx, tx, p); err != nil {
-			return err
+		if p.first {
+			if err := consumeProof(ctx, tx, p); err != nil {
+				return err
+			}
 		}
 		if p.admin {
 			if err := p.finishReplacement(ctx, tx, now); err != nil {
@@ -214,6 +216,11 @@ func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, pa
 			if _, err := tx.Exec(ctx, "INSERT INTO login_recovery_codes(user_id,code_hash) VALUES(?,?)", p.id, h[:]); err != nil {
 				return err
 			}
+		}
+		if !p.first {
+			// 已正式登录状态下刚完成动态码校验，顺便将当前会话升级为最新强认证。
+			_, err := tx.Exec(ctx, "UPDATE login_credentials SET auth_method='verified',issued_at=? WHERE token_hash=? AND user_id=?", now, p.token[:], p.id)
+			return err
 		}
 		return bumpSecurityVersion(ctx, tx, p.id)
 	})

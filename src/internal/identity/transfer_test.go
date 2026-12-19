@@ -37,6 +37,9 @@ func TestLastAdminTransfer(t *testing.T) {
 			return result.Token, browser
 		}
 		token, browser := login(admin, pw, a)
+		if _, err := s.Exec(ctx, "DELETE FROM login_credentials WHERE user_id=?", target.ID); err != nil {
+			t.Fatal(err)
+		}
 		in := AdminTransfer{Token: token, Browser: browser, Action: NewBrowserToken(), Subject: target.Subject}
 		run := func(x AdminTransfer) error { return transferAdmin(ctx, s, x, func() int64 { return now }) }
 		if err := run(in); !errors.Is(err, ErrForbidden) {

@@ -66,6 +66,19 @@ func (c EmailChange) Request(ctx context.Context, s *storage.Store, address, sou
 
 // Confirm 新邮箱证明和本站密码均通过后，锁定用户复核会话。竞争失败回滚挑战、通知及原绑定。
 func (c EmailChange) Confirm(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string) error {
+	return c.confirm(ctx, s, h, address, handle, code, password, nil)
+}
+
+// ConfirmAndRenew 更换邮箱并使其他设备会话失效，同时为当前浏览器续签新会话。
+func (c EmailChange) ConfirmAndRenew(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string) (LoginResult, error) {
+	var out LoginResult
+	if err := c.confirm(ctx, s, h, address, handle, code, password, &out); err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
+}
+
+func (c EmailChange) confirm(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string, renew *LoginResult) error {
 	addr, _, err := model.NormalizeEmail(address)
 	if err != nil {
 		return ErrInvalidInput
@@ -128,6 +141,15 @@ func (c EmailChange) Confirm(ctx context.Context, s *storage.Store, h *Hasher, a
 		if err != nil {
 			return err
 		}
-		return bumpSecurityVersion(ctx, tx, p.id)
+		if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
+			return err
+		}
+		if renew != nil {
+			var err error
+			p.version++
+			*renew, err = issueVerifiedSession(ctx, tx, p, at)
+			return err
+		}
+		return nil
 	})
 }
