@@ -531,6 +531,23 @@ func TestChangeEmailWeb(t *testing.T) {
 		}
 		post(page, "/account/email", data, 403)
 		get("/account", 200)
+		// 验证已验证邮箱登录与自助忘记密码重置流程。
+		post(get("/account", 200), "/logout", url.Values{}, 303)
+		byEmail := url.Values{"username": {"AFTER@example.org"}}
+		pwPage := post(get("/login", 200), "/identify", byEmail, 200).Body.String()
+		byEmail.Set("username", "after@example.org")
+		byEmail.Set("password", pw)
+		post(pwPage, "/login", byEmail, 303)
+		post(get("/account", 200), "/logout", url.Values{}, 303)
+		fail = false
+		resetConfirm := post(get("/forgot", 200), "/forgot/send", url.Values{"email": {"after@example.org"}}, 200).Body.String()
+		const resetPW = "brand-new-reset-password-789"
+		post(resetConfirm, "/forgot", url.Values{"email": {"after@example.org"}, "code": {"00000000"}, "password": {resetPW}, "repeat": {resetPW}}, 400)
+		post(resetConfirm, "/forgot", url.Values{"email": {"after@example.org"}, "code": {code}, "password": {resetPW}, "repeat": {resetPW}}, 303)
+		byEmail.Set("password", resetPW)
+		pwPage = post(get("/login", 200), "/identify", url.Values{"username": {"after@example.org"}}, 200).Body.String()
+		post(pwPage, "/login", byEmail, 303)
+		get("/account", 200)
 	})
 }
 

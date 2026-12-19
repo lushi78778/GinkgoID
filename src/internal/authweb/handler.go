@@ -35,6 +35,7 @@ const (
 	browserCookie = "__Host-gid2-browser"
 	sessionCookie = "__Host-gid2-session"
 	signupCookie  = "__Host-gid2-signup"
+	resetCookie   = "__Host-gid2-reset"
 )
 
 type handler struct {
@@ -263,6 +264,8 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch path {
 		case "/register/send", "/register":
 			p.Restart = "/register"
+		case "/forgot/send", "/forgot":
+			p.Restart = "/forgot"
 		case "/identify":
 			p.Restart = "/login"
 		case "/setup/send":
@@ -489,6 +492,12 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			} else {
 				redirect(w, r, "/login")
 			}
+		case "/forgot":
+			if a.send == nil {
+				http.NotFound(w, r)
+				return nil
+			}
+			p.Screen = "forgot"
 		case "/setup":
 			return a.setup(w, r, p, browser, "")
 		case "/recover":
@@ -550,7 +559,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	case "/recover":
 		return a.recoverAccount(w, r, p, browser, token)
 	case "/identify":
-		name, err := model.NormalizeUsername(f("username"))
+		name, _, err := identity.NormalizeLoginIdentifier(f("username"))
 		if err != nil {
 			return identity.ErrInvalidInput
 		}
@@ -672,6 +681,45 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err != nil {
 			return err
 		}
+	case "/forgot", "/forgot/send":
+		if a.send == nil {
+			http.NotFound(w, r)
+			return nil
+		}
+		p.Screen = "forgot"
+		p.Email = strings.TrimSpace(f("email"))
+		key := a.mac("password-reset", browser)
+		if path == "/forgot/send" {
+			addr, _, err := model.NormalizeEmail(p.Email)
+			if err != nil {
+				return identity.ErrInvalidInput
+			}
+			req, err := identity.RequestPasswordReset(ctx, a.st, key, identity.DefaultBudgetLimits(), addr, source, now)
+			if err != nil {
+				return err
+			}
+			body := "GinkgoID 密码重置验证码为 " + req.Code + "，有效期 10 分钟。如非本人操作请忽略。"
+			if req.Placeholder {
+				body = "该邮箱未关联可自助重置密码的账号。如非本人操作请忽略。"
+			}
+			if err := a.send(ctx, mailer.Message{To: addr, Subject: "GinkgoID 密码重置验证", Body: body}); err != nil {
+				return err
+			}
+			put(w, resetCookie, req.Challenge, 600)
+			p.Screen = "forgot-confirm"
+			return nil
+		}
+		p.Screen = "forgot-confirm"
+		if f("password") != f("repeat") {
+			return identity.ErrInvalidInput
+		}
+		if err := identity.ConfirmPasswordReset(ctx, a.st, a.h, key, read(r, resetCookie), p.Email, f("code"), f("password"), now); err != nil {
+			return err
+		}
+		p.Screen = ""
+		put(w, resetCookie, "", -1)
+		redirect(w, r, "/login")
+		return nil
 	case "/register", "/register/send":
 		if !p.Registration {
 			http.NotFound(w, r)

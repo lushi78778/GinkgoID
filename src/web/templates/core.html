@@ -32,7 +32,7 @@
 <header class="space-y-2"><img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72"><h1 class="page-title">登录 GinkgoID</h1></header>
 <form action="/identify" method="post" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF "/identify"}}">
-<label class="field"><span class="sr-only">用户名</span><input name="username" placeholder="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label>
+<label class="field"><span class="sr-only">用户名或邮箱</span><input name="username" placeholder="用户名或邮箱" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="254" required></label>
 <button type="submit" class="btn btn-primary">下一步</button></form>
 <div class="other-login">
 <p class="divider">或</p>
@@ -42,7 +42,7 @@
 <form method="post" action="/auth/{{$name}}/login/start"><input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/login/start" $name)}}"><button class="btn btn-secondary" type="submit">使用 {{$name}} 登录</button></form>{{end}}
 </div>{{end}}
 </div>
-<p class="muted text-center">{{if .Registration}}<a class="link" href="/register">注册新账号</a> · {{end}}<a class="link" href="/closure">核对或撤销注销</a></p>
+<p class="muted text-center">{{if .Registration}}<a class="link" href="/register">注册新账号</a> · {{end}}{{if .CanChangeEmail}}<a class="link" href="/forgot">忘记密码</a> · {{end}}<a class="link" href="/closure">核对或撤销注销</a></p>
 {{else if eq .Screen "upstream"}}
 <h1 class="page-title">前往 {{.Provider}}</h1>
 <p>请核对即将授权的账号。授权后还需返回本站确认。</p><a class="btn btn-primary" rel="noreferrer noopener" href="{{.Next}}">继续授权</a>
@@ -162,6 +162,21 @@
 <form method="post" action="/activate" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/activate"}}"><input type="hidden" name="packet" value="{{.Enroll.Packet}}" data-sensitive>
 {{template "otp"}}<label class="field">任意一枚已保存的恢复码<input name="saved" autocomplete="off" required></label>
 <button type="submit" class="btn btn-primary">确认启用动态验证码</button></form>
+{{else if eq .Screen "forgot"}}
+<h1 class="page-title">重置密码</h1>
+<p class="muted">请输入账号绑定的邮箱。重置后所有设备都需要使用新密码重新登录。</p>
+<form method="post" action="/forgot/send" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/forgot/send"}}">
+<label class="field">邮箱<input name="email" type="email" value="{{.Email}}" autocomplete="email" required></label>
+<button type="submit" class="btn btn-primary">发送重置验证码</button></form>
+{{else if eq .Screen "forgot-confirm"}}
+<h1 class="page-title">输入验证码并设置新密码</h1><p>{{.Email}} · <a class="link" href="/forgot">重新发送或更换邮箱</a></p>
+<form method="post" action="/forgot" class="space-y-4">
+<input type="hidden" name="csrf" value="{{call .CSRF "/forgot"}}"><input type="hidden" name="email" value="{{.Email}}">
+<label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>
+<label class="field">新密码（至少 12 个字符）<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<label class="field">再次输入新密码<input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label>
+<button type="submit" class="btn btn-primary">确认重置密码</button></form>
 {{else if eq .Screen "register"}}
 <h1 class="page-title">注册账号</h1>
 <form method="post" action="/register/send" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/register/send"}}">

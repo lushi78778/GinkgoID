@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
@@ -39,12 +38,12 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 	if _, ok := decodeToken32(browser); !ok || strings.TrimSpace(source) == "" {
 		return LoginResult{}, ErrInvalidInput
 	}
-	name, err := model.NormalizeUsername(raw)
+	identifier, isEmail, err := NormalizeLoginIdentifier(raw)
 	if err != nil {
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	var id, version int64
-	var encoded string
+	var encoded, budgetKey string
 	var accountLimit *BudgetExceededError
 	err = st.RetryTx(ctx, func(tx *storage.Store) error {
 		accountLimit = nil
@@ -52,9 +51,15 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 			return err
 		}
 		var shared bool
-		err := tx.QueryRow(ctx, `SELECT u.id,u.security_version,p.encoded_hash,COALESCE((`+sharedLoginPolicy+`),0)
+		if isEmail {
+			err = tx.QueryRow(ctx, `SELECT u.id,u.security_version,u.username_key,p.encoded_hash,COALESCE((`+sharedLoginPolicy+`),0)
+ FROM user_emails e JOIN users u ON u.id=e.user_id JOIN user_passwords p ON p.user_id=u.id LEFT JOIN account_policies a ON a.user_id=u.id
+ WHERE e.address_key=?`, identifier).Scan(&id, &version, &budgetKey, &encoded, &shared)
+		} else {
+			err = tx.QueryRow(ctx, `SELECT u.id,u.security_version,u.username_key,p.encoded_hash,COALESCE((`+sharedLoginPolicy+`),0)
  FROM users u JOIN user_passwords p ON p.user_id=u.id LEFT JOIN account_policies a ON a.user_id=u.id
- WHERE u.username_key=?`, name).Scan(&id, &version, &encoded, &shared)
+ WHERE u.username_key=?`, identifier).Scan(&id, &version, &budgetKey, &encoded, &shared)
+		}
 		if err != nil && !storage.IsNoRows(err) {
 			return storage.Classify(err)
 		}
@@ -62,7 +67,10 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		if shared {
 			return nil
 		}
-		err = reserveBudget(ctx, tx, "password-account", digestKey(name), 10, 900, now)
+		if budgetKey == "" {
+			budgetKey = identifier
+		}
+		err = reserveBudget(ctx, tx, "password-account", digestKey(budgetKey), 10, 900, now)
 		// 账号拒绝是业务结果。提交已用的来源额度，再向请求返回限流。
 		if errors.As(err, &accountLimit) {
 			return nil
@@ -90,10 +98,16 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 			return err
 		}
 		var required, admin, shared bool
-		err := tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
+		if isEmail {
+			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
+ FROM users u JOIN account_policies a ON a.user_id=u.id JOIN user_emails e ON e.user_id=u.id
+ WHERE u.id=? AND u.status='active' AND u.security_version=? AND e.address_key=? AND a.client_mode='all'`, id, version, identifier).Scan(&required, &admin, &shared)
+		} else {
+			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
  FROM users u JOIN account_policies a ON a.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
  WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?
- AND ((a.client_mode='all' AND e.user_id IS NOT NULL) OR (`+sharedLoginPolicy+`))`, id, version, name).Scan(&required, &admin, &shared)
+ AND ((a.client_mode='all' AND e.user_id IS NOT NULL) OR (`+sharedLoginPolicy+`))`, id, version, identifier).Scan(&required, &admin, &shared)
+		}
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}

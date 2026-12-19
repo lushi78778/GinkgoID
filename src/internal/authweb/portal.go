@@ -254,7 +254,7 @@ func (a *handler) logout(w http.ResponseWriter, r *http.Request, browser string)
 	if err := identity.LogoutBrowser(r.Context(), a.st, browser); err != nil {
 		return err
 	}
-	for _, name := range []string{browserCookie, sessionCookie, signupCookie, setupCookie, emailCookie, stateCookie, flowCookie, flowOP, resumeOP} {
+	for _, name := range []string{browserCookie, sessionCookie, signupCookie, resetCookie, setupCookie, emailCookie, stateCookie, flowCookie, flowOP, resumeOP} {
 		put(w, name, "", -1)
 	}
 	return nil
