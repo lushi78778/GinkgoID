@@ -423,9 +423,10 @@ func TestExternalBrowser(t *testing.T) {
 		authorize := func(mode, html string) string {
 			t.Helper()
 			base := "/auth/github/" + mode
-			page := post(html, base+"/start", url.Values{}, 200).Body.String()
-			m := regexp.MustCompile("state=([A-Za-z0-9_-]{43})").FindStringSubmatch(page)
-			if m == nil || strings.Contains(page, "demo-secret") {
+			resp := post(html, base+"/start", url.Values{}, 303)
+			loc := resp.Header().Get("Location")
+			m := regexp.MustCompile("state=([A-Za-z0-9_-]{43})").FindStringSubmatch(loc)
+			if m == nil || strings.Contains(loc, "demo-secret") {
 				t.Fatal("授权链接错误")
 			}
 			cb := "/auth/github/callback?code=mock&state=" + m[1]
@@ -434,6 +435,9 @@ func TestExternalBrowser(t *testing.T) {
 			get(cb+"&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth", 303)
 			get(cb, 400)
 			get("/auth/github/other/confirm", 400)
+			if mode == "login" {
+				return ""
+			}
 			return get(base+"/confirm", 200)
 		}
 		signup := authorize("signup", get("/register", 200))
@@ -447,8 +451,7 @@ func TestExternalBrowser(t *testing.T) {
 		v.Set("terms", "on")
 		v.Set("privacy", "on")
 		post(confirm, "/auth/github/signup/confirm", v, 303)
-		login := authorize("login", get("/login", 200))
-		post(login, "/auth/github/login/confirm", url.Values{}, 303)
+		authorize("login", get("/login", 200))
 		account := get("/account", 200)
 		post(account, "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 400)
 		post(account, "/logout", url.Values{}, 303)

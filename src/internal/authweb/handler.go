@@ -295,6 +295,8 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.Message = "请检查用户名、密码和必填项。"
 		case errors.Is(err, identity.ErrInvalidCode):
 			p.Message = "验证码无效或已过期。"
+		case errors.Is(err, identity.ErrExternalUnbound):
+			p.Message = "该第三方账号尚未关联本站账号，请先使用此平台注册，或登录已有账号后再绑定。"
 		case errors.Is(err, identity.ErrNotFound), errors.Is(err, identity.ErrInvalidToken), errors.Is(err, identity.ErrInvalidCredentials), errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrEmailTaken):
 			p.Message = "验证未通过，请检查输入或重新登录。"
 		default:

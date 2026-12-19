@@ -172,7 +172,7 @@ func TestExternalIdentity(t *testing.T) {
 				if _, err := e.Confirm(ctx, login, pending, ""); !errors.Is(err, ErrInvalidCredentials) {
 					t.Fatal(err)
 				}
-				if _, err := e.Callback(ctx, login, begin(login), "code"); !errors.Is(err, ErrInvalidCredentials) {
+				if _, err := e.Callback(ctx, login, begin(login), "code"); !errors.Is(err, ErrExternalUnbound) {
 					t.Fatal("未绑定身份不能登录", err)
 				}
 				state = begin(login)

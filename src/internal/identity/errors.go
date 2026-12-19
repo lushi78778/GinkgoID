@@ -27,6 +27,8 @@ var (
 	ErrPolicyInvalid = errors.New("账号策略无效")
 	// ErrInvalidCredentials 表示当前密码或凭据校验失败。
 	ErrInvalidCredentials = errors.New("凭据无效")
+	// ErrExternalUnbound 表示第三方账号尚未关联任何本站账号。
+	ErrExternalUnbound = errors.New("第三方账号尚未关联本站账号")
 	// ErrHasherBusy 表示密码计算并发许可已满，调用方应稍后重试。
 	ErrHasherBusy = errors.New("密码计算并发已满，请稍后重试")
 )

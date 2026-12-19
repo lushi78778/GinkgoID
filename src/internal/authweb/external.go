@@ -87,7 +87,17 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 			handle, err = v.client.Callback(r.Context(), in, state, code)
 		}
 		if err != nil {
+			clearExternal(w)
 			return err
+		}
+		if mode == "login" {
+			result, err := v.client.Confirm(r.Context(), identity.ExternalContext{Browser: browser}, handle, "")
+			clearExternal(w)
+			if err != nil {
+				return err
+			}
+			finishLogin(w, r, result, time.Now().Unix())
+			return nil
 		}
 		put(w, stateCookie, a.intent(browser, token, name, mode, "confirm:"+handle), 600)
 		put(w, flowCookie, handle, 600)
@@ -175,7 +185,8 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		}
 		put(w, stateCookie, a.intent(browser, token, name, mode, u.Query().Get("state")), 600)
 		put(w, flowCookie, "", -1)
-		p.Screen, p.Next = "upstream", next
+		allowCallback(w, next)
+		redirect(w, r, next)
 		return nil
 	}
 	if handle == "" {

@@ -186,7 +186,7 @@ func (e *External) Callback(ctx context.Context, in ExternalContext, state, code
 	} else {
 		err := e.st.QueryRow(ctx, `SELECT u.id,u.security_version FROM external_links l JOIN users u ON u.id=l.user_id WHERE l.provider=? AND l.upstream_id=? AND u.status='active'`, e.provider, x.ID).Scan(&id, &version)
 		if storage.IsNoRows(err) {
-			return "", ErrInvalidCredentials
+			return "", ErrExternalUnbound
 		}
 		if err != nil {
 			return "", storage.Classify(err)
