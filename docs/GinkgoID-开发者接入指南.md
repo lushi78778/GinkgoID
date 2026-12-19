@@ -1,18 +1,20 @@
-# GinkgoID 2.0 开发者接入指南
+# GinkgoID 开发者接入指南
 
-GinkgoID 是 OpenID Connect 身份提供方（OP）。接入方（RP）负责保管客户端凭据、验证身份结果和管理本站会话。本文用 `https://id.example.org` 代表 OP、`https://app.example.org` 代表 RP，接入时换成实际域名。部署 OP 或初始化管理员请看[根目录 README](https://github.com/lushi78778/GinkgoID#first-admin)。使用 1.x 的实例请查阅[该版本的接入指南](https://github.com/lushi78778/GinkgoID/blob/v1.5.0-alpha.1/docs/GinkgoID-开发者接入指南.md)。
+GinkgoID 是基于 OpenID Connect 的统一身份认证提供方（OP）。本文用 `https://id.example.org` 代表 OP、`https://app.example.org` 代表接入网站（RP），实际接入时请替换为真实域名。部署 OP 或初始化管理员请参见[根目录 README](https://github.com/lushi78778/GinkgoID#first-admin)；1.x 历史版本请参考[旧版接入指南](https://github.com/lushi78778/GinkgoID/blob/v1.5.0-alpha.1/docs/GinkgoID-开发者接入指南.md)。
 
-## 1. 选定客户端和账号标识
+**接入边界与免责说明：** GinkgoID 按现状免费提供标准 OIDC 认证能力，**不向任何 RP 提供可用性、SLA、兼容性或专属技术支持承诺**。RP 运营者须独立承担自身站点内容、本地会话、客户端密钥保管、用户隐私告知及合规义务；如出现异常流量、凭据泄露、资料不实或违规情形，OP 有权随时限流、暂停或撤销 RP 接入而不承担赔偿责任。OP 核心数据默认存储于中国大陆境内，若 RP 部署于境外或经由境外网络接入，RP 应自行评估跨境网络连通性并独立履行相应的跨境合规义务。
 
-- RP 需要能保管密钥的后端。2.0 支持机密客户端、授权码、S256 PKCE 和 `client_secret_basic`。SPA 或移动端可通过自己的后端接入，由后端管理客户端凭据和本站会话。
-- 用 `(iss, sub)` 关联本站用户，按原样保存两个字符串。2.0 的 `sub` 是不透明标识，用户名可以修改。1.x 的客户端需要重新登记，旧 RP 用户应走本站已验证的账号关联流程。
-- 首次联调使用 `openid`。需要显示用户名时请求 `openid profile`，从 UserInfo 读取 `preferred_username`。邮箱由 OP 管理，RP 如需联系邮箱应按本站用途另行采集和验证。
-- 需要脱离在线 OP 会话继续授权时才申请离线刷新。需要由本站后端查询 Access Token 状态时才申请内省。两种能力分别审批。
+## 1. 客户端模型与账号标识
+
+- **仅支持机密客户端：** GinkgoID 支持授权码模式（Authorization Code）、强制 `S256` PKCE 与 `client_secret_basic` 认证。RP 必须具备可安全保管 `client_secret` 的后端；SPA 或移动端应通过自有后端完成换码并管理本站会话。
+- **按 `(iss, sub)` 关联用户：** 按原样联合保存 `iss` 与 `sub`。`sub` 为不透明稳定标识，用户名可能变更，不得以用户名作为唯一主键。
+- **最小化权限范围：** 首次联调建议使用 `openid`。需展示用户名时请求 `openid profile`，并从 UserInfo 读取 `preferred_username`。个人邮箱与第三方绑定信息仅限 OP 站内使用，**不向 RP 提供**；RP 如需联系邮箱应按自身业务另行采集与验证。
+- **高级能力单独审批：** 需脱离 OP 在线会话继续访问时申请离线刷新（`offline_access`，仅对个人非受限账号开放）；需由 RP 后端实时校验 Access Token 状态时申请内省（Introspection）。两种能力须在接入申请中分别审批。
 
 ## 2. 申请、审核与领取密钥
 
-1. 用已验证邮箱的申请人账户登录，打开 `/developer`。单管理员站点用独立普通账号持有应用，由管理员审批。应用所有者和审核人必须是不同账号。申请前建议为应用所有者登记动态码，领取或轮换密钥时需要五分钟内的强认证。
-2. 保存申请草稿。填写应用名称、精确域名、隐私链接、登录回调和退出回调。三条链接均使用 HTTPS，主机须与登记域名一致，不含端口、用户信息或片段。回调按完整字符串匹配，尾斜杠和固定查询参数都参与匹配。避免在登记链接里使用 `code`、`state`、`iss`、`error` 等协议参数。
+1. 使用已完成邮箱验证的个人账号登录 OP，进入 `/developer` 提交申请（单管理员站点亦可直接由管理员提交并在 `/admin/apps` 审批）。领取或轮换密钥等敏感操作需在 5 分钟内完成近期强认证（可通过 `/reauth` 用密码或通行密钥刷新认证窗口；动态验证码为可选项）。
+2. 保存申请草稿并填写应用名称、精确域名、隐私链接、登录回调与退出回调。三条链接均须使用 HTTPS，主机与登记域名完全一致，不含端口、用户信息或片段。回调按完整字符串精确匹配（含尾斜杠与固定查询参数），请勿在登记链接中预置 `code`、`state`、`iss`、`error` 等协议参数。
 
    | 字段 | 示例 |
    | --- | --- |
@@ -22,14 +24,14 @@ GinkgoID 是 OpenID Connect 身份提供方（OP）。接入方（RP）负责保
    | 登录回调 | `https://app.example.org/callback` |
    | 退出回调 | `https://app.example.org/signed-out` |
 
-3. 提交后，在 DNS 添加页面给出的 TXT 记录，例如名称 `_ginkgoid.app.example.org`，值为 `ginkgoid=<页面给出的证明>`。可用 `dig +short TXT _ginkgoid.app.example.org` 核对解析。证明有效期 24 小时，修改申请并重新提交后按页面更新 TXT。点击「验证并送审」后等待人工审核。
-4. 管理员打开 `/admin/apps` 核对资料并批准。审核、客户端管理操作要求近期强认证，管理员审核窗口为五分钟。退回时填写原因，申请人可根据意见修改后重新提交、验证并送审。
-5. 申请人在 `/developer` 点击「领取密钥」。列表中的应用编号就是 Client ID，Client Secret 只显示一次。将它写入 RP 私有配置或密钥管理系统。领取后客户端显示「已启用」。
-6. 变更回调后重新走一次登录及退出验收，换域名需重新申请。轮换密钥前准备好同步 RP 配置，原密钥和旧授权将失效。
+3. 提交草稿后，按页面提示在对应域名添加 DNS TXT 记录（例如 `_ginkgoid.app.example.org`，值为 `ginkgoid=<页面给出的证明>`），可用 `dig +short TXT _ginkgoid.app.example.org` 核对生效。证明有效期 24 小时，修改草稿重提后须同步更新 TXT。确认解析后点击「验证并送审」。
+4. 管理员在 `/admin/apps` 核对资料并完成近期强认证后批准或退回。审批仅核验基本接入条件，不构成 OP 对该 RP 的信用或合规背书。
+5. 批准后，申请人在 `/developer` 点击「领取密钥」。应用编号即为 `client_id`，`client_secret` 仅展示一次，须立即写入 RP 私有密钥配置。领取后应用状态变为「已启用」。
+6. 变更回调后须重新完成登录与退出验收；更换域名需重新提交申请。常规密钥轮换保留既有用户授权；如怀疑密钥泄露，须选择「轮换密钥并撤销授权」以立即使旧密钥与既有授权同步失效。
 
-## 3. 服务发现和验签公钥
+## 3. 服务发现与验签公钥
 
-RP 在可信配置中固定 HTTPS issuer，从 Discovery 发现各端点。校验返回的 `issuer` 与配置逐字符一致。连接使用正常的 TLS 校验，Discovery 地址和端点取自可信配置及通过校验的元数据。
+RP 应在受信任配置中固定 HTTPS `issuer`，通过 Discovery 端点获取元数据并严格校验返回的 `issuer` 与配置逐字符一致。所有后端请求均须执行标准 TLS 证书校验。
 
 | 字段 | 地址示例 | 调用方式 |
 | --- | --- | --- |
@@ -42,7 +44,7 @@ RP 在可信配置中固定 HTTPS issuer，从 Discovery 发现各端点。校�
 | `introspection_endpoint` | <https://id.example.org/introspect> | 获准 RP 后端 POST，Basic 认证 |
 | `end_session_endpoint` | <https://id.example.org/end-session> | 浏览器 GET，用户确认退出 |
 
-v2.0.0 的 Discovery 与 JWKS 缓存 300 秒。按 `kid` 取可信公钥验签，遇到未知 `kid` 时可受控刷新一次，仍找不到公钥或校验失败则终止登录。签名轮换期间 JWKS 可同时发布新旧公钥。
+Discovery 与 JWKS 响应缓存 300 秒。验签时按 `kid` 匹配可信公钥，遇未知 `kid` 可受控刷新一次；仍未匹配或验签失败必须中止登录。密钥轮换过渡期内 JWKS 可同时发布新旧公钥。
 
 ## 4. 发起授权与处理回调
 
@@ -66,27 +68,27 @@ sequenceDiagram
     R-->>B: 写入本站会话 Cookie，303 至站内页面
 ```
 
-1. 每次登录独立生成 `state`、`nonce` 和 verifier，例如分别取 32 字节安全随机数，用无填充 Base64URL 编码。按 `state` 保存待办并绑定浏览器、可信 issuer、预期回调和过期时间。站内返回地址只接受允许的路径。
-2. 由浏览器顶层打开授权端点，参数如下。
+1. 每次登录请求均须独立生成高熵随机数 `state`、`nonce` 与 PKCE `code_verifier`（建议各 32 字节安全随机数，无填充 Base64URL 编码），按 `state` 绑定当前浏览器会话、预期 `issuer`、回调地址与过期时间，并限制站内回跳路径仅允许站内白名单地址。
+2. 由浏览器顶层导航至 `authorization_endpoint`，携带以下查询参数：
 
    | 参数 | 取值 |
    | --- | --- |
    | `response_type` | `code` |
-   | `client_id`、`redirect_uri` | 已启用应用的编号和精确登记的登录回调 |
-   | `scope` | 空格分隔，必含 `openid`，可带 `profile` 或获批的 `offline_access` |
-   | `state`、`nonce` | 本次随机值，分别不超过 512 与 256 字节 |
-   | `code_challenge`、`code_challenge_method` | `BASE64URL-NOPAD(SHA256(verifier))` 和 `S256` |
+   | `client_id`、`redirect_uri` | 已启用应用的 `client_id` 与精确登记的登录回调 |
+   | `scope` | 空格分隔，必含 `openid`，可选 `profile` 或获批的 `offline_access` |
+   | `state`、`nonce` | 本次随机值，长度上限分别为 512 与 256 字节 |
+   | `code_challenge`、`code_challenge_method` | `BASE64URL-NOPAD(SHA256(verifier))` 与 `S256` |
    | `prompt` | 可省略，或取 `login`、`consent`、`login consent`、`none` |
-   | `max_age` | 可省略，允许距认证的最大秒数，`0` 要求重新认证 |
+   | `max_age` | 可省略，允许距上次认证的最大秒数，`0` 要求重新认证 |
 
-   2.0 以查询参数回调。发起时省略 `response_mode`、`display` 等未实现字段。首次在线授权需用户确认。会话有效且已有同意覆盖该客户端的新请求时，普通授权或 `prompt=none` 可直接获得一枚新码。没有有效登录态返回 `login_required`，同意缺失或范围扩大返回 `consent_required`，不允许访问该客户端返回 `access_denied`。RP 收到前两种错误后可由用户发起交互登录。显式 `prompt=consent` 或申请离线刷新时仍需用户确认。
+   OP 以查询参数返回回调，请省略 `response_mode`、`display` 等未实现参数。首次在线授权需用户确认；若会话有效且既有在线同意已覆盖本次请求范围，普通授权或 `prompt=none` 可直接静默签发授权码。无有效会话返回 `login_required`，同意缺失或范围扩大返回 `consent_required`，账号受限或无权访问返回 `access_denied`。显式 `prompt=consent` 或请求 `offline_access` 时始终需要用户确认。
 
-3. 回调返回 `code` 与 `state`，或 `error` 与 `state`。拒绝重复参数、缺少或不匹配的 `state`、同时出现 `code` 与 `error` 的响应。原子消费待办后才允许向该流程预先确定的 OP 换码。Discovery 若声明 `authorization_response_iss_parameter_supported=true`，授权成功和错误回调都带 `iss`，RP 必须要求它出现且逐字符匹配预期 issuer。GinkgoID 从 v2.0.1 起声明此能力。在接入多家 OP 时，若某家不提供回调 `iss`，应为各签发方分别登记回调。ID Token 里的 `iss` 始终要验。
-4. 回调处理完毕用 303 跳转到干净的站内地址。过期或失败重新发起授权。未知客户端或回调不匹配时，OP 就地拒绝请求。
+3. 回调返回 `code`、`state`、`iss`（或 `error`、`state`、`iss`）。RP 须拒绝重复参数、缺失或不匹配的 `state`、同时出现 `code` 与 `error` 的响应，并在原子消费待办状态后才向预期 OP 换码。OP 已声明 `authorization_response_iss_parameter_supported=true`（RFC 9207），所有成功与错误回调均携带 `iss`，RP 必须校验回调 `iss` 及 ID Token 中的 `iss` 与预期完全一致。
+4. 处理完毕后使用 303 重定向至干净的站内页面；未知客户端或回调不匹配时 OP 将就地拒绝请求。
 
 ## 5. 换码、验签与本站会话
 
-授权码有效期 60 秒。RP 后端以 `application/x-www-form-urlencoded` POST 到 Token Endpoint，请求 URL 不带查询参数。用标准 OAuth 库将 Client ID 与 Client Secret 做表单编码后组成 HTTP Basic 认证。凭据通过认证头传入。
+授权码有效期 60 秒且仅限使用一次。RP 后端以 `application/x-www-form-urlencoded` POST 至 `token_endpoint`（URL 不带查询参数），使用标准 OAuth 库通过 HTTP Basic 头提交表单编码后的 `client_id` 与 `client_secret`：
 
 ```http
 POST /token HTTP/1.1
@@ -97,31 +99,29 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<授权码>&redirect_uri=<表单编码后的原回调>&code_verifier=<原verifier>
 ```
 
-成功返回 `id_token`、`access_token`、`token_type`、`expires_in` 和 `scope`。用户同意相应离线授权时还返回 `refresh_token`。在 v2.0.0 中，ID Token 有效期为 5 分钟，Access Token 是最长有效 10 分钟的不透明凭据。
+成功响应返回 `id_token`（有效期 5 分钟）、`access_token`（最长有效 10 分钟的不透明凭据）、`token_type`、`expires_in` 与 `scope`；获批并经用户同意 `offline_access` 时额外返回 `refresh_token`。
 
-1. 用标准 OIDC 库验证 RS256 签名，核对 `iss`、`aud`、`exp`、`iat` 与原 `nonce`。请求携带 `max_age` 时核对 `auth_time`。
-2. 按需请求 `/userinfo`。使用一个 `Authorization: Bearer <access_token>` 头，URL 不带查询参数。校验返回 `sub` 与 ID Token 一致。获准 `profile` 时还可取得 `preferred_username`。
-3. 按 `(iss, sub)` 映射本站账号，建立 RP 自己的安全会话。登录成功之后能访问哪些资源由 RP 决定。日志可记录路径、状态与关联编号，隐藏认证头、Cookie、授权查询串、表单及返回令牌。
-4. 授权码仅使用一次。检测到有效重放时，OP 会撤销对应授权。网络超时且结果未知时，重新发起登录，避免重复兑换旧码。
+1. 使用标准 OIDC 库验证 ID Token 的 RS256 签名，核对 `iss`、`aud`、`exp`、`iat` 与原 `nonce`；请求携带 `max_age` 时同时校验 `auth_time`。
+2. 按需携带 `Authorization: Bearer <access_token>` 调用 `/userinfo`（URL 不带查询参数），核对返回 `sub` 与 ID Token 一致，获准 `profile` 时可读取 `preferred_username`。
+3. 按 `(iss, sub)` 映射本站用户并建立 RP 自己的安全会话。RP 日志中禁止记录认证头、Cookie、授权查询串、表单体或任何令牌明文。
+4. 授权码重放会触发 OP 撤销对应授权族。若换码请求因网络超时导致结果未知，应直接引导用户重新发起登录，切勿盲目重试兑换旧码。
 
-## 6. 刷新、撤销和内省
+## 6. 刷新、撤销、内省与修订
 
 | 功能 | 调用与生命周期 |
 | --- | --- |
-| 刷新 | 客户端获准离线刷新，用户同意 `offline_access` 后才有 Refresh Token。用 Basic 认证 POST `grant_type=refresh_token` 和 `refresh_token`。刷新沿用原权限，请求省略 `scope`。响应不包含 ID Token。 |
-| 轮换 | 每次刷新都轮换 Refresh Token。每枚最长 30 天，授权族最长 90 天。客户端串行刷新并原子保存后继令牌。旧令牌重用会撤销整族。 |
-| 撤销 | 用 Basic 认证 POST `token` 和可选 `token_type_hint` 到 `/revoke`。撤销本人授权族中的有效令牌将使该授权族失效。HTTP 200 也可能表示令牌未知或已失效。 |
-| 内省 | 通过审批的 RP 用 Basic 认证 POST `token` 和可选 `token_type_hint` 到 `/introspect`，只查询自己的 Access Token。无效或其他客户端的令牌返回 `active: false`。 |
+| 刷新 | 获准离线刷新且用户同意 `offline_access` 后，使用 Basic 认证 POST `grant_type=refresh_token` 与 `refresh_token`（省略 `scope`）；响应不包含 ID Token。 |
+| 轮换 | 每次刷新均轮换 Refresh Token，单枚最长 30 天，整族最长 90 天。RP 须串行刷新并原子持久化新令牌；旧令牌重用将导致整族被撤销。 |
+| 撤销 | 使用 Basic 认证 POST `token`（及可选 `token_type_hint`）至 `/revoke`。撤销所属授权族中的有效令牌将使整族失效；对未知或已失效令牌亦可能返回 HTTP 200。 |
+| 内省 | 获批 RP 使用 Basic 认证 POST `token`（及可选 `token_type_hint`）至 `/introspect`，仅可查询本客户端签发的 Access Token；无效或他方令牌返回 `active: false`。 |
 
-离线授权可在 OP 浏览器会话自然到期后继续使用。账号处置、主动退出、同意撤回或客户端变更可能使 OP 凭据失效。RP 根据本站使用场景设置会话时限，并用 UserInfo 或内省复核访问。
+离线授权在 OP 浏览器会话到期后仍可继续使用，但账号处置、主动退出、同意撤回、密码重置或客户端风控均可能令 OP 凭据提前失效。RP 应自行设置合理的本地会话期限，并在收到 `invalid_token` 或 `invalid_grant` 时立即清理失效凭据、引导用户重新授权。
 
-隐私说明涉及处理目的、范围等实质变化时，在应用管理中发布授权说明修订。同一个隐私链接也可以发布新修订。发布后，此应用旧的授权码和令牌失效，用户需要重新确认。站点推进全站授权修订时，同样的规则适用于所有应用。说明文字改动可以沿用当前授权修订。收到 `invalid_token` 或 `invalid_grant` 时结束失效凭据的使用，由用户重新发起授权。已经签发的 ID Token 在 RP 侧由 RP 按有效期和自己的会话规则处理。
-
-常规密钥轮换保留用户授予的权限。怀疑密钥泄露时选择「轮换密钥并撤销授权」，在同一次操作中替换应用密钥并结束旧授权。通过 UserInfo 或内省复核的 RP 会观察到旧访问令牌失效。
+当 RP 隐私说明发生实质性变化（如处理目的或信息范围扩大）时，RP 须在应用管理中发布新的授权说明修订（即使隐私链接地址不变），发布后旧授权码与令牌将失效并要求用户重新确认；OP 推进全站授权修订时同理。常规密钥轮换保留既有用户授权；怀疑密钥泄露时请选择「轮换密钥并撤销授权」，在替换密钥的同时立即撤销全部旧授权。
 
 ## 7. 从 RP 退出
 
-仅退出本站时，RP 直接结束自己的会话。同时退出 OP 时，先保留完成退出跳转需要的短期材料，再销毁本站会话。浏览器导航到 Discovery 的 `end_session_endpoint`，带上当前 OP 浏览器会话中尚未过期的 `id_token_hint`。需要回到本站时，还要提供逐字符匹配的 `post_logout_redirect_uri`，并生成和核对一次性退出 `state`。
+若仅退出 RP 本站，直接销毁本站会话即可。若需联动退出 OP，先暂存跳转所需短期参数，销毁本站会话后将浏览器导航至 Discovery 的 `end_session_endpoint`，携带当前 OP 会话尚未过期的 `id_token_hint`；需返回本站时同时提供逐字符匹配的 `post_logout_redirect_uri` 与一次性退出 `state`。
 
 ```mermaid
 sequenceDiagram
@@ -138,37 +138,35 @@ sequenceDiagram
     B->>R: 核对退出 state，展示已退出页面
 ```
 
-OP 确认后结束当前浏览器相关会话及授权。其他浏览器的 OP 会话和其他 RP 的本地 Cookie 由各方各自管理。提示过期、无有效 OP 会话或用户取消时，RP 保持本站已退出状态，可引导用户到 OP 手动退出。
+用户在 OP 确认后，仅结束当前浏览器配置的 OP 会话及派生凭据；其他设备的 OP 会话及其他 RP 的本地会话不受影响。若 `id_token_hint` 过期、无有效 OP 会话或用户取消退出，RP 应保持本站已退出状态。
 
-## 8. 上线验收
+## 8. 联调验收与常见排障
 
-| 现象 | 优先检查 |
+| 现象 | 优先排查项 |
 | --- | --- |
-| Discovery 或验签失败 | issuer、HTTPS 证书、签名算法和 `kid`，确认实例已启用 OIDC。 |
-| 草稿无法送审 | 精确域名、TXT 名称、解析传播、证明期限和最新草稿版本。 |
-| 审核或领取失败 | 会话角色、应用所有者和审核者是否为不同账号，是否需要重做近期强认证。 |
-| 授权请求 400 | 应用状态、回调逐字符比对、S256 参数、未知字段或重复参数。 |
-| `invalid_client` | Client ID 和密钥是否来自同一环境，Basic 头是否正确，轮换后 RP 是否重载了配置。 |
-| `invalid_grant` | 授权码是否消费或过期、verifier 和回调是否匹配、刷新是否重用或已撤销。 |
-| 429 或 503 | 显示可恢复提示并遵循 `Retry-After`。换码和刷新提交结果未知时要避免盲目重放。 |
+| Discovery 或验签失败 | `issuer` 是否逐字符一致、HTTPS 证书链、RS256 算法、`kid` 缓存及实例是否已启用 OIDC。 |
+| 草稿无法送审 | 精确域名、TXT 记录名与值、DNS 生效传播、24 小时证明有效期及是否为最新草稿版本。 |
+| 审核或领密失败 | 账号权限角色，以及是否需要通过 `/reauth` 刷新 5 分钟强认证窗口。 |
+| 授权请求返回 400 | 应用是否处于已启用状态、回调地址逐字符匹配、PKCE `S256` 参数、重复或未支持参数。 |
+| `invalid_client` | `client_id` 与 `client_secret` 是否匹配当前环境、Basic 编码是否正确、密钥轮换后 RP 是否已重载配置。 |
+| `invalid_grant` | 授权码是否已消费或超时、`code_verifier` / `redirect_uri` 是否一致、Refresh Token 是否重用或已被撤销。 |
+| 429 或 503 | OP 内置入口限流或上游/网络波动所致；请展示可恢复提示并遵循 `Retry-After`，切勿在结果未知时盲目重放换码或刷新。 |
 
-用真实浏览器检查首次同意、同范围静默续接、撤回及扩权后重新同意、拒绝、回调和退出。再验证错误 PKCE、回调重放、撤销后 UserInfo、应用暂停与签名轮换。获准刷新或内省的应用还需验收对应生命周期。保留版本与不含凭据的结果。
+上线前请使用真实浏览器逐项验证：首次同意、同范围静默续接（`prompt=none`）、扩权与撤回后重新同意、拒绝授权、错误 PKCE 拒绝、回调重放拒绝、撤销后 UserInfo 失效、应用暂停及退出联动。获批离线刷新或内省的应用须补充验证对应生命周期。
 
-## 9. 现有 Demo RP 迁移
+## 9. Demo RP 与站点自有应用
 
-[Demo 站点](https://demo.sso.xray.top/) 独立于 OP 部署。[线上 Discovery](https://sso.xray.top/.well-known/openid-configuration) 可核对当前 OP 公布的能力。为此 RP 重新登记时，域名为 `demo.sso.xray.top`，登录回调为 `https://demo.sso.xray.top/callback`，建议从 `openid profile` 开始。隐私链接须指向 RP 实际生效的隐私说明。这个 Demo 的公开数据处理说明在 `https://demo.sso.xray.top/terms`，可核对内容后用于申请。若以首页作为退出返回地址，登记 `https://demo.sso.xray.top/` 并在 RP 的退出实现中使用同一个地址。
+[Demo 站点](https://demo.sso.xray.top/) 独立于 OP 部署，可通过[线上 Discovery](https://sso.xray.top/.well-known/openid-configuration) 核对当前 OP 公开能力。为普通 RP 或 Demo 登记时，按实际域名填写 `redirect_uri`、`post_logout_redirect_uri` 及有效隐私说明链接（例如 Demo 的 `https://demo.sso.xray.top/terms`），并确保 RP 兼容 RFC 9207 回调 `iss` 校验。
 
-Demo v0.1.3 沿用 1.x 回调约定，硬性要求回调含 `iss`。迁移时使用支持该字段的 v2.0.1 或更新版本，并在 Discovery 核对已宣告此能力。完成兼容性准备、审批及领密后，更新 RP 私有配置并重新创建它的容器以加载配置。
+如需为演示站点配置受限体验账号，管理员可在 `/admin/users` 将普通账号设为「共享账号（仅允许指定应用）」并绑定完整 `client_id`。共享账号会话最长 8 小时，不允许绑定第三方、设置通行密钥/动态码、持有应用或导出个人资料。
 
-演示账号应为普通账号，与应用所有者分开。客户端启用后，管理员在 `/admin/users` 将演示账号设为「共享账号（仅允许指定应用）」并填入完整 Client ID。通过公开注册创建的共享账号须具备独立验证邮箱；共享账号不持有应用、不绑定第三方、不登记通行密钥或动态码。策略生效后重新登录，验证演示账号可以进入 Demo、访问其他客户端则被拒绝。公开仓库仅记录接入方式。
-
-单管理员自托管站点可由已经完成强认证设置的唯一管理员登记站点自有应用。应用归站点，登记人只作为历史记录保留。管理员交接后，由接任人在「RP 管理」里管理自有应用及轮换凭据。原登记人降级后不能通过开发者门户操作该应用。停服、备份并获取实例独占锁后，通过 `site-app` 运维命令登记和启用。一般开发者申请仍由另一管理员进行线上审批。
+对于自托管站点，除在 `/developer` 与 `/admin/apps` 线上申请审批外，运维者亦可在停服、备份并持有实例独占锁期间，通过 `site-app` 命令直接创建归属站点的自有应用及无个人邮箱的共享演示账号：
 
 ```sh
 ginkgoid site-app prepare owner 'Demo' demo.example.org \
   https://demo.example.org/terms https://demo.example.org/callback https://demo.example.org/
 ```
 
-命令返回应用编号、TXT 名称和值。添加 TXT 后，在独占实例期间将演示密码从私密文件或标准输入交给 `site-app activate owner <应用编号> demo`，将命令输出重定向到仅运维者可读的文件。已有自营域名可在本机显式添加 `--confirm-domain-owned`，由运维者确认域名归属并记录人工确认原因。启用事务同时创建客户端和无个人邮箱的共享演示账号，不写入虚构的邮箱验证记录，也不会把共享账号提升为应用所有者。Client ID 与一次性密钥分别位于输出文件的两行，完成 RP 配置后妥善清理该文件。如果启用已提交但交付文件丢失，当前管理员可在「RP 管理」中完成近期强认证后轮换该站点自有 RP 的密钥。
+完成 DNS TXT 核验（自营域名可按需显式传 `--confirm-domain-owned` 并记录确认原因）后，将演示密码通过私密文件或标准输入交给 `site-app activate owner <应用编号> demo`，并将输出重定向至仅运维者可读的文件以获取 `client_id` 与一次性 `client_secret`；配置完毕后应立即清理该临时文件。后续任一管理员均可在 `/admin/apps` 中完成近期强认证后管理该站点自有应用或轮换其密钥。
 
-协议参考可查阅 [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 7636 PKCE](https://www.rfc-editor.org/rfc/rfc7636)、[RFC 9207 回调签发方标识](https://www.rfc-editor.org/rfc/rfc9207) 与 [RP 发起退出规范](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)。
+协议规范参考：[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 7636 PKCE](https://www.rfc-editor.org/rfc/rfc7636)、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) 与 [OIDC RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)。
