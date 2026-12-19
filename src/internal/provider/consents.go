@@ -38,17 +38,18 @@ func consentKey(id int64, c Client, binding []byte) []byte {
 	return hash(string(key))
 }
 
-func consentCovers(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token string, requested []string, now int64) (bool, error) {
+func consentCovers(ctx context.Context, tx *storage.Store, c Client, id int64, session consentSession, token string, requested []string, now int64) (bool, int64, error) {
 	var scope string
-	err := tx.QueryRow(ctx, `SELECT scope FROM op_consents WHERE consent_key=? AND authorization_revision=? AND notice_revision=? AND notice_digest=?
- AND security_version=? AND expires_at>?`, consentKey(id, c, session.binding(token)), session.authorizationRevision, c.noticeRevision, noticeDigest(c), session.version, now).Scan(&scope)
+	var acceptedAt int64
+	err := tx.QueryRow(ctx, `SELECT scope,accepted_at FROM op_consents WHERE consent_key=? AND authorization_revision=? AND notice_revision=? AND notice_digest=?
+ AND security_version=? AND expires_at>?`, consentKey(id, c, session.binding(token)), session.authorizationRevision, c.noticeRevision, noticeDigest(c), session.version, now).Scan(&scope, &acceptedAt)
 	if storage.IsNoRows(err) {
-		return false, nil
+		return false, 0, nil
 	}
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return model.IsScopeSubset(strings.Join(requested, " "), scope), nil
+	return model.IsScopeSubset(strings.Join(requested, " "), scope), acceptedAt, nil
 }
 
 // 同一版本下增补范围，不因更窄的交互请求丢掉先前同意。离线访问独立确认，永不写进可静默复用的范围。

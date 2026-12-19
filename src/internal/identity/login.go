@@ -180,7 +180,7 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 	bh := digestKey(browser)
 	// 登记挑战绑定到会话，随会话失效。独立登录挑战需要显式取消。
 	scope := keyScope(browser, "")
-	return st.WithTx(ctx, func(tx *storage.Store) error {
+	return st.RetryTx(ctx, func(tx *storage.Store) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE session_key IN (SELECT token_hash FROM login_credentials WHERE browser_hash=?)", bh[:]); err != nil {
 			return err
 		}

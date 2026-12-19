@@ -70,6 +70,7 @@ func Authenticate(ctx context.Context, s *storage.Store, id, secret string) (Cli
 type Request struct {
 	Client, Redirect, Scope, Nonce, State, Challenge string
 	MaxAge                                           *int64 `json:"max_age,omitempty"`
+	MinAuthTime                                      int64  `json:"min_auth_time,omitempty"`
 	ForceConsent, Silent                             bool
 }
 
@@ -120,6 +121,9 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 			return err
 		}
 		if err := tx.LockClient(ctx, r.Client); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return ErrClient
+			}
 			return err
 		}
 		c, err := Lookup(ctx, tx, r.Client)
@@ -149,6 +153,9 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 			return err
 		}
 		deadline := min(now+600, session.expires)
+		if r.MinAuthTime > 0 && session.issued < r.MinAuthTime {
+			return ErrLogin
+		}
 		if r.MaxAge != nil && *r.MaxAge > 0 {
 			deadline = min(deadline, session.issued+*r.MaxAge)
 			if deadline <= now {
@@ -160,8 +167,9 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 			return ErrAccessDenied
 		}
 		remembered := false
+		var acceptedAt int64
 		if !r.ForceConsent && !offline {
-			remembered, err = consentCovers(ctx, tx, c, ctxUser, session, b.Token, scopes, now)
+			remembered, acceptedAt, err = consentCovers(ctx, tx, c, ctxUser, session, b.Token, scopes, now)
 			if err != nil {
 				return err
 			}
@@ -171,18 +179,19 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 		}
 		handle := identity.NewBrowserToken()
 		phase := "pending"
-		var codeHash any
+		var codeHash, consentAt any
 		if remembered {
 			phase = "code"
 			out.Code = identity.NewBrowserToken()
 			codeHash = hash(out.Code)
+			consentAt = acceptedAt
 			deadline = min(now+60, deadline)
 		} else {
 			out.Handle = handle
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,code_hash,expires_at,authorization_revision,notice_revision)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, hash(handle), c.ID, ctxUser, session.version, hash(b.Browser), hash(b.Token), c.Redirect,
-			strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, session.issued, phase, codeHash, deadline, session.authorizationRevision, c.noticeRevision)
+		_, err = tx.Exec(ctx, `INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,code_hash,consent_at,expires_at,authorization_revision,notice_revision)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, hash(handle), c.ID, ctxUser, session.version, hash(b.Browser), hash(b.Token), c.Redirect,
+			strings.Join(scopes, " "), r.Nonce, r.State, r.Challenge, session.issued, phase, codeHash, consentAt, deadline, session.authorizationRevision, c.noticeRevision)
 		return err
 	})
 	if err != nil {

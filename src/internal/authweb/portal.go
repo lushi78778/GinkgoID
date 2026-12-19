@@ -127,6 +127,7 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			put(w, flowOP, "", -1)
 		}
 		if need {
+			request.MinAuthTime = now
 			data, _ := json.Marshal(pendingOP{request, now + 600, a.resumeTag(b.Browser, b.Token)})
 			raw := base64.RawURLEncoding.EncodeToString(data)
 			if len(raw) > 3600 {

@@ -41,16 +41,22 @@ func loadCoreJobs(lookup func(string) (string, bool)) (coreJobs, error) {
 	return coreJobs{enabled: true, send: sender.Send}, nil
 }
 
+func checkJobLock(parent context.Context, rt *coreRuntime) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	return rt.lock.Check(ctx)
+}
+
 // 单实例串行处理，每轮限制数据库工作量和邮件数。记录任务类别，不记录收件人或 SMTP 原文。
 func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error {
 	if !j.enabled {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	if err := rt.lock.Check(ctx); err != nil {
+	if err := checkJobLock(parent, rt); err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
 	if err := j.privacy.Run(ctx, rt.Store, j.send, now); err != nil {
 		slog.Warn("注销处置或通知投递失败，下一轮重试")
 	}
@@ -59,14 +65,14 @@ func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) erro
 		slog.Warn("身份流程清理失败，下一轮重试")
 	}
 	if j.send != nil {
-		if err := rt.lock.Check(ctx); err != nil {
+		if err := checkJobLock(parent, rt); err != nil {
 			return err
 		}
 		if _, err := identity.DeliverSecurityNotice(ctx, rt.Store, j.send, now); err != nil {
 			rt.stats.mailFailures.Add(1)
 			slog.Warn("账号安全通知投递失败，按队列退避重试")
 		}
-		if err := rt.lock.Check(ctx); err != nil {
+		if err := checkJobLock(parent, rt); err != nil {
 			return err
 		}
 		if _, err := identity.DeliverUnlinkNotice(ctx, rt.Store, j.send, now); err != nil {

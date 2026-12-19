@@ -148,7 +148,7 @@ func watchInstanceLock(ctx context.Context, rt *coreRuntime) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			err := rt.lock.Check(checkCtx)
 			cancel()
 			if err != nil && ctx.Err() == nil {
