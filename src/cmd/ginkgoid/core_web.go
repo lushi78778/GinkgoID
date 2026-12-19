@@ -92,6 +92,10 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 	if err != nil {
 		return nil, err
 	}
+	rateLimitEnabled, err := loadIngressRateLimitEnabled(lookup)
+	if err != nil {
+		return nil, err
+	}
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/static/") && r.URL.Path != "/jwks.json" && r.URL.Path != "/.well-known/openid-configuration" {
 			checkCtx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -104,11 +108,17 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 		}
 		app.ServeHTTP(w, r)
 	})
+	var business http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rt.stats.serve(w, r, guarded)
+	})
+	if rateLimitEnabled {
+		business = (&ingressLimiter{}).wrap(rt, cfg, business)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
 			probes.ServeHTTP(w, r)
 			return
 		}
-		rt.stats.serve(w, r, guarded)
+		business.ServeHTTP(w, r)
 	}), nil
 }
