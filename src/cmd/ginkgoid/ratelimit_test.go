@@ -105,3 +105,13 @@ func TestIngressLimiterHTMLAndJSON429(t *testing.T) {
 		t.Fatalf("限流计数不符: got %d want 2", rt.stats.limited.Load())
 	}
 }
+
+func TestPrefersJSON429Routes(t *testing.T) {
+	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/introspect", "/passkey/login", "/admin/api/clients", "/login", "/tokenized"} {
+		want := path != "/login" && path != "/tokenized"
+		req := httptest.NewRequest(http.MethodGet, "https://id.example.org"+path, nil)
+		if got := prefersJSON429(req); got != want {
+			t.Errorf("429 分流错误 %s: got %v want %v", path, got, want)
+		}
+	}
+}

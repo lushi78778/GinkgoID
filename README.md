@@ -83,7 +83,7 @@ export GINKGOID_CONFIG_FILE="$sandbox_dir/config.env"
 
 ### 启用网页与管理员
 
-- 将反向代理转发到 Compose 发布的回环端口，保留与 issuer 一致的 Host。由代理覆盖 `X-Real-IP`，应用通过 `GINKGOID_TRUSTED_PROXY_CIDRS` 信任实际代理来源。公网仅发布 HTTPS。不要记录授权查询串、请求体、Cookie 或 Authorization。[Nginx 配置参考](deploy/nginx)
+- 将反向代理转发到 Compose 发布的回环端口，保留与 issuer 一致的 Host。由代理覆盖 `X-Real-IP`，应用通过 `GINKGOID_TRUSTED_PROXY_CIDRS` 信任实际代理来源。公网仅发布 HTTPS。不要记录授权查询串、请求体、Cookie 或 Authorization。应用已内置全站入口限流与统一 429 响应（默认开启，可用 `GINKGOID_RATE_LIMIT=off` 关闭）。
 - 设置 `GINKGOID_CORE_WEB=true` 和 `GINKGOID_CORE_JOBS=cleanup-mail`。将独立生成的 32 字节 MFA 密钥和至少 32 字节的邮箱 HMAC 密钥，以标准 Base64 分别填入 `GINKGOID_MFA_KEY_B64`、`GINKGOID_EMAIL_HMAC_KEY_B64`。2.0 直接读取模板中的 SMTP 地址、用户名、发件人和密码字段。`cleanup` 只启用清理和到期处置。公开注册由 `GINKGOID_ALLOW_REGISTRATION` 控制，默认关闭。
 - 准备好接收邮件验证码后，按下文创建首位管理员。公开启用前核对 `/terms`、`/privacy` 展示的站点主体、联系邮箱与实际处理范围，使用已核实且允许公开的值。
 
@@ -212,7 +212,7 @@ flowchart LR
 | [`src/internal/view`](src/internal/view) | 页面共用的渲染辅助函数，例如动态验证码二维码生成。 |
 | [`docs`](docs) | 开发者指南、服务协议、个人信息处理规则和变更记录。`docs/internal/docgen` 生成嵌入式 HTML 与协议版本常量。 |
 | [`test`](test)、[`.github/workflows`](.github/workflows) | 架构约束、浏览器及 Linux 部署脚本，配合自动验收工作流。 |
-| [`deploy/nginx`](deploy/nginx)、[`compose.yaml`](compose.yaml)、[`Dockerfile`](Dockerfile) | 反代限流样例、容器和持久卷定义，以及分阶段非 root 镜像构建。 |
+| [`compose.yaml`](compose.yaml)、[`Dockerfile`](Dockerfile) | 容器和持久卷定义，以及分阶段非 root 镜像构建。 |
 
 旧版入口使用 `router → controller → service → dao`。显式选择 `GINKGOID_DB_DRIVER` 时从 `cmd/ginkgoid` 启动 2.0，业务请求进入 `authweb`。修 2.0 行为时先确定实际请求走的入口。比如 `/login` 的 2.0 表单由 `authweb/handler.go` 处理，`controller` 中的同名逻辑属于旧版。2.0 启用后拒绝调用旧版 `admin`、`user` 和 `maintenance` 命令。
 
@@ -272,7 +272,7 @@ go test -coverprofile=coverage.out ./src/internal/authweb ./src/internal/provide
 
 - **真实双库**。用隔离的 MySQL 8.0 和 8.4 TLS 测试实例。设置 `GINKGOID_TEST_MYSQL_DSN` 和 `GINKGOID_TEST_MYSQL_CA_FILE` 后运行 `make test-race`。测试账号需要在隔离实例建删 `gidtest%` 临时库的权限。缺少 MySQL 环境时相关子用例会跳过。实例配置可参考 [CI](.github/workflows/op-tests.yml)。
 - **真实浏览器**。准备 Node.js、Playwright 和 Chromium，必要时用绝对路径设置 `NODE_PATH`、`CHROMIUM_PATH`。执行 `GINKGOID_TEST_BROWSER=1 go test -race -count=1 -run 'Test(Chromium|CrossSite|SharedSiteBrowser)' ./src/internal/authweb`。共享账号浏览器用例以两个启用的客户端核对允许与拒绝路径。对已部署站点可执行 `node test/browser/public-browser.cjs <HTTPS地址> <实际版本>`，只访问公开页面和协议元数据。
-- **运维演练**。运行 `bash test/ops/linux.sh` 和 `sh test/ops/nginx.sh`，覆盖隔离双库部署、权限、断连和限流。将同结构的上一版 Linux 二进制作为 `GINKGOID_TEST_PREVIOUS_BINARY` 传入，可演练同库切换。SQLite 跨结构备份回退使用 [独立演练](#sqlite-rollback)。
+- **运维演练**。运行 `bash test/ops/linux.sh`，覆盖隔离双库部署、权限与断连恢复。将同结构的上一版 Linux 二进制作为 `GINKGOID_TEST_PREVIOUS_BINARY` 传入，可演练同库切换。SQLite 跨结构备份回退使用 [独立演练](#sqlite-rollback)。
 - **网页和公开内容**。改 CSS 后执行 `npm ci` 和 `npm run build:css`。改协议、处理规则或站内指南后运行 `go generate ./docs` 和 `make docs-check`。协议与处理规则的版本分别取各自修订日期，与软件标签独立。
 
 <a id="operations"></a>
@@ -293,7 +293,7 @@ location / {
 }
 ~~~
 
-公开请求日志用 `$uri` 记录路径，避免 `$request` 或 `$request_uri` 记录授权和退出参数。保留浏览器所需的安全响应头。需要入口防护时，可使用 [Nginx 429 与限流片段](deploy/nginx) 并跑 [Nginx 演练](test/ops/nginx.sh)。反代限流与应用内的预算分别生效，代理返回的 429 要保持协议客户端可读取的响应。
+公开请求日志用 `$uri` 记录路径，避免 `$request` 或 `$request_uri` 记录授权和退出参数。保留浏览器所需的安全响应头。应用已内置全站分级入口限流与统一 429 HTML/JSON 响应（默认开启，前置已有 WAF 或边缘限流时可通过 `GINKGOID_RATE_LIMIT=off` 关闭）。
 
 | 配置或材料 | 如何管理 |
 | --- | --- |
