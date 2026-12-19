@@ -2,4 +2,4 @@
 package version
 
 // Release 独立于账号协议和个人信息处理规则的版本。
-const Release = "v2.0.5"
+const Release = "v2.0.6"
