@@ -258,7 +258,7 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 			if _, err := tx.Exec(ctx, "INSERT INTO external_links(provider,upstream_id,user_id,bound_at) VALUES(?,?,?,?)", e.provider, upID, id, now); err != nil {
 				return err
 			}
-			return bumpSecurityVersion(ctx, tx, id)
+			return nil
 		}
 		var required, registered, active bool
 		err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')),
@@ -323,8 +323,13 @@ func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
 		if err := requireOne(res.RowsAffected()); err != nil {
 			return err
 		}
-		return bumpSecurityVersion(ctx, tx, p.id)
+		return nil
 	})
+}
+
+// ExpectedIssuer 返回平台回调中可选的 RFC 9207 iss 预期值；空字符串表示不声明 iss。
+func (e *External) ExpectedIssuer() string {
+	return upstream.Issuer(e.provider)
 }
 
 // Linked 仅供账号页展示当前用户的关联状态，不返回上游标识。

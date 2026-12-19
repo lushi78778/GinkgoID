@@ -52,7 +52,17 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 		return identity.ErrInvalidInput
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q) != 2 || len(q["state"]) != 1 || len(q["code"]) != 1 {
+	if err != nil || len(q["state"]) != 1 || len(q["code"]) != 1 {
+		return identity.ErrInvalidInput
+	}
+	switch len(q) {
+	case 2:
+	case 3:
+		expected := v.client.ExpectedIssuer()
+		if expected == "" || len(q["iss"]) != 1 || q.Get("iss") != expected {
+			return identity.ErrInvalidInput
+		}
+	default:
 		return identity.ErrInvalidInput
 	}
 	state, code := q.Get("state"), q.Get("code")
@@ -145,8 +155,8 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err = v.client.Unbind(ctx, in); err != nil {
 			return err
 		}
-		put(w, sessionCookie, "", -1)
-		redirect(w, r, "/login")
+		clearExternal(w)
+		redirect(w, r, "/account")
 		return nil
 	}
 	if op == "start" {
@@ -204,7 +214,10 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 			finishLogin(w, r, result, time.Now().Unix())
 			return nil
 		}
-		put(w, sessionCookie, "", -1)
+		clearExternal(w)
+		p.Screen = ""
+		redirect(w, r, "/account")
+		return nil
 	}
 	clearExternal(w)
 	p.Screen = ""

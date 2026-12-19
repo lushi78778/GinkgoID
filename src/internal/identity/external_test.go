@@ -135,8 +135,8 @@ func TestExternalIdentity(t *testing.T) {
 				if _, err := e.Confirm(ctx, bind, handle, "user-password-123"); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := SessionUser(ctx, st, bind.BindingSession, browser, now); !errors.Is(err, ErrInvalidCredentials) {
-					t.Fatal(err)
+				if id, err := SessionUser(ctx, st, bind.BindingSession, browser, now); id != u.ID || err != nil {
+					t.Fatalf("绑定第三方后应保持当前会话有效: id=%d err=%v", id, err)
 				}
 				handle = callback(login, begin(login))
 				type result struct {
@@ -164,6 +164,9 @@ func TestExternalIdentity(t *testing.T) {
 				pending := callback(login, begin(login))
 				if err := e.Unbind(ctx, bind); err != nil {
 					t.Fatal(err)
+				}
+				if id, err := SessionUser(ctx, st, bind.BindingSession, browser, now); id != u.ID || err != nil {
+					t.Fatalf("解绑第三方后应保持当前会话有效: id=%d err=%v", id, err)
 				}
 				checkUnlinkNotice(t, st, now, name)
 				if _, err := e.Confirm(ctx, login, pending, ""); !errors.Is(err, ErrInvalidCredentials) {

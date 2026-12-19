@@ -14,11 +14,16 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
-type oauthEndpoints struct{ authorize, token, user, scope string }
+type oauthEndpoints struct{ authorize, token, user, scope, issuer string }
 
 var upstreams = map[string]oauthEndpoints{
-	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user user:email"},
-	"gitee":  {"https://gitee.com/oauth/authorize", "https://gitee.com/oauth/token", "https://gitee.com/api/v5/user", "user_info"},
+	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user user:email", "https://github.com/login/oauth"},
+	"gitee":  {"https://gitee.com/oauth/authorize", "https://gitee.com/oauth/token", "https://gitee.com/api/v5/user", "user_info", ""},
+}
+
+// Issuer 返回平台回调中可选的 RFC 9207 iss 预期值；空字符串表示该平台不声明 iss。
+func Issuer(provider string) string {
+	return upstreams[provider].issuer
 }
 
 var ErrUnavailable = errors.New("上游身份服务不可用")

@@ -54,7 +54,7 @@
 {{else}}
 <h1 class="page-title">确认 {{.Provider}} {{if eq .Mode "bind"}}绑定{{else}}登录{{end}}</h1>
 <form method="post" action="{{.Submit}}" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF .Submit}}">
-{{if eq .Mode "bind"}}<p>绑定后此第三方账号可用于登录。完成后需重新登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>{{end}}
+{{if eq .Mode "bind"}}<p>绑定后此第三方账号可用于登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>{{end}}
 <button class="btn btn-primary">确认并继续</button></form>{{end}}
 {{else if eq .Screen "password"}}
 <header class="space-y-2"><img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72"><h1 class="page-title">输入密码</h1><p class="muted">{{.Name}} · <a class="link" href="/login">切换账号</a></p></header>

@@ -430,7 +430,8 @@ func TestExternalBrowser(t *testing.T) {
 			}
 			cb := "/auth/github/callback?code=mock&state=" + m[1]
 			get(cb+"&state=again", 400)
-			get(cb, 303)
+			get(cb+"&iss=https%3A%2F%2Fevil.example", 400)
+			get(cb+"&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth", 303)
 			get(cb, 400)
 			get("/auth/github/other/confirm", 400)
 			return get(base+"/confirm", 200)
@@ -479,12 +480,11 @@ func TestExternalBrowser(t *testing.T) {
 		}
 		verify()
 		post(get("/account", 200), "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 303)
-		get("/account", 303)
-		verify()
+		// 解绑和绑定不再强制登出，原会话应继续有效。
 		bind := authorize("bind", get("/account", 200))
 		post(bind, "/auth/github/bind/confirm", url.Values{"password": {"wrong"}}, 400)
 		post(bind, "/auth/github/bind/confirm", url.Values{"password": {password}}, 303)
-		get("/account", 303)
+		get("/account", 200)
 	})
 }
 
