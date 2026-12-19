@@ -35,7 +35,7 @@ func TestCoreJobConfig(t *testing.T) {
 	if j, err = loadCoreJobs(lookup); err != nil || !j.enabled || j.send == nil {
 		t.Fatal(err)
 	}
-	if err := runBootstrap(context.Background(), []string{"approve-recovery", "AAAAAAAAAAAAAAAAAAAAAA"}, lookup, io.Discard); err == nil || err.Error() != "用法：bootstrap create 用户名、bootstrap reissue 或 bootstrap approve-recovery 主体标识 --confirm" {
+	if err := runBootstrap(context.Background(), []string{"approve-recovery", "AAAAAAAAAAAAAAAAAAAAAA"}, lookup, io.Discard); err == nil || err.Error() != "用法：bootstrap create 用户名 或 bootstrap reissue" {
 		t.Fatal(err)
 	}
 }

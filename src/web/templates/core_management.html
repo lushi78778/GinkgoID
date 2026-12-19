@@ -90,7 +90,7 @@
 <form method="post" action="{{.Path}}" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
 {{if and (eq .Stage "review") (not .SiteOwned)}}
-{{if and .Admin .Own}}请其他管理员审核。{{else if .Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
+{{if .Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
 <button name="op" value="return" class="btn btn-secondary">退回修改</button>
 <button name="op" value="reject" class="btn btn-secondary">拒绝申请</button>
 <button name="op" value="approve" class="btn btn-primary">批准接入</button>

@@ -112,7 +112,25 @@ func (l *ingressLimiter) allow(method, path, principal string, now time.Time) bo
 		l.sweep = now.Add(15 * time.Second)
 	}
 	if _, found := l.entries[k]; !found && len(l.entries) >= ingressLimitMaxEntries {
-		k.principal = ""
+		// 优先驱逐已满额或最久未活跃的抽样条目，避免单来源洪泛将所有新正常用户挤入全局保底桶。
+		var evictKey ingressKey
+		var evictLast time.Time
+		evictFound := false
+		scanned := 0
+		for id, entry := range l.entries {
+			if !evictFound || entry.last.Before(evictLast) {
+				evictKey, evictLast, evictFound = id, entry.last, true
+			}
+			scanned++
+			if scanned >= 32 {
+				break
+			}
+		}
+		if evictFound {
+			delete(l.entries, evictKey)
+		} else {
+			k.principal = ""
+		}
 	}
 	b, ok := l.entries[k]
 	if !ok {

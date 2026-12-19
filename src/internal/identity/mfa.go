@@ -156,14 +156,25 @@ func matchStep(secret []byte, code string, now, last int64) int64 {
 
 // Activate 同时确认动态码和一枚已保存的恢复码。确认用恢复码不计入可用库存。
 func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64) error {
+	_, err := m.activate(ctx, s, token, browser, packet, code, saved, now, false)
+	return err
+}
+
+// ActivateAndRenew 启用动态码并撤销启用前的其他设备会话与旧授权，若为正式会话则同步续签当前浏览器会话。
+func (m *MFA) ActivateAndRenew(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64) (LoginResult, error) {
+	return m.activate(ctx, s, token, browser, packet, code, saved, now, true)
+}
+
+func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64, renew bool) (LoginResult, error) {
 	if len(packet) > 256 || len(saved) != 26 {
-		return ErrInvalidCode
+		return LoginResult{}, ErrInvalidCode
 	}
 	data, err := base64.RawURLEncoding.DecodeString(packet)
 	if err != nil {
-		return ErrInvalidCode
+		return LoginResult{}, ErrInvalidCode
 	}
 	var rejected bool
+	var out LoginResult
 	err = withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
 		if err := p.canEnroll(ctx, tx, now); err != nil {
 			return err
@@ -210,16 +221,20 @@ func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, pa
 			}
 		}
 		if !p.first {
-			// 已正式登录状态下刚完成动态码校验，顺便将当前会话升级为最新强认证。
+			if renew {
+				var err error
+				out, err = bumpAndReissue(ctx, tx, p, now)
+				return err
+			}
 			_, err := tx.Exec(ctx, "UPDATE login_credentials SET auth_method='verified',issued_at=? WHERE token_hash=? AND user_id=?", now, p.token[:], p.id)
 			return err
 		}
 		return bumpSecurityVersion(ctx, tx, p.id)
 	})
 	if err == nil && rejected {
-		return ErrInvalidCode
+		return LoginResult{}, ErrInvalidCode
 	}
-	return err
+	return out, err
 }
 func consumeProof(ctx context.Context, tx *storage.Store, p factorProof) error {
 	res, err := tx.Exec(ctx, "DELETE FROM login_credentials WHERE token_hash=? AND user_id=?", p.token[:], p.id)

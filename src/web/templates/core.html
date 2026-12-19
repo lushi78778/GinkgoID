@@ -43,19 +43,16 @@
 </div>{{end}}
 </div>
 <p class="muted text-center">{{if .Registration}}<a class="link" href="/register">注册新账号</a> · {{end}}{{if .CanChangeEmail}}<a class="link" href="/forgot">忘记密码</a> · {{end}}<a class="link" href="/closure">核对或撤销注销</a></p>
-{{else if eq .Screen "upstream"}}
-<h1 class="page-title">前往 {{.Provider}}</h1>
-<p>请核对即将授权的账号。授权后还需返回本站确认。</p><a class="btn btn-primary" rel="noreferrer noopener" href="{{.Next}}">继续授权</a>
 {{else if eq .Screen "external"}}
 {{if eq .Mode "signup"}}
 <h1 class="page-title">通过 {{.Provider}} 注册</h1><p>请验证自己的邮箱。注册成功后会关联此次授权的账号。</p>
 <form method="post" action="/auth/{{.Provider}}/signup/send"><input type="hidden" name="csrf" value="{{call .CSRF (printf "/auth/%s/signup/send" .Provider)}}">
 <label class="field">邮箱<input name="email" type="email" value="{{.Email}}" autocomplete="email" required></label><button class="btn btn-primary">发送验证码</button></form>
 {{else}}
-<h1 class="page-title">确认 {{.Provider}} {{if eq .Mode "bind"}}绑定{{else}}登录{{end}}</h1>
+<h1 class="page-title">确认绑定 {{.Provider}}</h1>
 <form method="post" action="{{.Submit}}" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF .Submit}}">
-{{if eq .Mode "bind"}}<p>绑定后此第三方账号可用于登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>{{end}}
-<button class="btn btn-primary">确认并继续</button></form>{{end}}
+<p>绑定后此第三方账号可用于登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>
+<button class="btn btn-primary">确认绑定</button></form>{{end}}
 {{else if eq .Screen "password"}}
 <header class="space-y-2"><img class="brand-mark" src="/static/logo.png" alt="" width="72" height="72"><h1 class="page-title">输入密码</h1><p class="muted">{{.Name}} · <a class="link" href="/login">切换账号</a></p></header>
 <form action="/login" method="post" class="space-y-4">
@@ -118,7 +115,7 @@
 {{if .CanRecover}}<a class="link" href="/recover">无法使用验证器？使用恢复码</a>{{end}}
 {{else if eq .Screen "setup"}}
 <h1 class="page-title">初始化管理员</h1>
-<p class="muted">请使用本地运维命令签发的引导票据。完成邮箱和密码设置后，还需登录并登记动态码。</p>
+<p class="muted">请使用本地运维命令签发的引导票据。完成邮箱和密码设置后即可登录管理端。</p>
 <form method="post" action="/setup/send" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF "/setup/send"}}">
 <label class="field">引导票据<input type="password" name="ticket" autocomplete="off" required></label>

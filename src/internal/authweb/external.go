@@ -147,7 +147,7 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		handle = ""
 	}
 	if r.Method == "GET" {
-		if op != "confirm" || mode == "unbind" || handle == "" {
+		if op != "confirm" || mode == "unbind" || mode == "login" || handle == "" {
 			return identity.ErrInvalidCredentials
 		}
 		p.Screen = "external"
@@ -162,10 +162,12 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		if op != "remove" || f("confirm") != "on" {
 			return identity.ErrInvalidInput
 		}
-		if err = v.client.Unbind(ctx, in); err != nil {
+		result, err := v.client.UnbindAndRenew(ctx, in)
+		if err != nil {
 			return err
 		}
 		clearExternal(w)
+		put(w, sessionCookie, result.Token, int(result.ExpiresAt-time.Now().Unix()))
 		redirect(w, r, "/account")
 		return nil
 	}
@@ -212,18 +214,11 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 			return identity.ErrInvalidInput
 		}
 	} else {
-		if op != "confirm" {
+		if mode != "bind" || op != "confirm" {
 			return identity.ErrInvalidInput
 		}
-		result, err := v.client.Confirm(ctx, in, handle, f("password"))
-		if err != nil {
+		if _, err := v.client.Confirm(ctx, in, handle, f("password")); err != nil {
 			return err
-		}
-		if mode == "login" {
-			clearExternal(w)
-			p.Screen = ""
-			finishLogin(w, r, result, time.Now().Unix())
-			return nil
 		}
 		clearExternal(w)
 		p.Screen = ""

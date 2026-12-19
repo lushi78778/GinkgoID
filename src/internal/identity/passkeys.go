@@ -308,7 +308,7 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 			}
 			return bumpSecurityVersion(ctx, tx, u.id)
 		}
-		if (required || p.admin) && !ready {
+		if required && !ready {
 			return ErrForbidden
 		}
 		if _, err := tx.Exec(ctx, "UPDATE login_passkeys SET credential=? WHERE key_hash=?", payload, hash[:]); err != nil {

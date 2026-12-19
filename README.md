@@ -2,7 +2,7 @@
 
 GinkgoID 2.0 是一个用 Go 编写的自托管 OpenID Connect 身份提供方（OP）。用户在 GinkgoID 验证身份，接入网站（RP）通过授权码获取身份结果，再建立自己的会话和权限。一个发行版本可在部署时选择 SQLite 或 MySQL 8。
 
-[正式版 v2.0.5](https://github.com/lushi78778/GinkgoID/tree/v2.0.5) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+[正式版 v2.1.2](https://github.com/lushi78778/GinkgoID/tree/v2.1.2) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
 
 - **启动与配置**。按[本地启动](#quickstart)验证探针，按[初始管理员](#first-admin)启用账号和管理入口。
 - **接入站点**。阅读 [OIDC 能力与接入](#oidc)，了解客户端申请、授权时序、令牌和退出的实际边界。
@@ -92,7 +92,7 @@ export GINKGOID_CONFIG_FILE="$sandbox_dir/config.env"
 <a id="first-admin"></a>
 ### 初始化首位管理员
 
-数据库初始化、管理员引导和管理员启用是三个步骤。`init` 只建立库结构。`bootstrap create` 在尚无管理员时创建待设置账号，签发 30 分钟内有效的一次性引导票据。管理员用邮箱验证码设置自己的密码，再登记动态码并保存恢复码，随后才可以进入管理页。引导不依赖公开注册开关。
+数据库初始化、管理员引导和激活是连续步骤。`init` 只建立库结构。`bootstrap create` 在尚无管理员时创建待设置账号，签发 30 分钟内有效的一次性引导票据。管理员用邮箱验证码设置密码后即可直接登录管理端（动态码与通行密钥与普通账号一致，按需在账户页自愿启用）。引导不依赖公开注册开关。
 
 **在部署机器操作。** 进入当前线上 2.0 Compose 文件所在目录，沿用原来的 `-p`、`-f`、服务名和持久卷。仓库示例的服务名是 `ginkgoid`，项目名在下面以 `ginkgoid-v2` 为例。先核对 `docker compose ... ps` 确实列出了目标实例。不要在已初始化的线上库再执行 `init`，也不要用新项目名或新数据卷签发票据。
 

@@ -263,9 +263,14 @@ func (a *handler) logout(w http.ResponseWriter, r *http.Request, browser string)
 // 浏览器可能对表单提交后的 303 继续执行 form-action。只加入已登记的 HTTPS 源。
 func allowCallback(w http.ResponseWriter, uri string) {
 	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "https" || strings.ContainsAny(u.Host, ";, '") {
+	if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(u.Host, ";, '") {
 		return
 	}
+	origin := "https://" + u.Host
 	h := w.Header()
-	h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "form-action 'self'", "form-action 'self' https://"+u.Host, 1))
+	csp := h.Get("Content-Security-Policy")
+	if strings.Contains(csp, origin) {
+		return
+	}
+	h.Set("Content-Security-Policy", strings.Replace(csp, "form-action 'self'", "form-action 'self' "+origin, 1))
 }

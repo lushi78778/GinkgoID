@@ -137,6 +137,18 @@ func ConfirmPasswordReset(ctx context.Context, st *storage.Store, h *Hasher, key
 		if err := tx.LockUser(ctx, userID); err != nil {
 			return err
 		}
+		var stillEligible bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM user_emails e
+			JOIN users u ON u.id=e.user_id
+			JOIN account_policies a ON a.user_id=u.id
+			WHERE u.id=? AND e.address_key=? AND u.status='active' AND a.can_edit_identity=1
+		)`, userID, addrKey).Scan(&stillEligible); err != nil {
+			return storage.Classify(err)
+		}
+		if !stillEligible {
+			return ErrInvalidCode
+		}
 		res, err := tx.Exec(ctx, `UPDATE email_challenges SET consumed_at=?
 			WHERE challenge_hash=? AND purpose='register' AND placeholder=0 AND address_key=? AND consumed_at IS NULL AND expires_at>? AND failed_attempts<?`,
 			now, challengeHash[:], addrKey, now, EmailChallengeMaxFailures)

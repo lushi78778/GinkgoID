@@ -2,6 +2,13 @@
 
 未发布部分对应正在准备的版本。已发布条目按版本倒序保留。部署前查阅[2.0 升级与回退](../README.md#upgrade)。历史版本另见[1.x 升级和回退](https://github.com/lushi78778/GinkgoID/blob/v2.0.0-rc.1/docs/%E9%83%A8%E7%BD%B2%E4%B8%8E%E8%BF%90%E7%BB%B4.md#%E5%8D%87%E7%BA%A7%E5%92%8C%E5%9B%9E%E9%80%80)。
 
+## [v2.1.2] - 2026-12-19
+
+- 在登录、注册与账户页的 CSP `form-action` 中自动放行已配置的第三方上游源，修复 Chromium/WebKit 拦截第三方授权直跳 303 重定向的问题。
+- 第三方解绑（`UnbindAndRenew`）与账户页启用动态码（`ActivateAndRenew`）改为抬高安全版本撤销其他设备会话与旧授权，同时为当前浏览器无缝续签新会话。
+- 修复 `/admin/apps` 页面仍隐藏管理员自审按钮的问题，补齐 `Passkeys.FinishLogin` 管理员非强制 TOTP 登录兼容，并在 `ConfirmPasswordReset` 持锁后复核邮箱与账号状态消除 TOCTOU 竞争。
+- 优化内置入口限流满表驱逐策略（抽样驱逐最久未活跃条目，避免单来源洪泛挤垮全局保底桶）；清理遗留 `/account/transfer`、`bootstrap approve-recovery` 与 `screen == "upstream"` 等死代码并同步修正文档。
+
 ## [v2.1.1] - 2026-12-19
 
 - 内置全站分级入口令牌桶限流（按 IPv4 / IPv6 `/64` 归一化与静态/协议/页面/写操作分桶），在进入 64 并发槽位与数据库之前拦截超限流量，默认开启并支持通过 `GINKGOID_RATE_LIMIT=off` 关闭。

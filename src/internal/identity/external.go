@@ -290,10 +290,35 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 	return out, nil
 }
 
+// AuthorizeOrigin 返回该上游授权页面的 HTTPS 源，供发起表单的 CSP form-action 放行。
+func (e *External) AuthorizeOrigin() string {
+	ep, _, ok := upstream.Authorization(e.provider, false)
+	if !ok {
+		return ""
+	}
+	u, err := url.Parse(ep)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	return "https://" + u.Host
+}
+
 // Unbind 只允许最近强认证的本人操作，保留本地密码和策略要求的动态码。
 func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
-	return withProof(ctx, e.st, in.BindingSession, in.Browser, e.now(), func(tx *storage.Store, pre factorProof) error {
-		p, err := e.bindingProof(ctx, tx, in, e.now())
+	_, err := e.unbind(ctx, in, false)
+	return err
+}
+
+// UnbindAndRenew 解绑第三方登录并抬高安全版本撤销其他设备（含旧第三方会话）及授权，同时为当前浏览器续签新会话。
+func (e *External) UnbindAndRenew(ctx context.Context, in ExternalContext) (LoginResult, error) {
+	return e.unbind(ctx, in, true)
+}
+
+func (e *External) unbind(ctx context.Context, in ExternalContext, renew bool) (LoginResult, error) {
+	var out LoginResult
+	err := withProof(ctx, e.st, in.BindingSession, in.Browser, e.now(), func(tx *storage.Store, pre factorProof) error {
+		now := e.now()
+		p, err := e.bindingProof(ctx, tx, in, now)
 		if err != nil {
 			return err
 		}
@@ -316,15 +341,20 @@ func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
 			return err
 		}
 		event := digestKey(NewBrowserToken())
-		res, err = tx.Exec(ctx, "INSERT INTO unlink_notices(event_id,binding_id,provider,available_at,attempts) SELECT ?,binding_id,?,?,0 FROM user_emails WHERE user_id=?", event[:], e.provider, e.now(), p.id)
+		res, err = tx.Exec(ctx, "INSERT INTO unlink_notices(event_id,binding_id,provider,available_at,attempts) SELECT ?,binding_id,?,?,0 FROM user_emails WHERE user_id=?", event[:], e.provider, now, p.id)
 		if err != nil {
 			return err
 		}
 		if err := requireOne(res.RowsAffected()); err != nil {
 			return err
 		}
+		if renew {
+			out, err = bumpAndReissue(ctx, tx, p, now)
+			return err
+		}
 		return nil
 	})
+	return out, err
 }
 
 // ExpectedIssuer 返回平台回调中可选的 RFC 9207 iss 预期值；空字符串表示不声明 iss。

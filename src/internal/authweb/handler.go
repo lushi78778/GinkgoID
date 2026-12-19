@@ -71,12 +71,11 @@ type page struct {
 	Applications                          []string
 	CanManageAuthorizations               bool
 	MaskedEmail, CreatedAt, CreatedISO    string
-	TransferAction                        string
 	CanChangeEmail                        bool
 	emailHandle                           string
 	Passkeys                              []identity.PasskeySummary
 	Providers                             map[string]bool
-	Provider, Mode, Next, Submit, Resend  string
+	Provider, Mode, Submit, Resend        string
 	Admin, CanRecover                     bool
 	CanEnroll                             bool
 	Screen, Name, Message, Email, Subject string
@@ -339,6 +338,12 @@ func (a *handler) render(w http.ResponseWriter, p page, status int) {
 		csp := w.Header().Get("Content-Security-Policy")
 		w.Header().Set("Content-Security-Policy", csp+"; img-src 'self' data:")
 	}
+	if len(a.providers) > 0 && (p.Screen == "login" || p.Screen == "register" || p.Screen == "account") {
+		// 发起第三方 OAuth 授权的表单会 303 重定向至上游源；Chromium/WebKit 依据发起页的 form-action 校验重定向链。
+		for _, v := range a.providers {
+			allowCallback(w, v.client.AuthorizeOrigin())
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(b.Bytes())
@@ -591,27 +596,15 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		p.Screen = "enroll"
 		return nil
 	case "/activate":
-		err = a.m.Activate(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
+		result, err = a.m.ActivateAndRenew(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
 		if err != nil {
 			p.Screen = "retry"
 			return err
 		}
-		if id, err := identity.SessionUser(ctx, a.st, token, browser, now); err == nil && id != 0 {
+		if result.Token != "" {
+			put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
 			redirect(w, r, "/account")
 			return nil
-		}
-		put(w, sessionCookie, "", -1)
-		redirect(w, r, "/login")
-		return nil
-	case "/account/transfer":
-		if f("confirm") != "on" || f("target") != f("repeat_target") {
-			p.Screen = "security-error"
-			return identity.ErrInvalidInput
-		}
-		in := identity.AdminTransfer{Action: f("action_id"), Subject: f("target"), Token: token, Browser: browser}
-		if err := identity.TransferAdmin(ctx, a.st, in); err != nil {
-			p.Screen = "security-error"
-			return err
 		}
 		put(w, sessionCookie, "", -1)
 		redirect(w, r, "/login")
