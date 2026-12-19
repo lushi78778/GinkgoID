@@ -479,9 +479,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				if err != nil {
 					return err
 				}
-				if admin {
-					p.TransferAction = identity.NewBrowserToken()
-				}
+				p.Admin = admin
 				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
 			} else if path == "/" {
 				p.Screen, p.DemoURL = "home", a.cfg.DemoURL

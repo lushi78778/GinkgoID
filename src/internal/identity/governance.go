@@ -36,8 +36,17 @@ func (o Operator) RequestClosure(ctx context.Context, s *storage.Store, ticket, 
 		if err != nil {
 			return err
 		}
-		if p.admin || !policy.CanCloseAccount {
+		if !policy.CanCloseAccount {
 			return ErrForbidden
+		}
+		if p.admin {
+			count, err := CountUsableAdmins(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if count <= 1 {
+				return ErrLastAdmin
+			}
 		}
 		var owned bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('deleted','withdrawn','rejected','draft','returned') AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id))", p.id).Scan(&owned); err != nil {

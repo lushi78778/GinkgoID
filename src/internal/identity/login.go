@@ -97,16 +97,16 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		if err := tx.LockUser(ctx, id); err != nil {
 			return err
 		}
-		var required, admin, shared bool
+		var required, shared bool
 		if isEmail {
-			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
+			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), a.client_mode='allowlist'
  FROM users u JOIN account_policies a ON a.user_id=u.id JOIN user_emails e ON e.user_id=u.id
- WHERE u.id=? AND u.status='active' AND u.security_version=? AND e.address_key=? AND a.client_mode='all'`, id, version, identifier).Scan(&required, &admin, &shared)
+ WHERE u.id=? AND u.status='active' AND u.security_version=? AND e.address_key=? AND a.client_mode='all'`, id, version, identifier).Scan(&required, &shared)
 		} else {
-			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'), a.client_mode='allowlist'
+			err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)), a.client_mode='allowlist'
  FROM users u JOIN account_policies a ON a.user_id=u.id LEFT JOIN user_emails e ON e.user_id=u.id
  WHERE u.id=? AND u.status='active' AND u.security_version=? AND u.username_key=?
- AND ((a.client_mode='all' AND e.user_id IS NOT NULL) OR (`+sharedLoginPolicy+`))`, id, version, identifier).Scan(&required, &admin, &shared)
+ AND ((a.client_mode='all' AND e.user_id IS NOT NULL) OR (`+sharedLoginPolicy+`))`, id, version, identifier).Scan(&required, &shared)
 		}
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
@@ -114,19 +114,20 @@ func LoginPassword(ctx context.Context, st *storage.Store, h *Hasher, raw, passw
 		if err != nil {
 			return storage.Classify(err)
 		}
-		purpose, ttl := "session", int64(30*86400)
+		purpose, ttl, method := "session", int64(30*86400), "verified"
 		if shared {
 			if err := checkSharedClient(ctx, tx, id); err != nil {
 				return err
 			}
 			ttl = 8 * 3600
+			method = "password"
 		}
-		if required || admin {
-			purpose, ttl = "first", 600
+		if required {
+			purpose, ttl, method = "first", 600, "password"
 		}
-		result = LoginResult{Token: NewBrowserToken(), FirstOnly: required || admin, ExpiresAt: now + ttl}
+		result = LoginResult{Token: NewBrowserToken(), FirstOnly: required, ExpiresAt: now + ttl}
 		tokenHash, browserHash := digestKey(result.Token), digestKey(browser)
-		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at) VALUES(?,?,?,?,?,?,?)`, tokenHash[:], browserHash[:], id, version, purpose, now, result.ExpiresAt)
+		_, err = tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at,auth_method) VALUES(?,?,?,?,?,?,?,?)`, tokenHash[:], browserHash[:], id, version, purpose, now, result.ExpiresAt, method)
 		return err
 	})
 	if err != nil {
@@ -216,9 +217,6 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 // 动态码和经过设备用户验证的通行密钥共用会话期限，调用前须锁定用户并复核身份。
 func issueVerifiedSession(ctx context.Context, tx *storage.Store, p factorProof, now int64) (LoginResult, error) {
 	ttl := int64(30 * 86400)
-	if p.admin {
-		ttl = 8 * 3600
-	}
 	out := LoginResult{Token: NewBrowserToken(), ExpiresAt: now + ttl}
 	th := digestKey(out.Token)
 	_, err := tx.Exec(ctx, `INSERT INTO login_credentials(token_hash,browser_hash,user_id,security_version,purpose,issued_at,expires_at,auth_method) VALUES(?,?,?,?,'session',?,?,'verified')`, th[:], p.browser[:], p.id, p.version, now, out.ExpiresAt)

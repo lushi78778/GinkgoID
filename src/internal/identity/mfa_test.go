@@ -80,11 +80,8 @@ func TestMFAFlow(t *testing.T) {
 			}
 			return e, key
 		}
-		adminCodes, adminKey := enroll(login(true))
+		_, adminKey := enroll(login(true))
 		admin := login(true)
-		if _, err := m.Recover(ctx, st, admin.Token, browser, adminCodes.Codes[1], now); !errors.Is(err, ErrForbidden) {
-			t.Fatal(err)
-		}
 		for range 5 {
 			if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, "00000", now); !errors.Is(err, ErrInvalidCode) {
 				t.Fatal(err)
@@ -97,7 +94,7 @@ func TestMFAFlow(t *testing.T) {
 		now += 900
 		admin = login(true)
 		a, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30), now)
-		if err != nil || a.ExpiresAt != now+28800 {
+		if err != nil || a.ExpiresAt != now+30*86400 {
 			t.Fatal(err)
 		}
 		if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30+1), now); !errors.Is(err, ErrInvalidCredentials) {

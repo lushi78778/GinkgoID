@@ -108,9 +108,6 @@ func (p factorProof) canEnroll(ctx context.Context, s *storage.Store, now int64)
 	if err != nil {
 		return storage.Classify(err)
 	}
-	if p.admin {
-		return p.checkReplacement(ctx, s, now)
-	}
 	if !p.first || !hmac.Equal(recovery, p.token[:]) {
 		return ErrForbidden
 	}
@@ -194,11 +191,6 @@ func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, pa
 		}
 		if p.first {
 			if err := consumeProof(ctx, tx, p); err != nil {
-				return err
-			}
-		}
-		if p.admin {
-			if err := p.finishReplacement(ctx, tx, now); err != nil {
 				return err
 			}
 		}
@@ -309,14 +301,14 @@ func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, 
 	return out, nil
 }
 
-// Recover 仅签发受限的重新登记凭据。管理员需要独立复核，本入口不得核销其恢复码。
+// Recover 签发受限的重新登记凭据，管理员与普通账号走同一套恢复流程。
 func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, code string, now int64) (LoginResult, error) {
 	if len(code) != 26 {
 		return LoginResult{}, ErrInvalidCode
 	}
 	var out LoginResult
 	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
-		if !p.first || p.admin || p.method == "external" {
+		if !p.first || p.method == "external" {
 			return ErrForbidden
 		}
 		if err := editable(ctx, tx, p.id); err != nil {

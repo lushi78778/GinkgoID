@@ -28,7 +28,7 @@
       <a href="/developer">接入申请</a>
       <a href="/developers">接入文档</a>
     </nav>{{end}}
-    {{if .TransferAction}}<nav class="admin-links" aria-label="管理员工具">
+    {{if .Admin}}<nav class="admin-links" aria-label="管理员工具">
       <h2 class="muted">管理员工具</h2>
       <a href="/admin/users">账号管理</a>
       <a href="/admin/audit">操作审计</a>
@@ -59,21 +59,6 @@
       </form>
       {{end}}
     </section>
-
-    {{if .TransferAction}}
-    <details class="panel">
-      <summary>交接管理员权限</summary>
-      <form method="post" action="/account/transfer" class="space-y-4">
-        <input type="hidden" name="csrf" value="{{call .CSRF "/account/transfer"}}">
-        <input type="hidden" name="action_id" value="{{.TransferAction}}">
-        <p>请先核对接任人的主体标识。双方需在五分钟内完成强认证，接任人须已设置本站密码、动态码并保留恢复码。</p>
-        <label class="field">接任人主体标识<input name="target" required pattern="[A-Za-z0-9_\-]{22}" autocomplete="off"></label>
-        <label class="field">再次输入主体标识<input name="repeat_target" required autocomplete="off"></label>
-        <label><input type="checkbox" name="confirm" required> 确认交出我的管理员权限，双方都需重新登录</label>
-        <button class="btn btn-secondary">确认交接</button>
-      </form>
-    </details>
-    {{end}}
 
     {{if .CanChangeEmail}}
     <details id="account-email" class="panel">
@@ -129,7 +114,7 @@
           <span class="muted" role="status"></span>
         </dd></div>
         <div><dt>已验证邮箱</dt><dd>{{if .MaskedEmail}}{{.MaskedEmail}}{{else}}未绑定{{end}}</dd></div>
-        <div><dt>账号类型</dt><dd>{{if .TransferAction}}管理员{{else}}普通账号{{end}}</dd></div>
+        <div><dt>账号类型</dt><dd>{{if .Admin}}管理员{{else}}普通账号{{end}}</dd></div>
         {{if .CreatedAt}}<div><dt>注册时间（北京时间）</dt><dd><time datetime="{{.CreatedISO}}">{{.CreatedAt}}</time></dd></div>{{end}}
       </dl>
     </section>

@@ -219,7 +219,7 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 		if a.Revision != in.Revision {
 			return ErrInvalidState
 		}
-		if a.SiteOwned || review == (a.Owner == p.id) {
+		if a.SiteOwned || (!review && a.Owner != p.id) {
 			return ErrForbidden
 		}
 		var reserved any

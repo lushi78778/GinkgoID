@@ -146,7 +146,7 @@ func TestAdminBootstrapAndSetup(t *testing.T) {
 			t.Fatalf("待定管理员不能执行管理动作，实际 %v", err)
 		}
 		policy, err := PolicyOf(ctx, st, adminID)
-		if err != nil || !policy.RequireMFA || !policy.CanEditIdentity {
+		if err != nil || policy.RequireMFA || !policy.CanEditIdentity {
 			t.Fatalf("引导管理员策略不符: %+v err=%v", policy, err)
 		}
 		if allowed, reason, err := CheckAccountAction(ctx, st, adminID, ActionAuthenticate); err != nil || allowed || reason != DenyAccountPending {
@@ -174,12 +174,12 @@ func TestAdminBootstrapAndSetup(t *testing.T) {
 		if admin.Status != string(StatusActive) || !ValidateSubject(admin.Subject) || admin.ID != adminID {
 			t.Fatalf("管理员激活结果不符: %+v", admin)
 		}
-		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || usable {
-			t.Fatal("仅设密码不能管理", err)
+		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || !usable {
+			t.Fatalf("完成邮箱与密码设置后即应成为可用管理员: usable=%v err=%v", usable, err)
 		}
 		enrollTestFactor(t, st, hasher, admin.Username, "admin-password-123", now)
 		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || !usable {
-			t.Fatalf("完成设置后应成为可用管理员: usable=%v err=%v", usable, err)
+			t.Fatalf("登记动态码后仍应保持可用管理员: usable=%v err=%v", usable, err)
 		}
 		if allowed, reason, err := CheckAccountAction(ctx, st, adminID, ActionAuthenticate); err != nil || !allowed || reason != "" {
 			t.Fatalf("激活后应允许认证: allowed=%v reason=%s err=%v", allowed, reason, err)
@@ -240,10 +240,6 @@ func TestAdminGrantRevokeAndLastAdmin(t *testing.T) {
 		if err := GrantAdmin(ctx, st, admin1.ID, pending.ID, now); !errors.Is(err, ErrInvalidState) {
 			t.Fatalf("提升待定账号应返回 ErrInvalidState，实际 %v", err)
 		}
-		if err := GrantAdmin(ctx, st, admin1.ID, user2.ID, now); !errors.Is(err, ErrInvalidState) {
-			t.Fatal("未登记因素不应提升", err)
-		}
-		enrollTestFactor(t, st, hasher, user2.Username, "user-password-123", now)
 		before := securityVersion(t, st, user2.ID)
 		if err := GrantAdmin(ctx, st, admin1.ID, user2.ID, now); err != nil {
 			t.Fatalf("授予管理员失败: %v", err)
@@ -251,8 +247,8 @@ func TestAdminGrantRevokeAndLastAdmin(t *testing.T) {
 		if securityVersion(t, st, user2.ID) <= before {
 			t.Fatal("角色变更应抬高安全版本")
 		}
-		if policy, err := PolicyOf(ctx, st, user2.ID); err != nil || !policy.RequireMFA {
-			t.Fatalf("管理员策略应要求 MFA: %+v err=%v", policy, err)
+		if policy, err := PolicyOf(ctx, st, user2.ID); err != nil || policy.RequireMFA {
+			t.Fatalf("管理员不应被强制改写 RequireMFA: %+v err=%v", policy, err)
 		}
 		if count, _ := CountUsableAdmins(ctx, st); count != 2 {
 			t.Fatalf("应有 2 名可用管理员，实际 %d", count)

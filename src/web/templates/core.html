@@ -90,7 +90,7 @@
 <p>请私下保存撤销票据，持有者可撤销申请。请勿发送给他人。</p><textarea readonly aria-label="撤销票据" data-sensitive>{{.Receipt}}</textarea>
 <form action="/account/close" method="post"><input type="hidden" name="csrf" value="{{call .CSRF "/account/close"}}">
 <label><input type="checkbox" name="confirm" required> 已保存票据，确认申请注销</label><button class="btn btn-secondary">进入注销冷静期</button></form></details>
-{{else if .Admin}}<p>管理员须先交接权限。</p>{{end}}
+{{else if .Admin}}<p>作为最后一名管理员，请先在账号管理中授予其他账号管理员权限后再注销。</p>{{end}}
 <a href="/account">返回账号</a>
 {{else if eq .Screen "closure"}}
 <h1 class="page-title">注销进度</h1>
@@ -140,12 +140,7 @@
 <h1 class="page-title">恢复双重验证</h1>
 <form method="post" action="/recover" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call .CSRF "/recover"}}">
-{{if .Admin}}
-<p class="notice">管理员须在密码验证后 5 分钟内提交运维批准票据和恢复码。新验证器确认成功时，原通行密钥、旧恢复码和会话才会失效。</p>
-<label class="field">恢复批准票据<input type="password" name="permit" autocomplete="off" required></label>
-{{else}}
 <p class="notice">确认后，原验证器、全部通行密钥和会话立即失效。请在 5 分钟内重新登记。中断后需使用另一枚恢复码。</p>
-{{end}}
 <label class="field">未使用的恢复码<input name="recovery" type="password" autocomplete="off" required></label>
 <label><input name="confirm" type="checkbox" required> 我已了解影响，确认更换验证器</label>
 <button type="submit" class="btn btn-primary">确认恢复</button>

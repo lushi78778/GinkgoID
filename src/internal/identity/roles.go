@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"errors"
 
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
@@ -23,15 +22,13 @@ func HasRole(ctx context.Context, st *storage.Store, userID int64, role string) 
 	return ok, nil
 }
 
-// 提升、管理操作和最后管理员保护共用同一组条件。恢复中的普通账号不能被提升。
+// 提升、管理操作和最后管理员保护共用同一组条件：活跃个人账号即可，不强制绑定特定第二因素。
 const adminFactors = ` FROM users u
  JOIN user_emails e ON e.user_id=u.id
  JOIN user_passwords p ON p.user_id=u.id
  JOIN account_policies a ON a.user_id=u.id
- JOIN login_totp t ON t.user_id=u.id
- WHERE u.status='active' AND a.can_edit_identity=1 AND a.client_mode='all' AND t.recovery_hash IS NULL AND length(t.sealed_secret)>0
- AND EXISTS(SELECT 1 FROM login_recovery_codes c WHERE c.user_id=u.id)`
-const usableAdmin = adminFactors + ` AND a.require_mfa=1 AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')`
+ WHERE u.status='active' AND a.can_edit_identity=1 AND a.client_mode='all'`
+const usableAdmin = adminFactors + ` AND EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')`
 
 // IsUsableAdmin 只判断账号资格；入口仍须验证当前会话及操作时效。
 func IsUsableAdmin(ctx context.Context, st *storage.Store, userID int64) (bool, error) {
@@ -154,18 +151,6 @@ func GrantAdmin(ctx context.Context, st *storage.Store, actorID, targetID int64,
 // 调用方持有管理状态锁与目标行锁，并已核对接任资格。
 func grantAdminRole(ctx context.Context, tx *storage.Store, actorID, targetID, now int64) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, ?)`, targetID, now, actorID); err != nil {
-		return err
-	}
-	policy, err := PolicyOf(ctx, tx, targetID)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	if errors.Is(err, ErrNotFound) {
-		policy = DefaultPolicy()
-	}
-	policy.RequireMFA = true
-	policy.UpdatedAt = now
-	if err := writePolicy(ctx, tx, targetID, policy); err != nil {
 		return err
 	}
 	return bumpSecurityVersion(ctx, tx, targetID)

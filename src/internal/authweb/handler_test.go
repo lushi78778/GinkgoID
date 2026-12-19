@@ -137,12 +137,9 @@ func TestBrowserFlow(t *testing.T) {
 			post(confirm, "/setup", v, 400)
 			credentials := url.Values{"username": {"owner"}, "password": {"administrator-password"}}
 			post(login, "/login", credentials, 303)
-			get("/account", 303)
-			verify := request("/verify", "", "", "", 200)
-			if strings.Contains(verify.Header().Get("Content-Security-Policy"), "data:") {
-				t.Fatal("普通验证页不应开放内嵌图片")
-			}
-			setup := post(verify.Body.String(), "/enroll", url.Values{}, 200)
+			// 管理员不再强制首次登录绑定 TOTP，登录后直接进入账户页并可自愿登记。
+			accountPage := get("/account", 200)
+			setup := post(accountPage, "/enroll", url.Values{}, 200)
 			if !strings.Contains(setup.Header().Get("Content-Security-Policy"), "img-src 'self' data:") || setup.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal("二维码登记页应只在原 CSP 上放行内嵌图片，并禁止缓存")
 			}
@@ -162,18 +159,7 @@ func TestBrowserFlow(t *testing.T) {
 				return codes[1][1]
 			}
 			recovery := activate(enroll)
-			var id int64
-			if err := st.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", "owner").Scan(&id); err != nil {
-				t.Fatal(err)
-			}
-			admin, err := identity.UserByID(ctx, st, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			permit, err := identity.ApproveAdminRecovery(ctx, st, admin.Subject, time.Now().Unix())
-			if err != nil {
-				t.Fatal(err)
-			}
+			post(get("/account", 200), "/logout", url.Values{}, 303)
 			login = post(get("/login", 200), "/identify", url.Values{"username": {"owner"}}, 200).Body.String()
 			post(login, "/login", credentials, 303)
 			verifyPage := get("/verify", 200)
@@ -191,14 +177,14 @@ func TestBrowserFlow(t *testing.T) {
 				}
 			}
 			recoverPage := get("/recover", 200)
-			if !strings.Contains(recoverPage, `name="permit"`) {
-				t.Fatal("缺少批准输入框")
+			if strings.Contains(recoverPage, `name="permit"`) {
+				t.Fatal("管理员恢复页不应再要求离线批准票据")
 			}
 			form := url.Values{"recovery": {recovery}, "confirm": {"on"}}
-			post(recoverPage, "/recover", form, 400)
-			form.Set("permit", permit)
-			next := post(recoverPage, "/recover", form, 200).Body.String()
-			if strings.Contains(next, permit) || strings.Contains(next, recovery) {
+			post(recoverPage, "/recover", form, 303)
+			nextVerify := get("/verify", 200)
+			next := post(nextVerify, "/enroll", url.Values{}, 200).Body.String()
+			if strings.Contains(next, recovery) {
 				t.Fatal("回显旧恢复凭据")
 			}
 			get("/account", 303)

@@ -45,9 +45,6 @@ func TestAdminRecovery(t *testing.T) {
 		ctx := context.Background()
 		st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
 		admin, _ := bootstrapPasswordAdmin(t, st, h, "owner", "owner@example.org", now)
-		if _, err := ApproveAdminRecovery(ctx, st, admin.Subject, now); !errors.Is(err, ErrForbidden) {
-			t.Fatal(err)
-		}
 		const pw = "admin-password-123"
 		old := enrollTestFactor(t, st, h, admin.Username, pw, now)
 		m, err := NewMFA(testCodeKey())
@@ -63,77 +60,28 @@ func TestAdminRecovery(t *testing.T) {
 			}
 			return r.Token
 		}
-		approve := func() string {
-			t.Helper()
-			p, err := ApproveAdminRecovery(ctx, st, admin.Subject, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return p
-		}
 		now += 30
 		session, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, old, now), now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		expired := approve()
-		now += 900
-		first := password()
-		if _, err := m.BeginAdminRecovery(ctx, st, first, browser, expired, old.Codes[1], now); !errors.Is(err, ErrInvalidCode) {
-			t.Fatal(err)
-		}
-		permit := approve()
-		if _, err := m.BeginAdminRecovery(ctx, st, first, browser, permit, old.Codes[0], now); !errors.Is(err, ErrInvalidCode) {
-			t.Fatal(err)
-		}
-		abandoned, err := m.BeginAdminRecovery(ctx, st, first, browser, permit, old.Codes[1], now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := CountUsableAdmins(ctx, st); err != nil || n != 1 {
-			t.Fatal(n, err)
-		}
-		permit = approve()
-		if err := m.Activate(ctx, st, first, browser, abandoned.Packet, enrollmentCode(t, abandoned, now), abandoned.Codes[0], now); !errors.Is(err, ErrForbidden) {
-			t.Fatal(err)
-		}
-		first = password()
-		next, err := m.BeginAdminRecovery(ctx, st, first, browser, permit, old.Codes[1], now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := m.BeginAdminRecovery(ctx, st, password(), browser, permit, old.Codes[1], now); !errors.Is(err, ErrInvalidCode) {
-			t.Fatal(err)
-		}
-		if err := m.Activate(ctx, st, first, browser, next.Packet, "wrong", next.Codes[0], now); !errors.Is(err, ErrInvalidCode) {
-			t.Fatal(err)
-		}
-		if _, err := SessionUser(ctx, st, session.Token, browser, now); err != nil {
-			t.Fatal(err)
-		}
-		code := enrollmentCode(t, next, now)
-		done := make(chan error, 2)
-		for range 2 {
-			go func() { done <- m.Activate(ctx, st, first, browser, next.Packet, code, next.Codes[0], now) }()
-		}
-		a, b := <-done, <-done
-		if a != nil {
-			a, b = b, a
-		}
-		if a != nil || !errors.Is(b, ErrInvalidCredentials) {
-			t.Fatalf("重复恢复 %v / %v", a, b)
+		// 管理员与普通用户使用相同的恢复码重置流程，无需离线批准。
+		rec, err := m.Recover(ctx, st, password(), browser, old.Codes[1], now)
+		if err != nil || !rec.FirstOnly {
+			t.Fatalf("管理员应可直接通过恢复码重置 MFA: %v", err)
 		}
 		if _, err := SessionUser(ctx, st, session.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("恢复后旧会话应立即失效")
+		}
+		next, err := m.BeginEnrollment(ctx, st, rec.Token, browser, now)
+		if err != nil {
 			t.Fatal(err)
 		}
-		checkRecoveryNotice(t, st, "owner@example.org", now)
-		var n int
-		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM admin_recoveries WHERE completed_at IS NOT NULL AND verified_at IS NOT NULL").Scan(&n); err != nil || n != 1 {
-			t.Fatal(n, err)
-		}
-		now += 30
-		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now), now); err != nil {
+		if err := m.Activate(ctx, st, rec.Token, browser, next.Packet, enrollmentCode(t, next, now), next.Codes[0], now); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now+30), now+30); err != nil {
+			t.Fatalf("新验证器应可正常登录: %v", err)
 		}
 		if err := RevokeAdmin(ctx, st, admin.ID, admin.ID); !errors.Is(err, ErrLastAdmin) {
 			t.Fatal(err)

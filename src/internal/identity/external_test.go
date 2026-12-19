@@ -64,8 +64,8 @@ func TestExternalIdentity(t *testing.T) {
 				}
 				first := password()
 				bind := ExternalContext{Browser: browser, BindingSession: first.Token}
-				if _, err := e.Begin(ctx, bind, "src"); !errors.Is(err, ErrForbidden) {
-					t.Fatal("密码会话不应允许绑定", err)
+				if _, err := e.Begin(ctx, bind, "src"); err != nil {
+					t.Fatal("本地密码验证后的正式会话应允许发起绑定", err)
 				}
 				m, err := NewMFA(testCodeKey())
 				if err != nil {

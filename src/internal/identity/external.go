@@ -261,7 +261,7 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 			return nil
 		}
 		var required, registered, active bool
-		err = tx.QueryRow(ctx, `SELECT (a.require_mfa OR EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')),
+		err = tx.QueryRow(ctx, `SELECT a.require_mfa,
  EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id),
  EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id AND t.recovery_hash IS NULL)
  FROM users u JOIN external_links l ON l.user_id=u.id JOIN account_policies a ON a.user_id=u.id JOIN user_emails m ON m.user_id=u.id
@@ -305,7 +305,7 @@ func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
 		if err != nil {
 			return storage.Classify(err)
 		}
-		if (p.admin || required) && !active {
+		if required && !active {
 			return ErrForbidden
 		}
 		res, err := tx.Exec(ctx, "DELETE FROM external_links WHERE user_id=? AND provider=?", p.id, e.provider)

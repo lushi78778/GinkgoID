@@ -73,15 +73,7 @@ func (a *handler) recoverAccount(w http.ResponseWriter, r *http.Request, p *page
 		return identity.ErrInvalidInput
 	}
 	code := strings.TrimSpace(f("recovery"))
-	if admin {
-		enrollment, err := a.m.BeginAdminRecovery(ctx, a.st, token, browser, strings.TrimSpace(f("permit")), code, now)
-		if err != nil {
-			return err
-		}
-		p.Enroll, p.Screen = enrollment, "enroll"
-		return nil
-	}
-	// 普通账号立即清除旧设备，随后只允许重新登记。跳转后表单会使用新凭据生成 CSRF。
+	// 管理员与普通账号走同一套恢复流程：立即清除旧设备，随后重新登记。
 	result, err := a.m.Recover(ctx, a.st, token, browser, code, now)
 	if err != nil {
 		return err

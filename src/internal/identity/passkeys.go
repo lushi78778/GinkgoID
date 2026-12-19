@@ -398,7 +398,7 @@ func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [
 		if err != nil {
 			return storage.Classify(err)
 		}
-		if !password || ((policy.RequireMFA || p.admin) && !totp) {
+		if !password || (policy.RequireMFA && !totp) {
 			return ErrForbidden
 		}
 		res, err := tx.Exec(ctx, "DELETE FROM login_passkeys WHERE user_id=? AND key_hash=?", p.id, hash[:])

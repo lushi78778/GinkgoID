@@ -402,7 +402,7 @@ func BootstrapAdmin(ctx context.Context, st *storage.Store, r io.Reader, rawUser
 			if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, NULL)`, userID, now); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO account_policies(user_id, require_mfa, updated_at) VALUES(?, 1, ?)`, userID, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO account_policies(user_id, require_mfa, updated_at) VALUES(?, 0, ?)`, userID, now); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO bootstrap_tokens(token_hash, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)`,

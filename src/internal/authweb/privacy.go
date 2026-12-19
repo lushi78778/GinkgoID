@@ -31,10 +31,18 @@ func (a *handler) privacy(w http.ResponseWriter, r *http.Request, p *page, o ide
 		if !policy.CanEditIdentity {
 			return identity.ErrForbidden
 		}
+		lastAdmin := false
+		if admin {
+			count, err := identity.CountUsableAdmins(ctx, a.st)
+			if err != nil {
+				return err
+			}
+			lastAdmin = count <= 1
+		}
 		p.Screen = "privacy"
-		p.Admin = admin
+		p.Admin = lastAdmin
 		p.ExportAllowed = policy.CanExportData
-		if policy.CanCloseAccount && !admin {
+		if policy.CanCloseAccount && !lastAdmin {
 			p.Receipt = base64.RawURLEncoding.EncodeToString(a.mac("closure", o.Token, o.Browser))
 		}
 	case "/account/close":
