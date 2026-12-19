@@ -1,6 +1,16 @@
 /* 在 Go 表单和浏览器 WebAuthn API 之间转换数据。
    服务端先提供挑战，设备返回对挑战的响应，再由服务端验签并消费挑战。 */
 (() => {
+  let activeAbort;
+  function nextSignal() {
+    if (activeAbort) activeAbort.abort();
+    activeAbort = typeof AbortController === "function" ? new AbortController() : null;
+    return activeAbort ? activeAbort.signal : undefined;
+  }
+  window.addEventListener("pagehide", () => {
+    if (activeAbort) activeAbort.abort();
+  });
+
   function decode(value) {
     const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
     const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
@@ -120,7 +130,10 @@
         showStatus("请在设备上确认通行密钥。");
         if (register) {
           // 直接在本次点击中调用 WebAuthn，保留浏览器要求的用户手势。
-          const credential = await navigator.credentials.create(registration.options);
+          const credential = await navigator.credentials.create({
+            ...registration.options,
+            signal: nextSignal(),
+          });
           if (!credential) {
             showStatus("操作已取消，可以重试。");
             return;
@@ -135,7 +148,7 @@
             throw error;
           }
           navigating = true;
-          window.location.assign(form.action);
+          window.location.assign("/account");
           return;
         }
 
@@ -143,6 +156,7 @@
         const start = await post(form, fields);
         const credential = await navigator.credentials.get({
           publicKey: publicKeyOptions(start.options.publicKey, false),
+          signal: nextSignal(),
         });
         if (!credential) {
           showStatus("操作已取消，可以重试。");
@@ -154,6 +168,7 @@
         HTMLFormElement.prototype.submit.call(form);
       } catch (error) {
         const message = error instanceof DOMException ? {
+          AbortError: "上次通行密钥验证已中止，请重试。",
           NotAllowedError: "未完成设备验证。可以重试，或选择其他登录方式。",
           InvalidStateError: "该设备上已有此账号的通行密钥，请换一个设备或密码管理器。",
           SecurityError: "当前网址或浏览器不允许使用通行密钥，请从身份服务的 HTTPS 页面重试。",

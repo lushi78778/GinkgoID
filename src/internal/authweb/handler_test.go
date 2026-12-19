@@ -471,6 +471,12 @@ func TestExternalBrowser(t *testing.T) {
 		bind := authorize("bind", get("/account", 200))
 		post(bind, "/auth/github/bind/confirm", url.Values{"password": {"wrong"}}, 400)
 		post(bind, "/auth/github/bind/confirm", url.Values{"password": {password}}, 303)
+		acct := get("/account", 200)
+		// 测试关闭动态验证码：错密码拒绝，正确密码关闭并续签会话，退出后可直接密码登录。
+		post(acct, "/account/totp/remove", url.Values{"password": {"wrong"}, "confirm": {"on"}}, 400)
+		post(acct, "/account/totp/remove", url.Values{"password": {password}, "confirm": {"on"}}, 303)
+		post(get("/account", 200), "/logout", url.Values{}, 303)
+		local()
 		get("/account", 200)
 	})
 }

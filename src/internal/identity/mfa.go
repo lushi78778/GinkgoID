@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"strconv"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -376,6 +377,87 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 	}
 	if out.Token == "" {
 		return LoginResult{}, ErrInvalidCode
+	}
+	return out, nil
+}
+
+// HasActiveTOTP 报告账号当前是否已启用动态验证码，供账户页展示关闭入口。
+func HasActiveTOTP(ctx context.Context, s *storage.Store, userID int64) (bool, error) {
+	var ok bool
+	if err := s.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL)", userID).Scan(&ok); err != nil {
+		return false, storage.Classify(err)
+	}
+	return ok, nil
+}
+
+// DisableTOTPAndRenew 在 5 分钟本地强认证与当前密码复核后关闭动态验证码并清除恢复码，
+// 同时解除 require_mfa 策略、抬高安全版本撤销其他设备会话，并为当前浏览器无缝续签新会话。
+func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token, browser, password string, now int64) (LoginResult, error) {
+	if h == nil {
+		return LoginResult{}, ErrInvalidInput
+	}
+	pre, err := proof(ctx, s, token, browser, now)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if pre.first || pre.method != "verified" || now-pre.issued >= 300 {
+		return LoginResult{}, ErrForbidden
+	}
+	if err := editable(ctx, s, pre.id); err != nil {
+		return LoginResult{}, err
+	}
+	if err := s.WithTx(ctx, func(tx *storage.Store) error {
+		return reserveBudget(ctx, tx, "mfa-disable", digestKey(strconv.FormatInt(pre.id, 10)), 5, 600, now)
+	}); err != nil {
+		return LoginResult{}, err
+	}
+	ok, err := CheckPassword(ctx, s, h, pre.id, password)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if !ok {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	var out LoginResult
+	err = s.WithTx(ctx, func(tx *storage.Store) error {
+		if err := tx.LockUser(ctx, pre.id); err != nil {
+			return err
+		}
+		p, err := proof(ctx, tx, token, browser, now)
+		if err != nil {
+			return err
+		}
+		if p.id != pre.id || p.first || p.method != "verified" || now-p.issued >= 300 {
+			return ErrForbidden
+		}
+		if err := editable(ctx, tx, p.id); err != nil {
+			return err
+		}
+		var hasPassword bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?)", p.id).Scan(&hasPassword); err != nil {
+			return storage.Classify(err)
+		}
+		if !hasPassword {
+			return ErrForbidden
+		}
+		res, err := tx.Exec(ctx, "DELETE FROM login_totp WHERE user_id=? AND recovery_hash IS NULL", p.id)
+		if err != nil {
+			return err
+		}
+		if err := requireOne(res.RowsAffected()); err != nil {
+			return ErrNotFound
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM login_recovery_codes WHERE user_id=?", p.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE account_policies SET require_mfa=0, updated_at=? WHERE user_id=?", now, p.id); err != nil {
+			return err
+		}
+		out, err = bumpAndReissue(ctx, tx, p, now)
+		return err
+	})
+	if err != nil {
+		return LoginResult{}, err
 	}
 	return out, nil
 }

@@ -49,6 +49,18 @@
       <p class="muted">敏感操作需在本地强认证后 5 分钟内完成；如已超时可<a class="link" href="/reauth">重新验证身份</a>。</p>
       {{template "passkey" .}}
       {{if .CanEnroll}}{{template "enroll" .}}{{end}}
+      {{if .HasTOTP}}
+      <details class="panel">
+        <summary>关闭动态验证码</summary>
+        <form method="post" action="/account/totp/remove" class="space-y-4">
+          <input type="hidden" name="csrf" value="{{call .CSRF "/account/totp/remove"}}">
+          <p>关闭后将删除当前验证器与恢复码，并撤销其他设备会话，当前浏览器保持登录。</p>
+          <label class="field">本站密码<input type="password" name="password" required autocomplete="current-password"></label>
+          <label><input type="checkbox" name="confirm" required> 确认关闭动态验证码</label>
+          <button class="btn btn-secondary">确认关闭</button>
+        </form>
+      </details>
+      {{end}}
       {{range .Passkeys}}
       <form method="post" action="/account/passkey/remove" class="panel space-y-4">
         <input type="hidden" name="csrf" value="{{call $.CSRF "/account/passkey/remove"}}">

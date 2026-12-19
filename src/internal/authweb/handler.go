@@ -77,7 +77,7 @@ type page struct {
 	Providers                             map[string]bool
 	Provider, Mode, Submit, Resend        string
 	Admin, CanRecover                     bool
-	CanEnroll                             bool
+	CanEnroll, HasTOTP                    bool
 	Screen, Name, Message, Email, Subject string
 	Enroll                                identity.Enrollment
 	EnrollQR                              template.URL
@@ -469,6 +469,10 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				if err != nil {
 					return err
 				}
+				p.HasTOTP, err = identity.HasActiveTOTP(ctx, a.st, id)
+				if err != nil {
+					return err
+				}
 				p.Passkeys, err = a.keys.Summaries(ctx, id)
 				if err != nil {
 					return err
@@ -611,18 +615,25 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		return nil
 	case "/account/email/send", "/account/email":
 		return a.changeEmail(w, r, p, browser, token, source)
-	case "/account/password", "/account/passkey/remove":
-		if path == "/account/password" {
+	case "/account/password", "/account/passkey/remove", "/account/totp/remove":
+		switch path {
+		case "/account/password":
 			if f("next") != f("repeat") {
 				p.Screen = "security-error"
 				return identity.ErrInvalidInput
 			}
 			result, err = identity.ChangeSessionPasswordAndRenew(ctx, a.st, a.h, token, browser, f("current"), f("next"))
-		} else {
+		case "/account/passkey/remove":
 			if f("confirm") != "on" {
 				return identity.ErrInvalidInput
 			}
 			result, err = a.keys.RemoveByReferenceAndRenew(ctx, token, browser, f("reference"), now)
+		case "/account/totp/remove":
+			if f("confirm") != "on" {
+				p.Screen = "security-error"
+				return identity.ErrInvalidInput
+			}
+			result, err = identity.DisableTOTPAndRenew(ctx, a.st, a.h, token, browser, f("password"), now)
 		}
 		if err != nil {
 			p.Screen = "security-error"
