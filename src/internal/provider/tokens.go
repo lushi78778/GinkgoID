@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/hmac"
+	"errors"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
@@ -11,6 +12,14 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
+// 刷新每次只延长单枚令牌的可用期，绝不推进首次换码确定的授权族截止时间。
+const (
+	accessLifetime  = 10 * 60
+	refreshLifetime = 30 * 86400
+	familyLifetime  = 90 * 86400
+)
+
+// Tokens 的主体、认证时间和会话标识仅用于签发 ID Token。
 type Tokens struct {
 	Access              string `json:"access_token"`
 	Refresh             string `json:"refresh_token,omitempty"`
@@ -29,25 +38,30 @@ func (Tokens) GoString() string { return "<redacted>" }
 func Exchange(ctx context.Context, s *storage.Store, c Client, code, uri, verifier string) (Tokens, error) {
 	return issue(ctx, s, c, code, uri, verifier, false)
 }
+
+// Refresh 只允许离线授权在原授权族期限内换取单一后继。
 func Refresh(ctx context.Context, s *storage.Store, c Client, token string) (Tokens, error) {
 	return issue(ctx, s, c, token, "", "", true)
 }
+
 func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier string, refresh bool) (Tokens, error) {
 	var out Tokens
 	if len(raw) != 43 || len(c.digest) != 32 {
 		return out, ErrGrant
 	}
-	selector := " FROM op_grants g" + joins + " WHERE g.code_hash=? AND g.client_id=?"
+	selector := " WHERE g.code_hash=? AND g.client_id=?"
 	used := "g.phase='issued'"
 	phase := "code"
 	if refresh {
-		selector = " FROM op_grants g" + joins + " JOIN op_tokens t ON t.grant_hash=g.grant_hash WHERE t.token_hash=? AND t.kind='refresh' AND g.client_id=?"
+		selector = " JOIN op_tokens t ON t.grant_hash=g.grant_hash WHERE t.token_hash=? AND t.kind='refresh' AND g.client_id=?"
 		used = "t.used_at IS NOT NULL"
 		phase = "issued"
 	}
 	key := hash(raw)
 	var uid int64
-	err := s.QueryRow(ctx, "SELECT g.user_id"+selector, key, c.ID).Scan(&uid)
+	// 预检只按凭据索引定位锁对象。会话、客户端密钥和各项修订都在持锁后重新读取。
+	var family []byte
+	err := s.QueryRow(ctx, "SELECT g.user_id,g.grant_hash FROM op_grants g"+selector, key, c.ID).Scan(&uid, &family)
 	if storage.IsNoRows(err) {
 		return out, ErrGrant
 	}
@@ -63,12 +77,22 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		if err := tx.LockClient(ctx, c.ID); err != nil {
 			return err
 		}
+		// 刷新只写子令牌。若在读取族状态之后才遇到并发撤销，会错误返回已无效的后继。
+		if err := tx.LockGrant(ctx, family); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return ErrGrant
+			}
+			return err
+		}
 		now := time.Now().Unix()
-		var family, sub, digest []byte
+		var sub, digest []byte
 		var redirect, challenge, status string
 		var valid, consumed, online bool
 		var end int64
-		err := tx.QueryRow(ctx, "SELECT g.grant_hash,u.subject,c.secret_digest,g.redirect_uri,g.challenge,g.phase,g.scope,g.nonce,g.auth_time,g.expires_at,("+active+"),("+used+"),"+live+selector, now, key, c.ID).Scan(&family, &sub, &digest, &redirect, &challenge, &status, &out.Scope, &out.Nonce, &out.AuthTime, &end, &valid, &consumed, &online)
+		err := tx.QueryRow(ctx, `SELECT u.subject,c.secret_digest,g.redirect_uri,g.challenge,g.phase,g.scope,
+ g.nonce,g.auth_time,g.expires_at,(`+active+`),(`+used+`),`+live+`
+ FROM op_grants g`+joins+selector+" AND g.grant_hash=? AND g.user_id=?", now, key, c.ID, family, uid).Scan(
+			&sub, &digest, &redirect, &challenge, &status, &out.Scope, &out.Nonce, &out.AuthTime, &end, &valid, &consumed, &online)
 		if storage.IsNoRows(err) {
 			return ErrGrant
 		}
@@ -80,11 +104,11 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		}
 		if consumed {
 			replay = true
-			_, err = tx.Exec(ctx, "UPDATE op_grants SET phase='revoked' WHERE grant_hash=?", family)
+			_, err = tx.Exec(ctx, "UPDATE op_grants SET phase='revoked' WHERE grant_hash=? AND phase='issued'", family)
 			return err
 		}
 		offline := model.HasScope(out.Scope, "offline_access")
-		if !valid || status != phase || end <= now || !online && (!refresh || !offline) {
+		if !valid || status != phase || end <= now || (refresh && !offline) || (!refresh && !online) {
 			return ErrGrant
 		}
 		if refresh {
@@ -99,9 +123,9 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 			if uri != redirect || !oidc.VerifyS256(verifier, challenge) {
 				return ErrGrant
 			}
-			end = now + 600
+			end = now + accessLifetime
 			if offline {
-				end = now + 90*86400
+				end = now + familyLifetime
 			}
 			res, err := tx.Exec(ctx, "UPDATE op_grants SET phase='issued',expires_at=? WHERE grant_hash=? AND phase='code'", end, family)
 			if err != nil {
@@ -113,15 +137,15 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		}
 		out.Subject, out.SID = encode(sub), encode(family)
 		out.Type = "Bearer"
-		out.Expires = min(end-now, 600)
+		out.Expires = min(end-now, accessLifetime)
 		add := func(kind string, ttl int64) (string, error) {
 			raw := identity.NewBrowserToken()
 			_, err := tx.Exec(ctx, "INSERT INTO op_tokens(token_hash,grant_hash,kind,expires_at) VALUES(?,?,?,?)", hash(raw), family, kind, min(end, now+ttl))
 			return raw, err
 		}
-		out.Access, err = add("access", 600)
+		out.Access, err = add("access", accessLifetime)
 		if err == nil && offline {
-			out.Refresh, err = add("refresh", 30*86400)
+			out.Refresh, err = add("refresh", refreshLifetime)
 		}
 		return err
 	})
@@ -146,15 +170,19 @@ func Inspect(ctx context.Context, s *storage.Store, raw string, caller *Client) 
 		return i, ErrGrant
 	}
 	var sub, digest []byte
-	var allowed bool
+	var allowed, online bool
 	now := time.Now().Unix()
-	err := s.QueryRow(ctx, `SELECT u.subject,u.username,g.scope,g.client_id,t.expires_at,c.secret_digest,o.introspection
- FROM op_tokens t JOIN op_grants g ON g.grant_hash=t.grant_hash`+joins+` WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>? AND g.phase='issued' AND g.expires_at>? AND `+active+` AND (g.scope LIKE '%offline_access%' OR `+live+")", hash(raw), now, now, now).Scan(&sub, &i.Username, &i.Scope, &i.Client, &i.Expires, &digest, &allowed)
+	err := s.QueryRow(ctx, `SELECT u.subject,u.username,g.scope,g.client_id,t.expires_at,c.secret_digest,o.introspection,`+live+`
+ FROM op_tokens t JOIN op_grants g ON g.grant_hash=t.grant_hash`+joins+` WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>? AND g.phase='issued' AND g.expires_at>? AND `+active, now, hash(raw), now, now).Scan(&sub, &i.Username, &i.Scope, &i.Client, &i.Expires, &digest, &allowed, &online)
 	if storage.IsNoRows(err) {
 		return Info{}, ErrGrant
 	}
 	if err != nil {
 		return Info{}, err
+	}
+	// LIKE 会把下划线当通配符。只有明确登记的完整离线范围可以跨会话自然到期。
+	if !online && !model.HasScope(i.Scope, "offline_access") {
+		return Info{}, ErrGrant
 	}
 	if caller != nil && (!allowed || !caller.Introspect || caller.ID != i.Client || !hmac.Equal(caller.digest, digest)) {
 		return Info{}, ErrGrant

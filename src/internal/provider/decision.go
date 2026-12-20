@@ -114,7 +114,7 @@ func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, 
 				return err
 			}
 		}
-		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(p.deadline, now+60), key)
+		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(p.deadline, now+codeLifetime), key)
 		if err != nil {
 			return err
 		}

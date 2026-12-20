@@ -528,6 +528,16 @@ RP 先销毁本站会话。需要联动 OP 时，导航至 Discovery 的 `end_se
 
 刷新采用单一后继轮换，RP 应串行刷新并原子保存新凭据。重用已消费的授权码或刷新令牌会撤销对应授权族。换码结果未知时重新发起授权，刷新错误应清理失效凭据，避免盲目重放。普通授权依赖现有 OP 会话；离线授权可跨会话自然到期，但主动退出当前浏览器、撤回、账号安全变更或应用处置可以提前终止它。
 
+| 操作 | 影响范围 | 保留内容 |
+| --- | --- | --- |
+| 同意页拒绝 | 结束本次待办，不签码 | 其他授权族和原有同意 |
+| RP 调用 `/revoke` 或已消费凭据重放 | 结束该凭据所在的授权族，包括已轮换的后继 | 其他授权族、账号的在线同意和 OP 会话 |
+| 账号中心撤回 | 本人对指定客户端的在线同意、待办、未消费码和全部授权族 | 其他客户端及 OP 会话 |
+| 主动退出 | 当前浏览器历次会话及在线、离线授权族，共享账号在这些会话下的同意 | 其他浏览器和个人账号已记住的在线同意 |
+| 全站授权修订前进 | 旧修订的同意和授权失效，下次需重新同意 | 有效的 OP 登录会话 |
+
+刷新响应的 `expires_in` 会随授权族剩余时间缩短。客户端应以实际返回值为准。到期判定独立于后台清理，库里尚未删除的记录也可能已经失效。
+
 ### 7.8 Demo RP 与共享账号演示
 
 [Demo RP](https://demo.sso.xray.top/) 是独立部署的示例网站。OP 中需要建立对应客户端并在 RP 使用新凭据。线上普通流程由个人账号持有应用、管理员审批，然后由管理员将专用演示账号绑定唯一活动 Client ID。
@@ -747,7 +757,7 @@ GinkgoID/
 | [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
 | [authweb](src/internal/authweb) | `handler.go` 装配和入口分流，`browser.go` 浏览器请求校验，`routes.go` 路径分派，`render.go` 响应与模板。账号、登录、协议和门户的具体入口见下表。 |
 | [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`management.go`/`portal.go` 管理，`governance.go` 注销。 |
-| [provider](src/internal/provider) | `grants.go` 授权状态，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订。 |
+| [provider](src/internal/provider) | `grants.go` 授权状态，`decision.go` 确认与签码，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订。 |
 | [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
 | [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
 | [docs](docs) | 文档源码、公开内容生成器和生成 HTML。 |
@@ -1034,7 +1044,7 @@ OP 负责验证用户身份、账号及授权状态；浏览器在可信 HTTPS �
 
 ID Token 使用 RS256 签发。JWKS 可以同时发布新旧公钥。Access/Refresh Token 使用不透明随机串，数据库中使用摘要作为查找凭据。业务授权在账号状态、安全版本、客户端状态和全站及应用授权修订的共同约束下生效。
 
-授权码先确认客户端归属再处理已消费码的重放，首次换码需要原精确回调和 S256 verifier。刷新令牌使用单一后继轮换；同族重放撤销。客户端密钥变化由客户端锁保护；常规轮换与泄露轮换分别确定授权处置。
+换码和刷新先按摘要定位，再依次锁定账号、客户端和授权族。持锁后重读当前状态，复核安全版本、授权修订和逐字匹配的回调地址。授权码先确认客户端归属再处理已消费码的重放，首次换码需要原精确回调和 S256 verifier。刷新令牌使用单一后继轮换；同族重放撤销。客户端密钥变化由客户端锁保护；常规轮换与泄露轮换分别确定授权处置。
 
 用户撤回应用授权会同时处理可复用同意、待办、旧码及在线/离线派生授权。应用说明实质变动发布应用修订，OP 全站授权变动推进全站授权修订。两者独立于公开协议文本的修订日期。旧 ID Token 本身为已签名的短期身份结果，RP 应结合独立的会话生命周期和实际 OP 凭据状态处理授权变化。
 

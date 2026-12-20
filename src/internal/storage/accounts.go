@@ -37,6 +37,15 @@ func (s *Store) LockClient(ctx context.Context, id string) error {
 	return s.lockRow(ctx, "SELECT 1 FROM clients WHERE client_id=?", id)
 }
 
+// LockGrant 在账号和客户端之后锁定授权族，串行化刷新、主动撤销与浏览器退出。
+// SQLite 的写事务已独占写入，下一条业务查询会检查该行是否存在。
+func (s *Store) LockGrant(ctx context.Context, key []byte) error {
+	if s.driver == DriverSQLite && s.tx != nil && !s.readOnly {
+		return nil
+	}
+	return s.lockRow(ctx, "SELECT 1 FROM op_grants WHERE grant_hash=?", key)
+}
+
 func (s *Store) lockRow(ctx context.Context, q string, id any) error {
 	if s.tx == nil || s.readOnly {
 		return ErrConstraint

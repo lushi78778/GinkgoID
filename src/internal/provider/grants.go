@@ -83,6 +83,12 @@ func (r Request) RequiresReauth(issued, now int64) bool {
 	return r.MaxAge != nil && (*r.MaxAge == 0 || now-issued >= *r.MaxAge)
 }
 
+// 授权时间均为 Unix 秒。精确到达截止时间即失效，复用同意和手动同意共用同一码期限。
+const (
+	consentLifetime = 10 * 60
+	codeLifetime    = 60
+)
+
 type Session struct{ Token, Browser string }
 
 func (Session) String() string   { return "<redacted>" }
@@ -97,11 +103,14 @@ type Consent struct {
 // Authorization 返回待确认流程句柄或已签发的一次性授权码。
 type Authorization struct{ Handle, Code string }
 
-// 账号安全版本是策略和认证材料的撤销边界。已登记的离线授权只豁免会话自然到期，且仅限个人未受限账号。
+// 账号安全版本、站点与应用修订共同约束待办、授权码和令牌。
+// 两库的默认排序规则不同。按主键定位后用 HEX 核对原始字节，避免 MySQL 将不同路径视为相等。
+// 离线权限只能收紧策略。豁免会话自然到期还须由 Go 按完整 scope 名称判定。
 const active = `u.status='active' AND u.security_version=g.security_version AND c.status='active'
  AND g.authorization_revision=i.authorization_revision AND g.notice_revision=o.notice_revision
- AND o.redirect_uri=g.redirect_uri AND (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id)))
- AND (g.scope NOT LIKE '%offline_access%' OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
+ AND HEX(c.client_id)=HEX(g.client_id) AND HEX(o.redirect_uri)=HEX(g.redirect_uri)
+ AND (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id)))
+ AND (INSTR(CONCAT(' ',g.scope,' '),' offline_access ')=0 OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
 const joins = ` JOIN users u ON u.id=g.user_id JOIN account_policies a ON a.user_id=u.id
  JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id JOIN instance_meta i ON i.id=1 `
 const sessionBinding = `s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version`
@@ -157,7 +166,7 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 		if err != nil {
 			return err
 		}
-		deadline := min(now+600, session.expires)
+		deadline := min(now+consentLifetime, session.expires)
 		if r.MinAuthTime > 0 && session.issued < r.MinAuthTime {
 			return ErrLogin
 		}
@@ -190,7 +199,7 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 			out.Code = identity.NewBrowserToken()
 			codeHash = hash(out.Code)
 			consentAt = acceptedAt
-			deadline = min(now+60, deadline)
+			deadline = min(now+codeLifetime, deadline)
 		} else {
 			out.Handle = handle
 		}
@@ -241,10 +250,12 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 		if !policy.CanWithdrawClientConsent() {
 			return identity.ErrForbidden
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE user_id=? AND client_id=?", id, client); err != nil {
+		// 保留联合索引定位，再核对原始编号。表单中的大小写变体应与未知客户端一样不产生变更。
+		const owner = "user_id=? AND client_id=? AND HEX(client_id)=HEX(?)"
+		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE "+owner, id, client, client); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE user_id=? AND client_id=? AND phase IN ('pending','code','issued')", id, client)
+		_, err = tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE "+owner+" AND phase IN ('pending','code','issued')", id, client, client)
 		return err
 	})
 }
@@ -268,7 +279,8 @@ func CheckHint(ctx context.Context, s *storage.Store, b Session, c oidc.IDClaims
 		return ErrGrant
 	}
 	var sub []byte
-	err = s.QueryRow(ctx, `SELECT u.subject FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.client_id=? AND g.session_hash=? AND g.browser_hash=? AND g.phase='issued' AND `+active+" AND "+live, sid, c.Audience[0], hash(b.Token), hash(b.Browser), time.Now().Unix()).Scan(&sub)
+	now := time.Now().Unix()
+	err = s.QueryRow(ctx, `SELECT u.subject FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.client_id=? AND g.session_hash=? AND g.browser_hash=? AND g.phase='issued' AND g.expires_at>? AND `+active+" AND "+live, sid, c.Audience[0], hash(b.Token), hash(b.Browser), now, now).Scan(&sub)
 	if storage.IsNoRows(err) {
 		return ErrGrant
 	}
