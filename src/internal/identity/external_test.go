@@ -79,7 +79,7 @@ func TestExternalIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := m.Activate(ctx, st, first.Token, browser, enrollment.Packet, model.TOTPCode(key, now/30), enrollment.Codes[0], atUnix(now)); err != nil {
+				if _, err := m.ActivateAndRenew(ctx, st, first.Token, browser, enrollment.Packet, model.TOTPCode(key, now/30), enrollment.Codes[0], atUnix(now)); err != nil {
 					t.Fatal(err)
 				}
 				verify := func(r LoginResult) string {
@@ -162,10 +162,14 @@ func TestExternalIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 				pending := callback(login, begin(login))
-				if err := e.Unbind(ctx, bind); err != nil {
+				renewed, err := e.UnbindAndRenew(ctx, bind)
+				if err != nil {
 					t.Fatal(err)
 				}
-				if id, err := SessionUser(ctx, st, bind.BindingSession, browser, now); id != u.ID || err != nil {
+				if _, err := SessionUser(ctx, st, bind.BindingSession, browser, now); !errors.Is(err, ErrInvalidCredentials) {
+					t.Fatal("解绑未撤销旧会话", err)
+				}
+				if id, err := SessionUser(ctx, st, renewed.Token, browser, now); id != u.ID || err != nil {
 					t.Fatalf("解绑第三方后应保持当前会话有效: id=%d err=%v", id, err)
 				}
 				checkUnlinkNotice(t, st, now, name)

@@ -27,7 +27,7 @@ func (c EmailChange) check(ctx context.Context, s *storage.Store, now int64) (fa
 	if err != nil {
 		return p, nil, err
 	}
-	if len(c.Key) < 32 || p.first || p.method == "external" || now-p.issued >= 300 {
+	if len(c.Key) < 32 || !p.recentVerified(now) {
 		return p, nil, ErrForbidden
 	}
 	if err := editable(ctx, s, p.id); err != nil {
@@ -64,51 +64,39 @@ func (c EmailChange) Request(ctx context.Context, s *storage.Store, address, sou
 	return RequestRegistrationEmail(ctx, s, nil, c.key(binding), DefaultBudgetLimits(), address, source, now)
 }
 
-// Confirm 新邮箱证明和本站密码均通过后，锁定用户复核会话。竞争失败回滚挑战、通知及原绑定。
-func (c EmailChange) Confirm(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string) error {
-	return c.confirm(ctx, s, h, address, handle, code, password, nil)
-}
-
 // ConfirmAndRenew 更换邮箱并使其他设备会话失效，同时为当前浏览器续签新会话。
 func (c EmailChange) ConfirmAndRenew(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string) (LoginResult, error) {
 	var out LoginResult
-	if err := c.confirm(ctx, s, h, address, handle, code, password, &out); err != nil {
-		return LoginResult{}, err
-	}
-	return out, nil
-}
-
-func (c EmailChange) confirm(ctx context.Context, s *storage.Store, h *Hasher, address, handle, code, password string, renew *LoginResult) error {
 	addr, _, err := model.NormalizeEmail(address)
 	if err != nil {
-		return ErrInvalidInput
+		return LoginResult{}, ErrInvalidInput
 	}
 	now := time.Now().Unix()
 	p, binding, err := c.check(ctx, s, now)
 	if err != nil {
-		return err
+		return LoginResult{}, err
 	}
 	hash, err := verifyAddressCode(ctx, s, c.key(binding), handle, code, lowerASCII(addr), now)
 	if err != nil {
-		return err
+		return LoginResult{}, err
 	}
 	if err = s.WithTx(ctx, func(tx *storage.Store) error {
 		return reserveBudget(ctx, tx, "email-password", digestKey(strconv.FormatInt(p.id, 10)), 5, 600, now)
 	}); err != nil {
-		return err
+		return LoginResult{}, err
 	}
 	ok, err := CheckPassword(ctx, s, h, p.id, password)
 	if err != nil {
-		return err
+		return LoginResult{}, err
 	}
 	if !ok {
-		return ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
 	var fresh [16]byte
 	if _, err = rand.Read(fresh[:]); err != nil {
-		return err
+		return LoginResult{}, err
 	}
-	return s.WithTx(ctx, func(tx *storage.Store) error {
+	err = s.WithTx(ctx, func(tx *storage.Store) error {
 		if err := tx.LockUser(ctx, p.id); err != nil {
 			return err
 		}
@@ -141,15 +129,11 @@ func (c EmailChange) confirm(ctx context.Context, s *storage.Store, h *Hasher, a
 		if err != nil {
 			return err
 		}
-		if err := bumpSecurityVersion(ctx, tx, p.id); err != nil {
-			return err
-		}
-		if renew != nil {
-			var err error
-			p.version++
-			*renew, err = issueVerifiedSession(ctx, tx, p, at)
-			return err
-		}
-		return nil
+		out, err = bumpAndReissue(ctx, tx, current, at)
+		return err
 	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }

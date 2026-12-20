@@ -37,7 +37,7 @@ func (o Operator) actor(ctx context.Context, s *storage.Store, admin, strong boo
 	if err != nil {
 		return p, err
 	}
-	if p.first || strong && (p.method != "verified" || now-p.issued >= 300) {
+	if p.first || strong && !p.recentVerified(now) {
 		return p, ErrForbidden
 	}
 	if admin {

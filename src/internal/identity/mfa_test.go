@@ -63,20 +63,22 @@ func TestMFAFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 			code := model.TOTPCode(key, now/30)
-			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, "wrong", e.Codes[0], atUnix(now)); !errors.Is(err, ErrInvalidCode) {
+			if _, err := m.ActivateAndRenew(ctx, st, r.Token, browser, e.Packet, "wrong", e.Codes[0], atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 				t.Fatal(err)
 			}
-			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, code, e.Codes[0], atUnix(now)); err != nil {
+			renewed, err := m.ActivateAndRenew(ctx, st, r.Token, browser, e.Packet, code, e.Codes[0], atUnix(now))
+			if err != nil {
 				t.Fatal(err)
+			}
+			if _, err := SessionUser(ctx, st, r.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatal("启用动态码后旧凭据仍可用", err)
 			}
 			if r.FirstOnly {
-				if _, err := SessionUser(ctx, st, r.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
-					t.Fatal(err)
+				if renewed.Token != "" {
+					t.Fatal("首验不能直接换取正式会话")
 				}
-			} else {
-				if _, err := SessionUser(ctx, st, r.Token, browser, now); err != nil {
-					t.Fatalf("正式会话启用 TOTP 后应保持登录: %v", err)
-				}
+			} else if _, err := SessionUser(ctx, st, renewed.Token, browser, now); err != nil {
+				t.Fatal("启用动态码后应换发正式会话", err)
 			}
 			return e, key
 		}
@@ -211,4 +213,23 @@ func TestFactorProofExpiresWhileWaiting(t *testing.T) {
 			t.Fatal(active, err)
 		}
 	})
+}
+
+// 近期认证要求本地正式会话，不能把普通首验、第三方会话或时间异常的凭据当作本地验证。
+func TestRecentVerified(t *testing.T) {
+	const now int64 = 1000
+	for _, tc := range []struct {
+		method string
+		first  bool
+		age    int64
+		want   bool
+	}{
+		{"verified", false, 0, true}, {"verified", false, 299, true}, {"verified", false, 300, false},
+		{"verified", false, -1, false}, {"verified", true, 1, false}, {"password", true, 1, false}, {"external", false, 1, false},
+	} {
+		p := factorProof{method: tc.method, first: tc.first, issued: now - tc.age}
+		if got := p.recentVerified(now); got != tc.want {
+			t.Errorf("method=%s first=%v age=%d: got %v", tc.method, tc.first, tc.age, got)
+		}
+	}
 }

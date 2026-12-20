@@ -11,7 +11,6 @@ import (
 	"errors"
 	"io"
 	"strconv"
-	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -123,57 +122,24 @@ func setStatus(ctx context.Context, tx *storage.Store, userID int64, current, ne
 	return revokeUserGrants(ctx, tx, userID)
 }
 
-func checkPasswordSettable(ctx context.Context, st *storage.Store, userID int64) error {
-	status, err := loadStatus(ctx, st, userID)
-	if err != nil {
-		return err
-	}
-	switch status {
-	case StatusActive:
-		return nil
-	default:
-		return ErrInvalidState
-	}
-}
-
 // insertPassword 仅供已核销身份凭证的创建流程调用，永远不覆盖已有密码。
 func insertPassword(ctx context.Context, tx *storage.Store, userID int64, encoded string, now int64) error {
 	_, err := tx.Exec(ctx, `INSERT INTO user_passwords(user_id,encoded_hash,changed_at) VALUES(?,?,?)`, userID, encoded, now)
 	return err
 }
 
-// ChangePassword 校验当前密码后替换新密码，并抬高安全版本。并发改密使旧验证失效。
-func ChangePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64) error {
-	return changePassword(ctx, st, hasher, userID, current, newPassword, now, nil, nil)
-}
-
-// ChangeSessionPassword 在执行昂贵的密码校验前按账号扣减预算。锁定用户后再次验证会话，
-// 避免校验期间发生的退出、权限变化或首验超时被忽略。
-func ChangeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string) error {
-	_, err := changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now, false)
-	return err
-}
-
-// ChangeSessionPasswordAndRenew 修改密码并使其他设备失效，同时为当前浏览器续签新会话。
-func ChangeSessionPasswordAndRenew(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string) (LoginResult, error) {
-	return changeSessionPassword(ctx, st, h, token, browser, current, next, time.Now, true)
-}
-
-func changeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string, clock func() time.Time, renew bool) (LoginResult, error) {
-	now := clock().Unix()
-	validate := func(s *storage.Store) (factorProof, error) {
-		at := clock().Unix()
-		p, err := proof(ctx, s, token, browser, at)
-		if err != nil {
-			return factorProof{}, err
-		}
-		if p.first || p.method == "external" || at-p.issued >= 300 {
-			return factorProof{}, ErrForbidden
-		}
-		return p, nil
-	}
-	pre, err := validate(st)
+// ChangeSessionPasswordAndRenew 校验旧密码后仅为当前浏览器续签。
+// 先独立扣减账号预算，再在写事务外校验和计算密码摘要。锁内按原摘要条件更新。
+func ChangeSessionPasswordAndRenew(ctx context.Context, st *storage.Store, h *Hasher, token, browser, current, next string, clock func() int64) (LoginResult, error) {
+	now := clock()
+	pre, err := proof(ctx, st, token, browser, now)
 	if err != nil {
+		return LoginResult{}, err
+	}
+	if !pre.recentVerified(now) {
+		return LoginResult{}, ErrForbidden
+	}
+	if err := editable(ctx, st, pre.id); err != nil {
 		return LoginResult{}, err
 	}
 	if err := st.WithTx(ctx, func(tx *storage.Store) error {
@@ -181,95 +147,53 @@ func changeSessionPassword(ctx context.Context, st *storage.Store, h *Hasher, to
 	}); err != nil {
 		return LoginResult{}, err
 	}
-	var out LoginResult
-	err = changePassword(ctx, st, h, pre.id, current, next, now, func(tx *storage.Store) error {
-		cur, err := validate(tx)
-		if err != nil {
-			return err
-		}
-		if cur.id != pre.id {
-			return ErrInvalidCredentials
-		}
-		pre = cur
-		return nil
-	}, func(tx *storage.Store) error {
-		if !renew {
-			return nil
-		}
-		var err error
-		pre.version++
-		out, err = issueVerifiedSession(ctx, tx, pre, now)
-		return err
-	})
+	if err := ValidatePassword(next); err != nil {
+		return LoginResult{}, err
+	}
+	if current == next {
+		return LoginResult{}, ErrInvalidInput
+	}
+	var encoded string
+	err = st.QueryRow(ctx, "SELECT encoded_hash FROM user_passwords WHERE user_id=?", pre.id).Scan(&encoded)
+	if storage.IsNoRows(err) {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return LoginResult{}, storage.Classify(err)
+	}
+	ok, err := h.Verify(ctx, encoded, current)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return out, nil
-}
-
-func changePassword(ctx context.Context, st *storage.Store, hasher *Hasher, userID int64, current, newPassword string, now int64, guard, afterBump func(*storage.Store) error) error {
-	if err := ValidatePassword(newPassword); err != nil {
-		return err
-	}
-	if current == newPassword {
-		return ErrInvalidInput
-	}
-	if err := checkPasswordSettable(ctx, st, userID); err != nil {
-		return err
-	}
-	var encoded string
-	err := st.QueryRow(ctx, `SELECT encoded_hash FROM user_passwords WHERE user_id = ?`, userID).Scan(&encoded)
-	if storage.IsNoRows(err) {
-		return ErrInvalidCredentials
-	}
-	if err != nil {
-		return storage.Classify(err)
-	}
-	ok, err := hasher.Verify(ctx, encoded, current)
-	if err != nil {
-		return err
-	}
 	if !ok {
-		return ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
-	newEncoded, err := hasher.HashContext(ctx, newPassword)
+	replacement, err := h.HashContext(ctx, next)
 	if err != nil {
-		return err
+		return LoginResult{}, err
 	}
-	return st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := checkPasswordSettable(ctx, tx, userID); err != nil {
-			return err
-		}
-		if err := tx.LockUser(ctx, userID); err != nil {
-			return err
-		}
-		if guard != nil {
-			if err := guard(tx); err != nil {
-				return err
-			}
-		}
-		allowed, _, err := CheckAccountAction(ctx, tx, userID, ActionEditIdentity)
-		if err != nil {
-			return err
-		}
-		if !allowed {
+	var out LoginResult
+	err = withLockedProof(ctx, st, pre, token, browser, clock, func(tx *storage.Store, p factorProof, at int64) error {
+		if !p.recentVerified(at) {
 			return ErrForbidden
 		}
-		changed, err := tx.ReplacePassword(ctx, userID, encoded, newEncoded, now)
+		if err := editable(ctx, tx, p.id); err != nil {
+			return err
+		}
+		changed, err := tx.ReplacePassword(ctx, p.id, encoded, replacement, at)
 		if err != nil {
 			return err
 		}
 		if !changed {
 			return ErrInvalidCredentials
 		}
-		if err := bumpSecurityVersion(ctx, tx, userID); err != nil {
-			return err
-		}
-		if afterBump != nil {
-			return afterBump(tx)
-		}
-		return nil
+		out, err = bumpAndReissue(ctx, tx, p, at)
+		return err
 	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }
 
 // CheckPassword 校验账号密码。账号不存在或未设密码时对虚拟摘要执行相同成本的计算并返回 false。

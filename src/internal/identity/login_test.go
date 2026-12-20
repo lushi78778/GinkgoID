@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
@@ -55,10 +54,15 @@ func TestLoginBoundaries(t *testing.T) {
 		check(first, a, now, 0)
 		check(second, a, now, 0)
 		check(other, b, now, u.ID)
-		if err := ChangePassword(ctx, st, h, u.ID, pw, "next-password-123", now+1); err != nil {
+		another := login("visitor", pw, a)
+		changed, err := ChangeSessionPasswordAndRenew(ctx, st, h, other.Token, b, pw, "next-password-123", atUnix(now+1))
+		if err != nil {
 			t.Fatal(err)
 		}
 		check(other, b, now+1, 0)
+		check(another, a, now+1, 0)
+		check(changed, b, now+1, u.ID)
+		check(changed, a, now+1, 0)
 	})
 }
 
@@ -107,7 +111,7 @@ func TestPasswordSessionGuard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = changeSessionPassword(ctx, st, h, login.Token, browser, attempt, next, func() time.Time { return fixedNow() }, false)
+			_, err = ChangeSessionPasswordAndRenew(ctx, st, h, login.Token, browser, attempt, next, atUnix(now))
 			return err
 		}
 		if err := change("siteadmin", "admin-password-123", "admin-password-123", now); !errors.Is(err, ErrForbidden) {
@@ -121,14 +125,7 @@ func TestPasswordSessionGuard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		calls := 0
-		_, err = changeSessionPassword(ctx, st, h, session.Token, browser, current, next, func() time.Time {
-			calls++
-			if calls >= 3 {
-				return fixedNow().Add(5 * time.Minute)
-			}
-			return fixedNow()
-		}, false)
+		_, err = ChangeSessionPasswordAndRenew(ctx, st, h, session.Token, browser, current, next, advancingClock(now, now+300))
 		if !errors.Is(err, ErrForbidden) {
 			t.Fatal("提交时未拒绝过期会话", err)
 		}

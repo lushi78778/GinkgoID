@@ -105,7 +105,7 @@ func registrationUser(ctx context.Context, st *storage.Store, token, browser str
 	if err != nil {
 		return u, err
 	}
-	if p.method == "external" || p.first || now-p.issued >= 300 {
+	if !p.recentVerified(now) {
 		return u, ErrForbidden
 	}
 	u.id = p.id
@@ -186,7 +186,7 @@ func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string
 	}
 	hash := sha256.Sum256(key.ID)
 	return withProof(ctx, k.st, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
-		if p.method == "external" || p.first || p.id != u.id || now-p.issued >= 300 {
+		if p.id != u.id || !p.recentVerified(now) {
 			return ErrForbidden
 		}
 		if err := editable(ctx, tx, p.id); err != nil {
@@ -225,17 +225,6 @@ func (k *Passkeys) BeginLogin(ctx context.Context, browser, source string, now i
 		return nil, err
 	}
 	return options, nil
-}
-
-func editable(ctx context.Context, s *storage.Store, id int64) error {
-	ok, _, err := CheckAccountAction(ctx, s, id, ActionEditIdentity)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrForbidden
-	}
-	return nil
 }
 
 // FinishLogin 先校验签名，随后在用户锁下核对凭据快照和当前策略。计数异常只提交冻结，不签会话。
@@ -327,21 +316,6 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 	return out, nil
 }
 
-// Remove 只允许本人使用近期正式会话移除。现阶段必须保留密码，强制 MFA 账号还须有可用动态码。
-func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, clock func() int64) error {
-	hash := sha256.Sum256(id)
-	return k.removeHash(ctx, token, browser, hash, clock, nil)
-}
-
-// RemoveByReference 仅接受本地摘要，事务内再按当前用户限定删除范围。
-func (k *Passkeys) RemoveByReference(ctx context.Context, token, browser, ref string, clock func() int64) error {
-	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
-	if err != nil || len(b) != 32 {
-		return ErrInvalidInput
-	}
-	return k.removeHash(ctx, token, browser, [32]byte(b), clock, nil)
-}
-
 // RemoveByReferenceAndRenew 移除通行密钥并使其他设备失效，同时为当前浏览器续签新会话。
 func (k *Passkeys) RemoveByReferenceAndRenew(ctx context.Context, token, browser, ref string, clock func() int64) (LoginResult, error) {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
@@ -349,7 +323,41 @@ func (k *Passkeys) RemoveByReferenceAndRenew(ctx context.Context, token, browser
 		return LoginResult{}, ErrInvalidInput
 	}
 	var out LoginResult
-	if err := k.removeHash(ctx, token, browser, [32]byte(b), clock, &out); err != nil {
+	hash := [32]byte(b)
+	err = withProof(ctx, k.st, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
+		if !p.recentVerified(now) {
+			return ErrForbidden
+		}
+		if err := editable(ctx, tx, p.id); err != nil {
+			return err
+		}
+		policy, err := PolicyOf(ctx, tx, p.id)
+		if err != nil {
+			return err
+		}
+		var password, totp bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?),EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL)`, p.id, p.id).Scan(&password, &totp)
+		if err != nil {
+			return storage.Classify(err)
+		}
+		if !password || (policy.RequireMFA && !totp) {
+			return ErrForbidden
+		}
+		res, err := tx.Exec(ctx, "DELETE FROM login_passkeys WHERE user_id=? AND key_hash=?", p.id, hash[:])
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrNotFound
+		}
+		out, err = bumpAndReissue(ctx, tx, p, now)
+		return err
+	})
+	if err != nil {
 		return LoginResult{}, err
 	}
 	return out, nil
@@ -380,44 +388,4 @@ func (k *Passkeys) Summaries(ctx context.Context, userID int64) ([]PasskeySummar
 		out = append(out, item)
 	}
 	return out, rows.Err()
-}
-
-func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, clock func() int64, renew *LoginResult) error {
-	return withProof(ctx, k.st, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
-		if p.method == "external" || p.first || now-p.issued >= 300 {
-			return ErrForbidden
-		}
-		if err := editable(ctx, tx, p.id); err != nil {
-			return err
-		}
-		policy, err := PolicyOf(ctx, tx, p.id)
-		if err != nil {
-			return err
-		}
-		var password, totp bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?),EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL)`, p.id, p.id).Scan(&password, &totp)
-		if err != nil {
-			return storage.Classify(err)
-		}
-		if !password || (policy.RequireMFA && !totp) {
-			return ErrForbidden
-		}
-		res, err := tx.Exec(ctx, "DELETE FROM login_passkeys WHERE user_id=? AND key_hash=?", p.id, hash[:])
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return ErrNotFound
-		}
-		if renew != nil {
-			var err error
-			*renew, err = bumpAndReissue(ctx, tx, p, now)
-			return err
-		}
-		return bumpSecurityVersion(ctx, tx, p.id)
-	})
 }

@@ -603,7 +603,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 				p.Screen = "security-error"
 				return identity.ErrInvalidInput
 			}
-			result, err = identity.ChangeSessionPasswordAndRenew(ctx, a.st, a.h, token, browser, f("current"), f("next"))
+			result, err = identity.ChangeSessionPasswordAndRenew(ctx, a.st, a.h, token, browser, f("current"), f("next"), currentUnix)
 		case "/account/passkey/remove":
 			if f("confirm") != "on" {
 				return identity.ErrInvalidInput

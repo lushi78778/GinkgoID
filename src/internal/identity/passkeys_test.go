@@ -180,10 +180,21 @@ func TestPasskeyLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		token = login("visitor", "user-password-123")
-		if err := k.Remove(ctx, token, browser, credentialID, advancingClock(now+299, now+300)); !errors.Is(err, ErrForbidden) {
+		items, err := k.Summaries(ctx, u.ID)
+		if err != nil || len(items) != 1 {
+			t.Fatal(err)
+		}
+		if _, err := k.RemoveByReferenceAndRenew(ctx, token, browser, "invalid", atUnix(now)); !errors.Is(err, ErrInvalidInput) {
+			t.Fatal(err)
+		}
+		if _, err := k.RemoveByReferenceAndRenew(ctx, token, browser, items[0].Reference, advancingClock(now+299, now+300)); !errors.Is(err, ErrForbidden) {
 			t.Fatal("等待账号锁期间认证过期仍可移除通行密钥", err)
 		}
-		if err := k.Remove(ctx, token, browser, credentialID, atUnix(now)); err != nil {
+		renewed, err := k.RemoveByReferenceAndRenew(ctx, token, browser, items[0].Reference, atUnix(now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id, err := SessionUser(ctx, st, renewed.Token, browser, now); err != nil || id != u.ID {
 			t.Fatal(err)
 		}
 		if _, err := SessionUser(ctx, st, token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
@@ -210,7 +221,10 @@ func TestKeepLastPasskey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var session LoginResult
+		session, err := LoginPassword(ctx, st, h, u.Username, "user-password-123", "source", browser, now)
+		if err != nil {
+			t.Fatal(err)
+		}
 		err = st.WithTx(ctx, func(tx *storage.Store) error {
 			if err := tx.LockUser(ctx, u.ID); err != nil {
 				return err
@@ -221,18 +235,12 @@ func TestKeepLastPasskey(t *testing.T) {
 			if _, err := tx.Exec(ctx, "DELETE FROM user_passwords WHERE user_id=?", u.ID); err != nil {
 				return err
 			}
-			p := factorProof{id: u.ID, browser: digestKey(browser)}
-			if err := tx.QueryRow(ctx, "SELECT security_version FROM users WHERE id=?", u.ID).Scan(&p.version); err != nil {
-				return err
-			}
-			var issueErr error
-			session, issueErr = issueVerifiedSession(ctx, tx, p, now)
-			return issueErr
+			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := keys.Remove(ctx, session.Token, browser, id, atUnix(now)); !errors.Is(err, ErrForbidden) {
+		if _, err := keys.RemoveByReferenceAndRenew(ctx, session.Token, browser, base64.RawURLEncoding.EncodeToString(hash[:]), atUnix(now)); !errors.Is(err, ErrForbidden) {
 			t.Fatal("未拒绝移除最后登录方式", err)
 		}
 		if list, err := keys.Summaries(ctx, u.ID); err != nil || len(list) != 1 {

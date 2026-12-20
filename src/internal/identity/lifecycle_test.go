@@ -132,8 +132,8 @@ func TestAdminBootstrapAndSetup(t *testing.T) {
 		if err != nil || policy.RequireMFA || !policy.CanEditIdentity {
 			t.Fatalf("引导管理员策略不符: %+v err=%v", policy, err)
 		}
-		if allowed, reason, err := CheckAccountAction(ctx, st, adminID, ActionAuthenticate); err != nil || allowed || reason != DenyAccountPending {
-			t.Fatalf("待定管理员认证应被生命周期拒绝: allowed=%v reason=%s err=%v", allowed, reason, err)
+		if _, err := LoginPassword(ctx, st, hasher, "owner", "admin-password-123", "login", NewBrowserToken(), now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("登录状态不符", err)
 		}
 
 		// 令牌格式错误与过期均拒绝。
@@ -164,8 +164,8 @@ func TestAdminBootstrapAndSetup(t *testing.T) {
 		if usable, err := IsUsableAdmin(ctx, st, adminID); err != nil || !usable {
 			t.Fatalf("登记动态码后仍应保持可用管理员: usable=%v err=%v", usable, err)
 		}
-		if allowed, reason, err := CheckAccountAction(ctx, st, adminID, ActionAuthenticate); err != nil || !allowed || reason != "" {
-			t.Fatalf("激活后应允许认证: allowed=%v reason=%s err=%v", allowed, reason, err)
+		if login, err := LoginPassword(ctx, st, hasher, "owner", "admin-password-123", "login", NewBrowserToken(), now); err != nil || !login.FirstOnly {
+			t.Fatal("登录状态不符", err)
 		}
 		// 令牌一次性。
 		if _, err := finishSetup(t, ctx, st, hasher, token, "owner2@example.org", "admin-password-123", now); !errors.Is(err, ErrInvalidToken) {
@@ -264,7 +264,7 @@ func TestPasswordChangeAndSecurityVersion(t *testing.T) {
 		ctx := context.Background()
 		st := newTestStore(t, driver)
 		hasher := testHasher(t)
-		now := fixedNow().Unix()
+		now := time.Now().Unix()
 
 		admin, _ := bootstrapPasswordAdmin(t, st, hasher, "owner", "owner@example.org", now)
 		actor := loginOperator(t, st, hasher, admin, "admin-password-123")
@@ -281,17 +281,23 @@ func TestPasswordChangeAndSecurityVersion(t *testing.T) {
 			t.Fatalf("不存在账号应返回 false: ok=%v err=%v", ok, err)
 		}
 
+		session := loginOperator(t, st, hasher, user, "user-password-123")
+		now = time.Now().Unix()
+		change := func(current, next string) error {
+			_, err := ChangeSessionPasswordAndRenew(ctx, st, hasher, session.Token, session.Browser, current, next, atUnix(now))
+			return err
+		}
 		v0 := securityVersion(t, st, user.ID)
-		if err := ChangePassword(ctx, st, hasher, user.ID, "wrong-current-123", "new-password-456", now); !errors.Is(err, ErrInvalidCredentials) {
+		if err := change("wrong-current-123", "new-password-456"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("当前密码错误应拒绝，实际 %v", err)
 		}
 		if securityVersion(t, st, user.ID) != v0 {
 			t.Fatal("失败的改密不得改变安全版本")
 		}
-		if err := ChangePassword(ctx, st, hasher, user.ID, "user-password-123", "user-password-123", now); !errors.Is(err, ErrInvalidInput) {
+		if err := change("user-password-123", "user-password-123"); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("新旧密码相同应拒绝，实际 %v", err)
 		}
-		if err := ChangePassword(ctx, st, hasher, user.ID, "user-password-123", "new-password-456", now); err != nil {
+		if err := change("user-password-123", "new-password-456"); err != nil {
 			t.Fatalf("改密失败: %v", err)
 		}
 		if securityVersion(t, st, user.ID) <= v0 {
@@ -305,10 +311,12 @@ func TestPasswordChangeAndSecurityVersion(t *testing.T) {
 		}
 
 		// 停用账号拒绝设置密码。
+		session = loginOperator(t, st, hasher, user, "new-password-456")
+		now = time.Now().Unix()
 		if err := actor.ManageUser(ctx, st, user.Subject, securityVersion(t, st, user.ID), "disable", "测试停用", ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := ChangePassword(ctx, st, hasher, user.ID, "new-password-456", "another-password-789", now); !errors.Is(err, ErrInvalidState) {
+		if err := change("new-password-456", "another-password-789"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
 		pending, err := CreateUser(ctx, st, nil, "bob", now)
@@ -318,8 +326,8 @@ func TestPasswordChangeAndSecurityVersion(t *testing.T) {
 		if err := actor.ManageUser(ctx, st, pending.Subject, securityVersion(t, st, pending.ID), "disable", "测试停用", ""); !errors.Is(err, ErrInvalidState) {
 			t.Fatal("待定账号不能通过停用再启用跳过设置", err)
 		}
-		if allowed, reason, _ := CheckAccountAction(ctx, st, pending.ID, ActionAuthenticate); allowed || reason != DenyAccountPending {
-			t.Fatalf("待定账号仍不能认证: allowed=%v reason=%s", allowed, reason)
+		if _, err := LoginPassword(ctx, st, hasher, pending.Username, "user-password-123", "login", NewBrowserToken(), now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("登录状态不符", err)
 		}
 		if strings.TrimSpace(user.Subject) == "" || !ValidateSubject(user.Subject) {
 			t.Fatalf("注册主体格式不符: %q", user.Subject)
@@ -383,10 +391,16 @@ func TestConcurrentChangePassword(t *testing.T) {
 		now := fixedNow().Unix()
 		h := testHasher(t)
 		u := registerUser(t, st, h, "account", "account@example.org", "test", now)
+		session := loginOperator(t, st, h, u, "user-password-123")
+		now = time.Now().Unix()
 		start := make(chan struct{})
 		done := make(chan error, 2)
 		for _, pw := range []string{"first-change-pass", "second-change-pass"} {
-			go func() { <-start; done <- ChangePassword(ctx, st, h, u.ID, "user-password-123", pw, now) }()
+			go func() {
+				<-start
+				_, err := ChangeSessionPasswordAndRenew(ctx, st, h, session.Token, session.Browser, "user-password-123", pw, atUnix(now))
+				done <- err
+			}()
 		}
 		close(start)
 		a, b := <-done, <-done

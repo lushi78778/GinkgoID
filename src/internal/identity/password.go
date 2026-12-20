@@ -109,9 +109,6 @@ func NewHasher(params PasswordParams, maxConcurrency int, r io.Reader) (*Hasher,
 	return h, nil
 }
 
-// Params 返回当前 Hasher 的工作参数，供诊断与测试核对。
-func (h *Hasher) Params() PasswordParams { return h.params }
-
 // HashContext 计算 PHC 格式的 Argon2id 摘要。并发许可已满时最多等待 1 秒，超时返回 ErrHasherBusy。
 func (h *Hasher) HashContext(ctx context.Context, password string) (string, error) {
 	if err := validatePasswordEncoding(password); err != nil {

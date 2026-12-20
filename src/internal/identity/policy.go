@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"errors"
 
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
@@ -55,72 +54,18 @@ func (p Policy) Validate() error {
 // CanWithdrawClientConsent 允许个人账号管理自己的授权。共享账号仅能退出当前浏览器。
 func (p Policy) CanWithdrawClientConsent() bool { return p.ClientMode == ClientModeAll }
 
-// Action 表示需要账号策略判定的操作。
-type Action string
-
-// 受策略与生命周期约束的操作。
-const (
-	ActionAuthenticate Action = "authenticate"
-	ActionEditIdentity Action = "edit_identity"
-	ActionBindExternal Action = "bind_external"
-	ActionCloseAccount Action = "close_account"
-	ActionExportData   Action = "export_data"
-)
-
-// CheckAccountAction 按“生命周期限制优先于账号策略”的顺序判定操作。
-// 允许时返回空原因码；策略记录缺失或未知取值按拒绝处理。
-func CheckAccountAction(ctx context.Context, st *storage.Store, userID int64, action Action) (bool, DenyReason, error) {
-	var status string
-	err := st.QueryRow(ctx, `SELECT status FROM users WHERE id = ?`, userID).Scan(&status)
-	if storage.IsNoRows(err) {
-		return false, DenyAccountDisabled, nil
-	}
+// editable 同时检查账号状态和编辑许可。缺失策略或未知客户端模式一律拒绝。
+func editable(ctx context.Context, s *storage.Store, id int64) error {
+	var ok bool
+	err := s.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN account_policies a ON a.user_id=u.id
+ WHERE u.id=? AND u.status='active' AND a.can_edit_identity=1 AND a.client_mode='all')`, id).Scan(&ok)
 	if err != nil {
-		return false, "", storage.Classify(err)
+		return storage.Classify(err)
 	}
-	switch Status(status) {
-	case StatusPending:
-		return false, DenyAccountPending, nil
-	case StatusDisabled:
-		return false, DenyAccountDisabled, nil
-	case StatusClosing:
-		return false, DenyAccountClosing, nil
-	case StatusDeleted:
-		return false, DenyAccountDeleted, nil
-	case StatusActive:
-	default:
-		return false, DenyAccountDisabled, nil
+	if !ok {
+		return ErrForbidden
 	}
-	policy, err := PolicyOf(ctx, st, userID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrPolicyInvalid) {
-			return false, DenyPolicyRestricted, nil
-		}
-		return false, "", err
-	}
-	switch action {
-	case ActionAuthenticate:
-		return true, "", nil
-	case ActionEditIdentity:
-		if !policy.CanEditIdentity {
-			return false, DenyPolicyRestricted, nil
-		}
-	case ActionBindExternal:
-		if !policy.CanBindExternal {
-			return false, DenyPolicyRestricted, nil
-		}
-	case ActionCloseAccount:
-		if !policy.CanCloseAccount {
-			return false, DenyPolicyRestricted, nil
-		}
-	case ActionExportData:
-		if !policy.CanExportData {
-			return false, DenyPolicyRestricted, nil
-		}
-	default:
-		return false, DenyPolicyRestricted, nil
-	}
-	return true, "", nil
+	return nil
 }
 
 // PolicyOf 读取账号策略。记录缺失返回 ErrNotFound，取值未知返回 ErrPolicyInvalid。

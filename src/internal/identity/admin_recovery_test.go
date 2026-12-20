@@ -34,7 +34,7 @@ func enrollTestFactor(t *testing.T, s *storage.Store, h *Hasher, name, password 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Activate(ctx, s, r.Token, browser, e.Packet, enrollmentCode(t, e, now), e.Codes[0], atUnix(now)); err != nil {
+	if _, err := m.ActivateAndRenew(ctx, s, r.Token, browser, e.Packet, enrollmentCode(t, e, now), e.Codes[0], atUnix(now)); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -80,7 +80,7 @@ func TestAdminRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Activate(ctx, st, rec.Token, browser, next.Packet, enrollmentCode(t, next, now), next.Codes[0], atUnix(now)); err != nil {
+		if _, err := m.ActivateAndRenew(ctx, st, rec.Token, browser, next.Packet, enrollmentCode(t, next, now), next.Codes[0], atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now+30), atUnix(now+30)); err != nil {

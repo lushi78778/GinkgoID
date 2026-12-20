@@ -70,27 +70,24 @@ func (e *External) bindingProof(ctx context.Context, st *storage.Store, in Exter
 	if err != nil {
 		return p, err
 	}
-	if p.first || p.method != "verified" || now-p.issued >= 300 {
-		return p, ErrForbidden
+	return p, checkBinding(ctx, st, p, now)
+}
+
+// 绑定与解绑都要求本地近期认证、可编辑的个人账号及保留的本地密码。
+func checkBinding(ctx context.Context, st *storage.Store, p factorProof, now int64) error {
+	if !p.recentVerified(now) {
+		return ErrForbidden
 	}
-	if err := editable(ctx, st, p.id); err != nil {
-		return p, err
-	}
-	policy, err := PolicyOf(ctx, st, p.id)
+	var allowed bool
+	err := st.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM account_policies a JOIN user_passwords w ON w.user_id=a.user_id
+ WHERE a.user_id=? AND a.client_mode='all' AND a.can_edit_identity=1 AND a.can_bind_external=1)`, p.id).Scan(&allowed)
 	if err != nil {
-		return p, err
+		return storage.Classify(err)
 	}
-	if !policy.CanBindExternal {
-		return p, ErrForbidden
+	if !allowed {
+		return ErrForbidden
 	}
-	var password bool
-	if err := st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?)", p.id).Scan(&password); err != nil {
-		return p, storage.Classify(err)
-	}
-	if !password {
-		return p, ErrForbidden
-	}
-	return p, nil
+	return nil
 }
 
 // Begin 发起前检查绑定资格，重启同一流程会替换旧挑战。
@@ -303,29 +300,15 @@ func (e *External) AuthorizeOrigin() string {
 	return "https://" + u.Host
 }
 
-// Unbind 只允许最近强认证的本人操作，保留本地密码和策略要求的动态码。
-func (e *External) Unbind(ctx context.Context, in ExternalContext) error {
-	_, err := e.unbind(ctx, in, false)
-	return err
-}
-
 // UnbindAndRenew 解绑第三方登录并抬高安全版本撤销其他设备（含旧第三方会话）及授权，同时为当前浏览器续签新会话。
 func (e *External) UnbindAndRenew(ctx context.Context, in ExternalContext) (LoginResult, error) {
-	return e.unbind(ctx, in, true)
-}
-
-func (e *External) unbind(ctx context.Context, in ExternalContext, renew bool) (LoginResult, error) {
 	var out LoginResult
-	err := withProof(ctx, e.st, in.BindingSession, in.Browser, e.now, func(tx *storage.Store, pre factorProof, now int64) error {
-		p, err := e.bindingProof(ctx, tx, in, now)
-		if err != nil {
+	err := withProof(ctx, e.st, in.BindingSession, in.Browser, e.now, func(tx *storage.Store, p factorProof, now int64) error {
+		if err := checkBinding(ctx, tx, p, now); err != nil {
 			return err
 		}
-		if p.id != pre.id {
-			return ErrForbidden
-		}
 		var required, active bool
-		err = tx.QueryRow(ctx, `SELECT require_mfa,EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL) FROM account_policies WHERE user_id=?`, p.id, p.id).Scan(&required, &active)
+		err := tx.QueryRow(ctx, `SELECT require_mfa,EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL) FROM account_policies WHERE user_id=?`, p.id, p.id).Scan(&required, &active)
 		if err != nil {
 			return storage.Classify(err)
 		}
@@ -347,13 +330,13 @@ func (e *External) unbind(ctx context.Context, in ExternalContext, renew bool) (
 		if err := requireOne(res.RowsAffected()); err != nil {
 			return err
 		}
-		if renew {
-			out, err = bumpAndReissue(ctx, tx, p, now)
-			return err
-		}
-		return nil
+		out, err = bumpAndReissue(ctx, tx, p, now)
+		return err
 	})
-	return out, err
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return out, nil
 }
 
 // ExpectedIssuer 返回平台回调中可选的 RFC 9207 iss 预期值；空字符串表示不声明 iss。

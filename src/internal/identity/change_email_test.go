@@ -35,16 +35,16 @@ func TestEmailChangeRace(t *testing.T) {
 		}
 		for range 2 {
 			r := req(c1, "SECOND@example.org")
-			if !r.Placeholder || !errors.Is(c1.Confirm(ctx, st, h, "SECOND@example.org", r.Challenge, r.Code, pw), ErrInvalidCode) {
+			if _, err := c1.ConfirmAndRenew(ctx, st, h, "SECOND@example.org", r.Challenge, r.Code, pw); !r.Placeholder || !errors.Is(err, ErrInvalidCode) {
 				t.Fatal("占位证明不可使用")
 			}
 		}
 		const target = "shared@example.org"
 		x, y := req(c1, target), req(c2, target)
-		if err := c2.Confirm(ctx, st, h, target, x.Challenge, x.Code, pw); !errors.Is(err, ErrInvalidCode) {
+		if _, err := c2.ConfirmAndRenew(ctx, st, h, target, x.Challenge, x.Code, pw); !errors.Is(err, ErrInvalidCode) {
 			t.Fatal("串用挑战", err)
 		}
-		if err := c1.Confirm(ctx, st, h, target, x.Challenge, x.Code, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := c1.ConfirmAndRenew(ctx, st, h, target, x.Challenge, x.Code, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
 		reg, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), target, "other", now)
@@ -54,7 +54,11 @@ func TestEmailChangeRace(t *testing.T) {
 		start := make(chan struct{})
 		done := make(chan error, 3)
 		for c, r := range map[int]RegistrationEmail{0: x, 1: y} {
-			go func() { <-start; done <- []EmailChange{c1, c2}[c].Confirm(ctx, st, h, target, r.Challenge, r.Code, pw) }()
+			go func() {
+				<-start
+				_, err := []EmailChange{c1, c2}[c].ConfirmAndRenew(ctx, st, h, target, r.Challenge, r.Code, pw)
+				done <- err
+			}()
 		}
 		go func() {
 			<-start
@@ -84,8 +88,12 @@ func TestEmailChangeRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := req(c, "fresh@example.org")
-		if err := c.Confirm(ctx, st, h, "fresh@example.org", r.Challenge, r.Code, pw); err != nil {
+		renewed, err := c.ConfirmAndRenew(ctx, st, h, "fresh@example.org", r.Challenge, r.Code, pw)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if id, err := SessionUser(ctx, st, renewed.Token, c.Browser, time.Now().Unix()); id != a.ID || err != nil {
+			t.Fatal("换绑未续签", err)
 		}
 		if _, err := SessionUser(ctx, st, c.Token, c.Browser, now); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)

@@ -1,6 +1,6 @@
 package identity
 
-// 定义身份域的哨兵错误与稳定原因码。调用方用 errors.Is / errors.As 判断，不解析错误文本。
+// 定义身份域的哨兵错误。调用方用 errors.Is / errors.As 判断，不解析错误文本。
 
 import "errors"
 
@@ -40,15 +40,3 @@ type BudgetExceededError struct {
 }
 
 func (e *BudgetExceededError) Error() string { return "请求过于频繁" }
-
-// DenyReason 是账号操作被拒绝的稳定原因码，供页面与服务端共用。
-type DenyReason string
-
-// 稳定拒绝原因码。空字符串表示允许。
-const (
-	DenyAccountPending   DenyReason = "account_pending"
-	DenyAccountDisabled  DenyReason = "account_disabled"
-	DenyAccountClosing   DenyReason = "account_closing"
-	DenyAccountDeleted   DenyReason = "account_deleted"
-	DenyPolicyRestricted DenyReason = "policy_restricted"
-)

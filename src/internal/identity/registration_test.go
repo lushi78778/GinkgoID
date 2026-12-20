@@ -95,8 +95,8 @@ func TestRegistrationFlow(t *testing.T) {
 		if err != nil || policy != expected {
 			t.Fatalf("注册应写入默认策略: %+v err=%v", policy, err)
 		}
-		if allowed, reason, err := CheckAccountAction(ctx, st, user.ID, ActionAuthenticate); err != nil || !allowed || reason != "" {
-			t.Fatalf("注册后应允许认证: allowed=%v reason=%s err=%v", allowed, reason, err)
+		if login, err := LoginPassword(ctx, st, hasher, user.Username, "user-password-123", "src", NewBrowserToken(), now); err != nil || login.FirstOnly {
+			t.Fatal("注册后应取得正式会话", err)
 		}
 		// 邮箱按规范保存：本地部分保留大小写，域名小写；键为全小写。
 		var address, addressKey string

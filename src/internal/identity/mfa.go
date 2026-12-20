@@ -73,6 +73,11 @@ func proof(ctx context.Context, s *storage.Store, token, browser string, now int
 	return p, nil
 }
 
+// recentVerified 只接受五分钟内的本地正式会话。首验恢复凭据有独立的登记规则。
+func (p factorProof) recentVerified(now int64) bool {
+	return !p.first && p.method == "verified" && p.issued <= now && now-p.issued < 300
+}
+
 // 先在读池过滤无效凭据，锁定用户后重新取时，避免排队延长首验或近期认证窗口。
 // 回调统一使用锁后的时间核验动态码、计入失败预算和签发会话。
 func withProof(ctx context.Context, s *storage.Store, token, browser string, clock func() int64, fn func(*storage.Store, factorProof, int64) error) error {
@@ -80,6 +85,11 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, clo
 	if err != nil {
 		return err
 	}
+	return withLockedProof(ctx, s, pre, token, browser, clock, fn)
+}
+
+// 密码计算等耗时操作完成后，复用读预检的目标，在同一账号锁下重新验证凭据。
+func withLockedProof(ctx context.Context, s *storage.Store, pre factorProof, token, browser string, clock func() int64, fn func(*storage.Store, factorProof, int64) error) error {
 	return s.WithTx(ctx, func(tx *storage.Store) error {
 		if err := tx.LockUser(ctx, pre.id); err != nil {
 			return err
@@ -89,7 +99,7 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, clo
 		if err != nil {
 			return err
 		}
-		if p.id != pre.id {
+		if p.id != pre.id || p.version != pre.version {
 			return ErrInvalidCredentials
 		}
 		return fn(tx, p, now)
@@ -157,18 +167,8 @@ func matchStep(secret []byte, code string, now, last int64) int64 {
 	return -1
 }
 
-// Activate 同时确认动态码和一枚已保存的恢复码。确认用恢复码不计入可用库存。
-func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64) error {
-	_, err := m.activate(ctx, s, token, browser, packet, code, saved, clock, false)
-	return err
-}
-
 // ActivateAndRenew 启用动态码并撤销启用前的其他设备会话与旧授权，若为正式会话则同步续签当前浏览器会话。
 func (m *MFA) ActivateAndRenew(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64) (LoginResult, error) {
-	return m.activate(ctx, s, token, browser, packet, code, saved, clock, true)
-}
-
-func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64, renew bool) (LoginResult, error) {
 	if len(packet) > 256 || len(saved) != 26 {
 		return LoginResult{}, ErrInvalidCode
 	}
@@ -224,12 +224,8 @@ func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, pa
 			}
 		}
 		if !p.first {
-			if renew {
-				var err error
-				out, err = bumpAndReissue(ctx, tx, p, now)
-				return err
-			}
-			_, err := tx.Exec(ctx, "UPDATE login_credentials SET auth_method='verified',issued_at=? WHERE token_hash=? AND user_id=?", now, p.token[:], p.id)
+			var err error
+			out, err = bumpAndReissue(ctx, tx, p, now)
 			return err
 		}
 		return bumpSecurityVersion(ctx, tx, p.id)
@@ -403,7 +399,7 @@ func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if pre.first || pre.method != "verified" || now-pre.issued >= 300 {
+	if !pre.recentVerified(now) {
 		return LoginResult{}, ErrForbidden
 	}
 	if err := editable(ctx, s, pre.id); err != nil {
@@ -422,16 +418,8 @@ func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	var out LoginResult
-	err = s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := tx.LockUser(ctx, pre.id); err != nil {
-			return err
-		}
-		now := clock()
-		p, err := proof(ctx, tx, token, browser, now)
-		if err != nil {
-			return err
-		}
-		if p.id != pre.id || p.first || p.method != "verified" || now-p.issued >= 300 {
+	err = withLockedProof(ctx, s, pre, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
+		if !p.recentVerified(now) {
 			return ErrForbidden
 		}
 		if err := editable(ctx, tx, p.id); err != nil {
