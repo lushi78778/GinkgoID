@@ -4,23 +4,14 @@ package model
 // 输入能否解析、规范化结果是什么由纯函数回答。是否可以执行具体操作还需要读取账号或策略状态。
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // 以下常量定义授权回调 URI 的限制。
-const (
-	MaxRedirectURIs      = 10
-	MaxRedirectURILength = 2048
-)
+const MaxRedirectURILength = 2048
 
 var (
 	reservedRedirectQueryKeys = map[string]struct{}{
@@ -65,31 +56,6 @@ func NormalizeUsername(raw string) (string, error) {
 
 func isLowerAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-}
-
-// ValidatePassword 校验密码满足合法 UTF-8、无 NUL、至少 12 个 Unicode 码点且不超过 72 字节（bcrypt 上限）。
-func ValidatePassword(raw string) error {
-	if err := ValidatePasswordEncoding(raw); err != nil {
-		return err
-	}
-	if utf8.RuneCountInString(raw) < 12 {
-		return errors.New("密码至少需要 12 个字符")
-	}
-	return nil
-}
-
-// ValidatePasswordEncoding 也适用于旧密码确认。最低字符数只在设置新密码时要求。
-func ValidatePasswordEncoding(raw string) error {
-	if len(raw) > 72 {
-		return errors.New("密码字节长度不能超过 72")
-	}
-	if !utf8.ValidString(raw) {
-		return errors.New("密码须为合法 UTF-8 字符串")
-	}
-	if strings.IndexByte(raw, 0) >= 0 {
-		return errors.New("密码不能包含 NUL 字符")
-	}
-	return nil
 }
 
 // NormalizeEmail 校验普通 ASCII 邮箱地址（dot-atom 本地部分与 ASCII DNS 域名），保留本地大小写并将域名转小写。
@@ -195,28 +161,6 @@ func NormalizeDNSName(raw string) (string, error) {
 	return lower, nil
 }
 
-// NormalizeDomainList 校验、小写化、去重并排序域名列表。
-func NormalizeDomainList(domains []string) ([]string, error) {
-	if len(domains) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(domains))
-	out := make([]string, 0, len(domains))
-	for _, d := range domains {
-		norm, err := NormalizeDNSName(d)
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		out = append(out, norm)
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
 // MaskEmail 将已验证邮箱掩码处理后用于页面回显，避免完整暴露本地部分。
 func MaskEmail(address string) string {
 	at := strings.IndexByte(address, '@')
@@ -266,37 +210,6 @@ func ValidateRedirectURI(raw string) error {
 		for k := range values {
 			if _, reserved := reservedRedirectQueryKeys[k]; reserved {
 				return errors.New("回调 URI 查询参数不能预占 OAuth 响应字段")
-			}
-		}
-	}
-	return nil
-}
-
-// ValidateRedirectURIs 校验 RP 回调列表满足数量（1–10）、唯一性、单条合法性及可选主机白名单约束。
-func ValidateRedirectURIs(uris []string, allowedHosts []string) error {
-	if len(uris) == 0 || len(uris) > MaxRedirectURIs {
-		return errors.New("回调 URI 数量须在 1 到 10 条之间")
-	}
-	var hostSet map[string]struct{}
-	if len(allowedHosts) > 0 {
-		hostSet = make(map[string]struct{}, len(allowedHosts))
-		for _, h := range allowedHosts {
-			hostSet[strings.ToLower(h)] = struct{}{}
-		}
-	}
-	seen := make(map[string]struct{}, len(uris))
-	for _, raw := range uris {
-		if err := ValidateRedirectURI(raw); err != nil {
-			return err
-		}
-		if _, dup := seen[raw]; dup {
-			return errors.New("回调 URI 列表不能重复")
-		}
-		seen[raw] = struct{}{}
-		if hostSet != nil {
-			u, _ := url.Parse(raw)
-			if _, ok := hostSet[strings.ToLower(u.Hostname())]; !ok {
-				return errors.New("回调 URI 主机不在允许清单内")
 			}
 		}
 	}
@@ -422,75 +335,4 @@ func RemoveScope(scopeStr, target string) string {
 		}
 	}
 	return strings.Join(out, " ")
-}
-
-// ValidateTokenSelector 校验 TokenSelector 恰选择一个合法撤销维度。
-func ValidateTokenSelector(sel TokenSelector) error {
-	for _, id := range []*int64{sel.CodeID, sel.UserID, sel.SessionID, sel.PairUserID} {
-		if id != nil && *id <= 0 {
-			return errors.New("撤销目标的内部编号必须为正数")
-		}
-	}
-	count := 0
-	if sel.CodeID != nil {
-		count++
-	}
-	if sel.SessionID != nil {
-		count++
-	}
-	if sel.ClientID != nil {
-		if *sel.ClientID == "" {
-			return errors.New("ClientID 不能为空")
-		}
-		count++
-	}
-	if sel.UserID != nil {
-		count++
-	}
-	if sel.PairUserID != nil || sel.PairClientID != nil {
-		if sel.PairUserID == nil || sel.PairClientID == nil || *sel.PairClientID == "" {
-			return errors.New("用户与 RP 组合选择器必须同时提供两项")
-		}
-		count++
-	}
-	if count != 1 {
-		return errors.New("TokenSelector 必须恰选择一个撤销目标")
-	}
-	return nil
-}
-
-// ValidateBase64URL32 校验字符串为 32 字节数据的规范无填充 base64url 编码（43 字符）。
-func ValidateBase64URL32(raw string) bool {
-	if len(raw) != 43 {
-		return false
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || len(decoded) != 32 {
-		return false
-	}
-	return base64.RawURLEncoding.EncodeToString(decoded) == raw
-}
-
-// HashCredential 计算明文凭据的 SHA-256 摘要，用于数据库持久化与查询。
-func HashCredential(raw string) [32]byte {
-	return sha256.Sum256([]byte(raw))
-}
-
-// DerivePrivacyMAC 使用独立用途标签对值计算长度编码的 HMAC-SHA256 指纹。
-func DerivePrivacyMAC(key []byte, purpose string, parts ...string) [32]byte {
-	mac := hmac.New(sha256.New, key)
-	writeLenPrefixed(mac, purpose)
-	for _, p := range parts {
-		writeLenPrefixed(mac, p)
-	}
-	var out [32]byte
-	copy(out[:], mac.Sum(nil))
-	return out
-}
-
-func writeLenPrefixed(w interface{ Write([]byte) (int, error) }, s string) {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], uint64(len(s)))
-	_, _ = w.Write(buf[:])
-	_, _ = w.Write([]byte(s))
 }

@@ -17,7 +17,7 @@ import (
 type oauthEndpoints struct{ authorize, token, user, scope, issuer string }
 
 var upstreams = map[string]oauthEndpoints{
-	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user user:email", "https://github.com/login/oauth"},
+	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user", "https://github.com/login/oauth"},
 	"gitee":  {"https://gitee.com/oauth/authorize", "https://gitee.com/oauth/token", "https://gitee.com/api/v5/user", "user_info", ""},
 }
 
@@ -28,22 +28,18 @@ func Issuer(provider string) string {
 
 var ErrUnavailable = errors.New("上游身份服务不可用")
 
-// Authorization 返回固定的授权端点及最小权限范围。旧版可额外申请 GitHub 邮箱。
-func Authorization(provider string, email bool) (string, string, bool) {
+// Authorization 返回固定授权端点和该平台获取身份所需的范围。
+func Authorization(provider string) (string, string, bool) {
 	ep, ok := upstreams[provider]
-	if provider == "github" && !email {
-		return ep.authorize, "read:user", true
-	}
 	return ep.authorize, ep.scope, ok
 }
 
 // Exchange 只接受已配置平台，禁止重定向、限制响应大小，错误不携带请求参数及原始正文。
-// lookup 仅供旧版注册流程决定是否请求邮箱。
-func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, secret, callback, code, verifier string, lookup func(model.ExternalIdentity) (bool, error)) (model.ExternalIdentity, []string, error) {
+func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, secret, callback, code, verifier string) (model.ExternalIdentity, error) {
 	var x model.ExternalIdentity
 	ep, ok := upstreams[provider]
 	if !ok || id == "" || secret == "" || code == "" {
-		return x, nil, ErrUnavailable
+		return x, ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -89,35 +85,15 @@ func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, se
 		Access string `json:"access_token"`
 	}
 	if call(ep.token, form, "", &token) != nil || token.Access == "" {
-		return x, nil, ErrUnavailable
+		return x, ErrUnavailable
 	}
 	var profile struct {
 		ID    int64
 		Login string
 	}
 	if call(ep.user, nil, token.Access, &profile) != nil || profile.ID <= 0 || profile.Login == "" || len(profile.Login) > 128 {
-		return x, nil, ErrUnavailable
+		return x, ErrUnavailable
 	}
 	x = model.ExternalIdentity{Provider: provider, ID: profile.ID, Login: profile.Login}
-
-	if lookup == nil || provider != "github" {
-		return x, nil, nil
-	}
-	needed, err := lookup(x)
-	if err != nil || !needed {
-		return x, nil, err
-	}
-	var emails []struct {
-		Primary, Verified bool
-		Email             string
-	}
-	var addresses []string
-	if call("https://api.github.com/user/emails", nil, token.Access, &emails) == nil {
-		for _, e := range emails {
-			if e.Primary && e.Verified {
-				addresses = append(addresses, e.Email)
-			}
-		}
-	}
-	return x, addresses, nil
+	return x, nil
 }

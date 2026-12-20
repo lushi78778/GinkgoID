@@ -1,4 +1,4 @@
-// Package provider 管理 2.0 机密客户端的授权、同意与令牌族，不读取旧版授权码。
+// Package provider 管理机密客户端的授权、同意与令牌族。
 package provider
 
 import (

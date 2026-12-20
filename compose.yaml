@@ -34,8 +34,6 @@ services:
     volumes:
       # SQLite 主文件、WAL 和 SHM 必须位于同一本地卷，不入镜像。
       - ginkgoid-data:/data
-      # 独立保留处置日志与主体发号状态，恢复业务快照时继续使用它们。
-      - ginkgoid-privacy-state:/privacy-state
       - type: bind
         source: ./.env
         target: /run/ginkgoid/config.env
@@ -44,4 +42,3 @@ services:
           create_host_path: false
 volumes:
   ginkgoid-data:
-  ginkgoid-privacy-state:

@@ -1,6 +1,6 @@
 package config
 
-// 定义 2.0 存储选择与站点核心配置。
+// 定义 存储选择与站点核心配置。
 // 部署时显式选择 sqlite 或 mysql，两种引擎互斥；MySQL 凭据从受限权限的只读文件读取，
 // 错误信息只描述问题位置，不回显 DSN、密码或证书内容。
 
@@ -190,7 +190,7 @@ func (v StorageConfig) Summary() string {
 	}
 }
 
-// CoreBrowserConfig 供 2.0 Web 入口复用可信代理解析和由文档生成的协议版本。
+// CoreBrowserConfig 供 Web 入口复用可信代理解析和由文档生成的协议版本。
 func CoreBrowserConfig(lookup func(string) (string, bool)) (Config, error) {
 	raw, _ := lookup("GINKGOID_TRUSTED_PROXY_CIDRS")
 	proxies, err := parseCIDRList(raw)

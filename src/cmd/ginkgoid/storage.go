@@ -1,6 +1,6 @@
 package main
 
-// 2.0 存储运维命令：init、migrate plan/apply 与 doctor。
+// 存储运维命令：init、migrate plan/apply 与 doctor。
 // 只按配置选择 sqlite 或 mysql；诊断输出只包含脱敏摘要，不打印 DSN、密码、证书或绝对路径。
 
 import (
@@ -59,7 +59,7 @@ func runInit(ctx context.Context, args []string, lookup func(string) (string, bo
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stdout, "GinkgoID 2.0 基线初始化完成\n引擎: %s %s\n结构版本: %d\n站点 issuer: %s\n实例标识摘要: %s\n",
+	_, _ = fmt.Fprintf(stdout, "GinkgoID 基线初始化完成\n引擎: %s %s\n结构版本: %d\n站点 issuer: %s\n实例标识摘要: %s\n",
 		plan.Driver, version, plan.Current, plan.InstanceIssuer, shortInstanceID(plan.InstanceID))
 	return nil
 }
@@ -140,7 +140,7 @@ func runDoctor(ctx context.Context, args []string, lookup func(string) (string, 
 	}
 	core, st, err := openCoreStore(ctx, lookup, true)
 	if err != nil {
-		_, _ = fmt.Fprintf(stdout, "GinkgoID 2.0 诊断\n配置: 存储=%s\n状态: 不可用\n原因: %v\n建议: 核对配置与数据库文件后重试，首次安装请运行 init\n", core.Storage.Summary(), err)
+		_, _ = fmt.Fprintf(stdout, "GinkgoID 诊断\n配置: 存储=%s\n状态: 不可用\n原因: %v\n建议: 核对配置与数据库文件后重试，首次安装请运行 init\n", core.Storage.Summary(), err)
 		return err
 	}
 	defer func() { _ = st.Close(context.Background()) }()
@@ -152,7 +152,7 @@ func runDoctor(ctx context.Context, args []string, lookup func(string) (string, 
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(stdout, "GinkgoID 2.0 诊断")
+	_, _ = fmt.Fprintln(stdout, "GinkgoID 诊断")
 	_, _ = fmt.Fprintf(stdout, "配置: issuer=%s 存储=%s\n", core.Issuer, core.Storage.Summary())
 	_, _ = fmt.Fprintf(stdout, "引擎: %s %s\n", plan.Driver, version)
 	for _, line := range formatPlan(core.Issuer, plan) {

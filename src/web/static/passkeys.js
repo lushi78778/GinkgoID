@@ -86,15 +86,11 @@
       continue;
     }
     const register = form.dataset.passkey === "register";
-    const password = form.elements.current_password;
     const initialLabel = button.textContent;
     let registration;
     function resetRegistration() {
       registration = undefined;
       form.elements.challenge.value = "";
-      if (!password) { button.textContent = initialLabel; return; }
-      password.disabled = false;
-      password.closest("label").hidden = false;
       button.textContent = initialLabel;
     }
 
@@ -113,17 +109,8 @@
             challenge: start.challenge,
             options: { publicKey: publicKeyOptions(start.options.publicKey, true) },
           };
-          // 新版使用近期正式会话复核，旧页面仍需先确认密码。
-          if (!password) {
-            button.textContent = "在设备上创建通行密钥";
-            showStatus("请再次点击，在设备上确认。");
-            return;
-          }
-          password.value = "";
-          password.disabled = true;
-          password.closest("label").hidden = true;
           button.textContent = "在设备上创建通行密钥";
-          showStatus("密码已确认。点击「在设备上创建通行密钥」完成设置。");
+          showStatus("请再次点击，在设备上确认。");
           return;
         }
 

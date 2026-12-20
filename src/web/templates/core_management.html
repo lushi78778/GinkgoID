@@ -34,7 +34,7 @@
 <section class="panel space-y-4">
 <h2>{{.Name}} {{if .Admin}}· 管理员{{end}}</h2>
 <p>{{if .Email}}{{.Email}}{{else}}无个人邮箱{{end}} · {{.Status}} {{if .Restricted}}· 受限{{end}}</p><code>{{.Subject}}</code>
-{{if .Self}}<p>当前管理员可在账号页交接权限。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
+{{if .Self}}<p>当前账号的管理权限由其他管理员调整。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
 <form method="post" action="/admin/users" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call $.CSRF "/admin/users"}}"><input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
 <label class="field">操作<select name="op" required><option value="">请选择</option>

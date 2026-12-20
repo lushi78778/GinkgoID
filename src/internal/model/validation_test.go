@@ -42,31 +42,6 @@ func TestNormalizeUsername_Rules(t *testing.T) {
 }
 
 // TestValidatePassword_Rules 验证密码 UTF-8、长度与 NUL 规则。
-func TestValidatePassword_Rules(t *testing.T) {
-	cases := []struct {
-		name    string
-		raw     string
-		wantErr bool
-	}{
-		{"12位ASCII", "abcdefghijkl", false},
-		{"12个中文字符36字节", strings.Repeat("银", 12), false},
-		{"刚好72字节", strings.Repeat("a", 72), false},
-		{"超过72字节", strings.Repeat("a", 73), true},
-		{"不足12码点", "abcdefghijk", true},
-		{"包含NUL字节", "abcdef\x00ghijkl", true},
-		{"非法UTF8", "abcdefghijkl\xff", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidatePassword(tc.raw)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("case=%s: err=%v, wantErr=%t", tc.name, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-// TestNormalizeEmail_Rules 验证邮箱格式、域大小写归并与禁止形态。
 func TestNormalizeEmail_Rules(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -102,41 +77,28 @@ func TestNormalizeEmail_Rules(t *testing.T) {
 }
 
 // TestValidateRedirectURIs_Boundaries 验证 redirect_uri 协议安全约束与主机白名单。
-func TestValidateRedirectURIs_Boundaries(t *testing.T) {
-	cases := []struct {
-		name         string
-		uris         []string
-		allowedHosts []string
-		wantErr      bool
-	}{
-		{"标准HTTPS回调", []string{"https://app.example.org/callback"}, nil, false},
-		{"保留非保留查询参数", []string{"https://app.example.org/cb?from=op"}, nil, false},
-		{"匹配主机白名单", []string{"https://notes.example.org/cb"}, []string{"notes.example.org"}, false},
-		{"不匹配主机白名单", []string{"https://evil.example.org/cb"}, []string{"notes.example.org"}, true},
-		{"HTTP非TLS拒绝", []string{"http://app.example.org/callback"}, nil, true},
-		{"含userinfo拒绝", []string{"https://user@app.example.org/callback"}, nil, true},
-		{"含fragment拒绝", []string{"https://app.example.org/callback#frag"}, nil, true},
-		{"含空fragment拒绝", []string{"https://app.example.org/callback#"}, nil, true},
-		{"含通配符拒绝", []string{"https://*.example.org/callback"}, nil, true},
-		{"含反斜杠拒绝", []string{"https://app.example.org\\callback"}, nil, true},
-		{"预占code参数拒绝", []string{"https://app.example.org/cb?code=1"}, nil, true},
-		{"预占state参数拒绝", []string{"https://app.example.org/cb?state=1"}, nil, true},
-		{"预占iss参数拒绝", []string{"https://app.example.org/cb?iss=1"}, nil, true},
-		{"重复URI拒绝", []string{"https://app.example.org/cb", "https://app.example.org/cb"}, nil, true},
-		{"空列表拒绝", nil, nil, true},
-		{"超长URI拒绝", []string{"https://app.example.org/" + strings.Repeat("a", 2040)}, nil, true},
+func TestValidateRedirectURI(t *testing.T) {
+	tests := map[string]bool{
+		"https://app.example.org/callback":                                     true,
+		"https://app.example.org/callback?region=cn":                           true,
+		"http://app.example.org/callback":                                      false,
+		"https://app.example.org/callback#fragment":                            false,
+		"https://app.example.org/callback#":                                    false,
+		"https://*.example.org/callback":                                       false,
+		"https://app.example.org\\callback":                                    false,
+		"https://app.example.org/callback?code=value":                          false,
+		"https://app.example.org/callback?state=value":                         false,
+		"https://app.example.org/callback?iss=value":                           false,
+		"https://u@app.example.org/callback":                                   false,
+		"https://app.example.org/" + strings.Repeat("a", MaxRedirectURILength): false,
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateRedirectURIs(tc.uris, tc.allowedHosts)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("case=%s: err=%v, wantErr=%t", tc.name, err, tc.wantErr)
-			}
-		})
+	for input, valid := range tests {
+		if err := ValidateRedirectURI(input); (err == nil) != valid {
+			t.Errorf("ValidateRedirectURI(%q) = %v, valid = %t", input, err, valid)
+		}
 	}
 }
 
-// TestScopeHelpers_Rules 验证 scope 解析、固定顺序过滤与子集判断，见 RFC 6749 §3.3。
 func TestScopeHelpers_Rules(t *testing.T) {
 	scopes, err := ParseScopeList("profile openid unknown_scope offline_access")
 	if err != nil {
@@ -163,45 +125,3 @@ func TestScopeHelpers_Rules(t *testing.T) {
 }
 
 // TestValidateTokenSelector_Rules 验证 TokenSelector 单目标互斥约束。
-func TestValidateTokenSelector_Rules(t *testing.T) {
-	id := int64(1)
-	cid := "rp1"
-	if err := ValidateTokenSelector(TokenSelector{}); err == nil {
-		t.Error("空选择器应报错")
-	}
-	if err := ValidateTokenSelector(TokenSelector{CodeID: &id}); err != nil {
-		t.Errorf("单选 CodeID 不应报错: %v", err)
-	}
-	if err := ValidateTokenSelector(TokenSelector{CodeID: &id, UserID: &id}); err == nil {
-		t.Error("混用两个目标应报错")
-	}
-	if err := ValidateTokenSelector(TokenSelector{PairUserID: &id}); err == nil {
-		t.Error("组合目标缺少 PairClientID 应报错")
-	}
-	if err := ValidateTokenSelector(TokenSelector{PairUserID: &id, PairClientID: &cid}); err != nil {
-		t.Errorf("完整组合目标不应报错: %v", err)
-	}
-}
-
-func TestAuthorizationRequestPendingAt(t *testing.T) {
-	flow := AuthorizationRequest{ExpiresAt: 100}
-	if !flow.PendingAt(99) || flow.PendingAt(100) || flow.PendingAt(101) {
-		t.Fatal("到期当秒必须失效")
-	}
-	finished := int64(98)
-	flow.FinishedAt = &finished
-	if flow.PendingAt(99) {
-		t.Fatal("已结束流程不能继续")
-	}
-}
-
-func TestTokenSelectorRejectsNonPositiveIDs(t *testing.T) {
-	client := "rp"
-	for _, id := range []int64{-1, 0} {
-		for _, sel := range []TokenSelector{{CodeID: &id}, {UserID: &id}, {SessionID: &id}, {PairUserID: &id, PairClientID: &client}} {
-			if ValidateTokenSelector(sel) == nil {
-				t.Fatal("拒绝零值或负数撤销目标")
-			}
-		}
-	}
-}

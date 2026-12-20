@@ -16,22 +16,16 @@ func TestLayerImports(t *testing.T) {
 	root := "../../src"
 	// 每行列出该包允许直接依赖的内部包。装配入口负责连接所有层。
 	allowed := map[string][]string{
-		"api":        {},
 		"provider":   {"identity", "storage", "model", "oidc"},
 		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs", "version", "view"},
-		"router":     {"controller"},
-		"controller": {"api", "config", "model", "oidc", "service", "version", "view"},
-		"service":    {"upstream", "config", "dao", "mailer", "model", "oidc"},
-		"dao":        {"model"},
 		"storage":    {"config", "model", "migrations"},
 		"identity":   {"mailer", "model", "storage", "upstream"},
 		"upstream":   {"model"},
 		"migrations": {},
 		"version":    {},
 
-		"journal": {"model"},
-		"config":  {"model"},
-		"model":   {}, "oidc": {}, "mailer": {}, "web": {}, "view": {},
+		"config": {"model"},
+		"model":  {}, "oidc": {}, "mailer": {}, "web": {}, "view": {},
 	}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -62,7 +56,7 @@ func TestLayerImports(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if layer != "dao" && layer != "storage" && (name == "database/sql" || name == "modernc.org/sqlite" || name == "github.com/go-sql-driver/mysql") {
+			if layer != "storage" && (name == "database/sql" || name == "modernc.org/sqlite" || name == "github.com/go-sql-driver/mysql") {
 				t.Errorf("%s 直接依赖数据库 %s", path, name)
 			}
 			if strings.HasPrefix(name, "github.com/yuin/goldmark") {
@@ -73,9 +67,6 @@ func TestLayerImports(t *testing.T) {
 				continue
 			}
 			target := strings.TrimPrefix(name, module)
-			if target == "docs" && layer == "controller" {
-				continue
-			}
 			target = strings.TrimPrefix(target, "src/")
 			target = strings.TrimPrefix(target, "internal/")
 			other, _, _ := strings.Cut(target, "/")

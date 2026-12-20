@@ -42,7 +42,7 @@ func reviewHandler(app http.Handler) http.Handler {
 	})
 }
 
-// coreHandler 保留默认探针模式。试用入口要求 HTTPS 反代，原始 Host 必须与 issuer 一致。
+// coreHandler 默认仅装配探针。账号 Web 要求 HTTPS 反代，原始 Host 必须与 issuer 一致。
 func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup func(string) (string, bool)) (http.Handler, error) {
 	probes := coreProbe(rt)
 	mode, _ := lookup("GINKGOID_CORE_WEB")
@@ -54,7 +54,7 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 		return nil, errors.New("GINKGOID_CORE_WEB 只接受 true 或 false")
 	}
 	if !jobs.enabled {
-		return nil, errors.New("2.0 Web 需要开启 cleanup 或 cleanup-mail")
+		return nil, errors.New("Web 需要开启 cleanup 或 cleanup-mail")
 	}
 	cfg, err := config.CoreBrowserConfig(lookup)
 	if err != nil {

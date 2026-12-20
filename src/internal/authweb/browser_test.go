@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -77,7 +76,7 @@ func runChromium(t *testing.T, d storage.Driver) {
 		t.Fatal(err)
 	}
 	srv.StartTLS()
-	// 批准请求仅通过测试子进程管道传递，测试站不增加任何运维 HTTP 接口。
+	// 自有应用使用本地运维入口准备，浏览器通过测试管道等待准备完成。
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -87,21 +86,21 @@ func runChromium(t *testing.T, d storage.Driver) {
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	approved := false
+	prepared := false
 	scanner := bufio.NewScanner(out)
 	for scanner.Scan() {
-		if scanner.Text() != "REQUEST_ADMIN_APPROVAL" {
+		if scanner.Text() != "PREPARE_SITE_APP" {
 			t.Log(scanner.Text())
 			continue
 		}
-		if approved {
+		if prepared {
 			cancel()
 			break
 		}
-		approved = true
+		prepared = true
 		err = prepareTestSiteApp(ctx, a)
 		if err == nil {
-			err = approveTestRecovery(ctx, a.st, pipe)
+			_, err = fmt.Fprintln(pipe, "SITE_APP_READY")
 		}
 		if err != nil {
 			cancel()
@@ -111,26 +110,9 @@ func runChromium(t *testing.T, d storage.Driver) {
 	if err != nil || scanner.Err() != nil {
 		cancel()
 	}
-	if waitErr := cmd.Wait(); waitErr != nil || err != nil || scanner.Err() != nil || !approved {
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil || scanner.Err() != nil || !prepared {
 		t.Fatalf("Chromium 验收失败 %v %v %v %s", waitErr, err, scanner.Err(), diagnostic.String())
 	}
-}
-
-func approveTestRecovery(ctx context.Context, st *storage.Store, pipe io.Writer) error {
-	var id int64
-	if err := st.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", "siteowner").Scan(&id); err != nil {
-		return err
-	}
-	u, err := identity.UserByID(ctx, st, id)
-	if err != nil {
-		return err
-	}
-	permit, err := identity.ApproveAdminRecovery(ctx, st, u.Subject, time.Now().Unix())
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(pipe, permit)
-	return err
 }
 
 // 测试用站点自有客户端与普通 RP 同时出现在真实管理页面，用于核对交接权限。

@@ -41,7 +41,7 @@ async function main() {
         assert.equal(new URL(page.url()).pathname, '/login');
         await get('/setup');
         await page.getByRole('heading', { name: '初始化管理员', exact: true }).waitFor();
-        for (const [path, heading] of [['/terms', '一、服务内容与适用对象'], ['/privacy', '一次登录涉及哪些服务']]) {
+        for (const [path, heading] of [['/terms', 'GinkgoID 账号服务协议'], ['/privacy', 'GinkgoID 个人信息处理规则']]) {
           await get(path);
           await page.locator('article').getByRole('heading', { name: heading, exact: true }).waitFor();
         }

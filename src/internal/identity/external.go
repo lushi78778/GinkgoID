@@ -30,7 +30,7 @@ func (*External) GoString() string { return "<redacted>" }
 
 // NewExternal 禁止由请求指定远端地址。
 func NewExternal(ctx context.Context, st *storage.Store, h *Hasher, provider, id, secret string) (*External, error) {
-	if _, _, ok := upstream.Authorization(provider, false); !ok || id == "" || secret == "" || h == nil {
+	if _, _, ok := upstream.Authorization(provider); !ok || id == "" || secret == "" || h == nil {
 		return nil, ErrInvalidInput
 	}
 	var issuer string
@@ -129,7 +129,7 @@ func (e *External) Begin(ctx context.Context, in ExternalContext, source string)
 	if err != nil {
 		return "", err
 	}
-	endpoint, permissions, _ := upstream.Authorization(e.provider, false)
+	endpoint, permissions, _ := upstream.Authorization(e.provider)
 	q := url.Values{"client_id": {e.id}, "response_type": {"code"}, "redirect_uri": {e.callback}, "state": {state}, "scope": {permissions}}
 	if v := e.verifier(state); v != "" {
 		digest := digestKey(v)
@@ -162,7 +162,7 @@ func (e *External) Callback(ctx context.Context, in ExternalContext, state, code
 	if err := requireOne(res.RowsAffected()); err != nil {
 		return "", err
 	}
-	x, _, err := upstream.Exchange(ctx, e.transport, e.provider, e.id, e.secret, e.callback, code, e.verifier(state), nil)
+	x, err := upstream.Exchange(ctx, e.transport, e.provider, e.id, e.secret, e.callback, code, e.verifier(state))
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +292,7 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 
 // AuthorizeOrigin 返回该上游授权页面的 HTTPS 源，供发起表单的 CSP form-action 放行。
 func (e *External) AuthorizeOrigin() string {
-	ep, _, ok := upstream.Authorization(e.provider, false)
+	ep, _, ok := upstream.Authorization(e.provider)
 	if !ok {
 		return ""
 	}
