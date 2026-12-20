@@ -50,13 +50,13 @@ func ApproveAdminRecovery(ctx context.Context, s *storage.Store, subject string,
 
 // BeginAdminRecovery 运维批准、密码首验与旧恢复码缺一不可。批准只绑定一份首验。
 // 旧恢复材料在新因素正式激活时整组替换，避免最后一位管理员因中断失去恢复能力。
-func (m *MFA) BeginAdminRecovery(ctx context.Context, s *storage.Store, token, browser, permit, code string, now int64) (Enrollment, error) {
+func (m *MFA) BeginAdminRecovery(ctx context.Context, s *storage.Store, token, browser, permit, code string, clock func() int64) (Enrollment, error) {
 	if _, ok := decodeToken32(permit); !ok || len(code) != 26 {
 		return Enrollment{}, ErrInvalidCode
 	}
 	ph, ch := digestKey(permit), digestKey(code)
 	matched := false
-	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+	err := withProof(ctx, s, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if !p.admin || !p.first || p.method != "password" || now-p.issued >= 300 {
 			return ErrForbidden
 		}
@@ -80,7 +80,7 @@ func (m *MFA) BeginAdminRecovery(ctx context.Context, s *storage.Store, token, b
 	if !matched {
 		return Enrollment{}, ErrInvalidCode
 	}
-	return m.BeginEnrollment(ctx, s, token, browser, now)
+	return m.BeginEnrollment(ctx, s, token, browser, clock())
 }
 
 const approvedRecovery = ` WHERE user_id=? AND security_version=? AND proof_hash=? AND expires_at>?

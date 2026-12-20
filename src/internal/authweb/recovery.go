@@ -12,7 +12,7 @@ import (
 
 const setupCookie = "__Host-gid2-setup"
 
-// 管理员引导不受公开注册开关控制，只有启用邮件投递的测试站可用。
+// 管理员引导不受公开注册开关控制，需要站点启用邮件投递。
 // 票据不写入 Cookie 或隐藏字段，第二步需重新输入，邮件证明限定在当前浏览器。
 func (a *handler) setup(w http.ResponseWriter, r *http.Request, p *page, browser, source string) error {
 	if a.send == nil {
@@ -49,7 +49,7 @@ func (a *handler) setup(w http.ResponseWriter, r *http.Request, p *page, browser
 		return nil
 	}
 	p.Screen = "setup-confirm"
-	u, err := identity.CompleteAdminSetup(ctx, a.st, a.h, ticket, addr, f("password"), identity.SetupProof{Key: key, Challenge: read(r, setupCookie), Code: f("code")}, now)
+	u, err := identity.CompleteAdminSetup(ctx, a.st, a.h, ticket, addr, f("password"), identity.SetupProof{Key: key, Challenge: read(r, setupCookie), Code: f("code")}, currentUnix)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func (a *handler) recoverAccount(w http.ResponseWriter, r *http.Request, p *page
 	}
 	code := strings.TrimSpace(f("recovery"))
 	// 管理员与普通账号走同一套恢复流程：立即清除旧设备，随后重新登记。
-	result, err := a.m.Recover(ctx, a.st, token, browser, code, now)
+	result, err := a.m.Recover(ctx, a.st, token, browser, code, currentUnix)
 	if err != nil {
 		return err
 	}

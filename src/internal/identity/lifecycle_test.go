@@ -474,7 +474,7 @@ func finishSetup(t *testing.T, ctx context.Context, st *storage.Store, h *Hasher
 	if err != nil {
 		return User{}, err
 	}
-	return CompleteAdminSetup(ctx, st, h, token, email, password, SetupProof{testCodeKey(), msg.Challenge, msg.Code}, now)
+	return CompleteAdminSetup(ctx, st, h, token, email, password, SetupProof{testCodeKey(), msg.Challenge, msg.Code}, atUnix(now))
 }
 
 func TestBootstrapRecovery(t *testing.T) {
@@ -498,7 +498,7 @@ func TestBootstrapRecovery(t *testing.T) {
 		if err := validateBootstrap(ctx, st, old, now); !errors.Is(err, ErrInvalidToken) {
 			t.Fatal("补发后旧令牌仍然有效")
 		}
-		if _, err := CompleteAdminSetup(ctx, st, h, next, "owner@example.org", "administrator-password", SetupProof{testCodeKey(), msg.Challenge, msg.Code}, now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := CompleteAdminSetup(ctx, st, h, next, "owner@example.org", "administrator-password", SetupProof{testCodeKey(), msg.Challenge, msg.Code}, atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 			t.Fatal("引导证明未绑定票据", err)
 		}
 		next, err = ReissueBootstrap(ctx, st, now+BootstrapTokenTTL)
@@ -579,6 +579,35 @@ func TestConcurrentBootstrap(t *testing.T) {
 		a, b := <-done, <-done
 		if !(a == nil && errors.Is(b, ErrAdminExists) || b == nil && errors.Is(a, ErrAdminExists)) {
 			t.Fatal(a, b)
+		}
+	})
+}
+
+func atUnix(now int64) func() int64 { return func() int64 { return now } }
+
+// advancingClock 模拟只读预检通过，随后在密码计算或等待写锁时跨过有效期。
+func advancingClock(start, after int64) func() int64 {
+	return func() int64 { at := start; start = after; return at }
+}
+
+func TestSetupExpiresAfterHash(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx, s, h, now := t.Context(), newTestStore(t, d), testHasher(t), fixedNow().Unix()
+		ticket, _, err := BootstrapAdmin(ctx, s, nil, "owner", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const addr = "owner@example.org"
+		msg, err := RequestSetupEmail(ctx, s, testCodeKey(), ticket, addr, "source", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = CompleteAdminSetup(ctx, s, h, ticket, addr, "admin-password-123", SetupProof{testCodeKey(), msg.Challenge, msg.Code}, advancingClock(now, msg.ExpiresAt))
+		if !errors.Is(err, ErrInvalidCode) {
+			t.Fatal("锁后已过期的邮箱证明被接受", err)
+		}
+		if err := validateBootstrap(ctx, s, ticket, now); err != nil {
+			t.Fatal("拒绝过期验证码不应消费引导票据", err)
 		}
 	})
 }

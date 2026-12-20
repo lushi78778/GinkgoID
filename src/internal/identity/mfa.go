@@ -73,9 +73,10 @@ func proof(ctx context.Context, s *storage.Store, token, browser string, now int
 	return p, nil
 }
 
-// 先在读池过滤无效凭据，锁定用户后重新核对。失败预算需要单独提交，业务拒绝不能回滚计数。
-func withProof(ctx context.Context, s *storage.Store, token, browser string, now int64, fn func(*storage.Store, factorProof) error) error {
-	pre, err := proof(ctx, s, token, browser, now)
+// 先在读池过滤无效凭据，锁定用户后重新取时，避免排队延长首验或近期认证窗口。
+// 回调统一使用锁后的时间核验动态码、计入失败预算和签发会话。
+func withProof(ctx context.Context, s *storage.Store, token, browser string, clock func() int64, fn func(*storage.Store, factorProof, int64) error) error {
+	pre, err := proof(ctx, s, token, browser, clock())
 	if err != nil {
 		return err
 	}
@@ -83,6 +84,7 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, now
 		if err := tx.LockUser(ctx, pre.id); err != nil {
 			return err
 		}
+		now := clock()
 		p, err := proof(ctx, tx, token, browser, now)
 		if err != nil {
 			return err
@@ -90,7 +92,7 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, now
 		if p.id != pre.id {
 			return ErrInvalidCredentials
 		}
-		return fn(tx, p)
+		return fn(tx, p, now)
 	})
 }
 
@@ -156,17 +158,17 @@ func matchStep(secret []byte, code string, now, last int64) int64 {
 }
 
 // Activate 同时确认动态码和一枚已保存的恢复码。确认用恢复码不计入可用库存。
-func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64) error {
-	_, err := m.activate(ctx, s, token, browser, packet, code, saved, now, false)
+func (m *MFA) Activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64) error {
+	_, err := m.activate(ctx, s, token, browser, packet, code, saved, clock, false)
 	return err
 }
 
 // ActivateAndRenew 启用动态码并撤销启用前的其他设备会话与旧授权，若为正式会话则同步续签当前浏览器会话。
-func (m *MFA) ActivateAndRenew(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64) (LoginResult, error) {
-	return m.activate(ctx, s, token, browser, packet, code, saved, now, true)
+func (m *MFA) ActivateAndRenew(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64) (LoginResult, error) {
+	return m.activate(ctx, s, token, browser, packet, code, saved, clock, true)
 }
 
-func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, now int64, renew bool) (LoginResult, error) {
+func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, packet, code, saved string, clock func() int64, renew bool) (LoginResult, error) {
 	if len(packet) > 256 || len(saved) != 26 {
 		return LoginResult{}, ErrInvalidCode
 	}
@@ -176,7 +178,7 @@ func (m *MFA) activate(ctx context.Context, s *storage.Store, token, browser, pa
 	}
 	var rejected bool
 	var out LoginResult
-	err = withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+	err = withProof(ctx, s, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if err := p.canEnroll(ctx, tx, now); err != nil {
 			return err
 		}
@@ -253,9 +255,9 @@ func consumeProof(ctx context.Context, tx *storage.Store, p factorProof) error {
 }
 
 // VerifyTOTP 只升级未消费的首验凭据。水位、首验核销和正式会话签发同事务提交。
-func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, code string, now int64) (LoginResult, error) {
+func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, code string, clock func() int64) (LoginResult, error) {
 	var out LoginResult
-	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+	err := withProof(ctx, s, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if !p.first {
 			return ErrInvalidCredentials
 		}
@@ -318,12 +320,12 @@ func (m *MFA) VerifyTOTP(ctx context.Context, s *storage.Store, token, browser, 
 }
 
 // Recover 签发受限的重新登记凭据，管理员与普通账号走同一套恢复流程。
-func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, code string, now int64) (LoginResult, error) {
+func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, code string, clock func() int64) (LoginResult, error) {
 	if len(code) != 26 {
 		return LoginResult{}, ErrInvalidCode
 	}
 	var out LoginResult
-	err := withProof(ctx, s, token, browser, now, func(tx *storage.Store, p factorProof) error {
+	err := withProof(ctx, s, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if !p.first || p.method == "external" {
 			return ErrForbidden
 		}
@@ -392,10 +394,11 @@ func HasActiveTOTP(ctx context.Context, s *storage.Store, userID int64) (bool, e
 
 // DisableTOTPAndRenew 在 5 分钟本地强认证与当前密码复核后关闭动态验证码并清除恢复码，
 // 同时解除 require_mfa 策略、抬高安全版本撤销其他设备会话，并为当前浏览器无缝续签新会话。
-func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token, browser, password string, now int64) (LoginResult, error) {
+func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token, browser, password string, clock func() int64) (LoginResult, error) {
 	if h == nil {
 		return LoginResult{}, ErrInvalidInput
 	}
+	now := clock()
 	pre, err := proof(ctx, s, token, browser, now)
 	if err != nil {
 		return LoginResult{}, err
@@ -423,6 +426,7 @@ func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token
 		if err := tx.LockUser(ctx, pre.id); err != nil {
 			return err
 		}
+		now := clock()
 		p, err := proof(ctx, tx, token, browser, now)
 		if err != nil {
 			return err

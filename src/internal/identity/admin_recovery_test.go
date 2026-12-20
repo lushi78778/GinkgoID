@@ -34,7 +34,7 @@ func enrollTestFactor(t *testing.T, s *storage.Store, h *Hasher, name, password 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Activate(ctx, s, r.Token, browser, e.Packet, enrollmentCode(t, e, now), e.Codes[0], now); err != nil {
+	if err := m.Activate(ctx, s, r.Token, browser, e.Packet, enrollmentCode(t, e, now), e.Codes[0], atUnix(now)); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -61,12 +61,12 @@ func TestAdminRecovery(t *testing.T) {
 			return r.Token
 		}
 		now += 30
-		session, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, old, now), now)
+		session, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, old, now), atUnix(now))
 		if err != nil {
 			t.Fatal(err)
 		}
 		// 管理员与普通用户使用相同的恢复码重置流程，无需离线批准。
-		rec, err := m.Recover(ctx, st, password(), browser, old.Codes[1], now)
+		rec, err := m.Recover(ctx, st, password(), browser, old.Codes[1], atUnix(now))
 		if err != nil || !rec.FirstOnly {
 			t.Fatalf("管理员应可直接通过恢复码重置 MFA: %v", err)
 		}
@@ -80,10 +80,10 @@ func TestAdminRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Activate(ctx, st, rec.Token, browser, next.Packet, enrollmentCode(t, next, now), next.Codes[0], now); err != nil {
+		if err := m.Activate(ctx, st, rec.Token, browser, next.Packet, enrollmentCode(t, next, now), next.Codes[0], atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now+30), now+30); err != nil {
+		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now+30), atUnix(now+30)); err != nil {
 			t.Fatalf("新验证器应可正常登录: %v", err)
 		}
 		if err := RevokeAdmin(ctx, st, admin.ID, admin.ID); !errors.Is(err, ErrLastAdmin) {

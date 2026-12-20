@@ -445,7 +445,7 @@ func decodeToken32(raw string) ([32]byte, bool) {
 
 // CompleteAdminSetup 消费一次性设置令牌，为待定管理员绑定邮箱与密码并激活账号。
 // 强认证（MFA）与恢复材料在 alpha.4 接入；本步骤完成后账号才成为可用管理员。
-func CompleteAdminSetup(ctx context.Context, st *storage.Store, hasher *Hasher, token, rawEmail, password string, proof SetupProof, now int64) (User, error) {
+func CompleteAdminSetup(ctx context.Context, st *storage.Store, hasher *Hasher, token, rawEmail, password string, proof SetupProof, clock func() int64) (User, error) {
 	if _, ok := decodeToken32(token); !ok {
 		return User{}, ErrInvalidToken
 	}
@@ -457,6 +457,7 @@ func CompleteAdminSetup(ctx context.Context, st *storage.Store, hasher *Hasher, 
 		return User{}, err
 	}
 	addressKey := lowerASCII(addr)
+	now := clock()
 	if err := validateBootstrap(ctx, st, token, now); err != nil {
 		return User{}, err
 	}
@@ -474,6 +475,7 @@ func CompleteAdminSetup(ctx context.Context, st *storage.Store, hasher *Hasher, 
 		if err := tx.LockAdministration(ctx); err != nil {
 			return err
 		}
+		now := clock()
 		if err := consumeEmailProof(ctx, tx, challengeHash, now); err != nil {
 			return err
 		}

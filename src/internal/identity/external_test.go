@@ -79,13 +79,13 @@ func TestExternalIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := m.Activate(ctx, st, first.Token, browser, enrollment.Packet, model.TOTPCode(key, now/30), enrollment.Codes[0], now); err != nil {
+				if err := m.Activate(ctx, st, first.Token, browser, enrollment.Packet, model.TOTPCode(key, now/30), enrollment.Codes[0], atUnix(now)); err != nil {
 					t.Fatal(err)
 				}
 				verify := func(r LoginResult) string {
 					t.Helper()
 					now += 30
-					verified, err := m.VerifyTOTP(ctx, st, r.Token, browser, model.TOTPCode(key, now/30), now)
+					verified, err := m.VerifyTOTP(ctx, st, r.Token, browser, model.TOTPCode(key, now/30), atUnix(now))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -154,7 +154,7 @@ func TestExternalIdentity(t *testing.T) {
 				if a.err != nil || !a.r.FirstOnly || !errors.Is(b.err, ErrInvalidCredentials) {
 					t.Fatalf("并发确认 %v / %v", a.err, b.err)
 				}
-				if _, err := m.Recover(ctx, st, a.r.Token, browser, enrollment.Codes[2], now); !errors.Is(err, ErrForbidden) {
+				if _, err := m.Recover(ctx, st, a.r.Token, browser, enrollment.Codes[2], atUnix(now)); !errors.Is(err, ErrForbidden) {
 					t.Fatal(err)
 				}
 				bind.BindingSession = verify(a.r)

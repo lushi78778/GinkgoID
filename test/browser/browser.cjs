@@ -143,7 +143,16 @@ function otp(secret) {
   await otherPage.waitForURL(origin+'/login');await otherPage.close();
   console.log('Chromium: ZIP download, closure isolation, separate browser cancellation OK');
   await page.goto(origin+'/account');await wait('/login');
+  // 重置只替换密码，原动态码要求仍然生效。
+  await page.getByRole('link',{name:'忘记密码',exact:true}).click();
+  await wait('/forgot');await fill('email','new-browser@example.org');await click('发送重置验证码');
+  await page.waitForSelector('[name=code]');await fits();
+  await fill('code',(await lines.next()).value);
+  password='reset-local-only-password';
+  await fill('password',password);await fill('repeat',password);await click('确认重置密码');
+  await wait('/login');
   await login();await wait('/verify');
+  console.log('Chromium: password reset still requires TOTP OK');
   await page.getByRole('link',{name:'无法使用验证器？使用恢复码'}).click();
   await wait('/recover');await page.check('[name=confirm]');
   await fill('recovery',recovery);await click('确认恢复');await wait('/verify');

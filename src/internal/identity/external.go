@@ -316,8 +316,7 @@ func (e *External) UnbindAndRenew(ctx context.Context, in ExternalContext) (Logi
 
 func (e *External) unbind(ctx context.Context, in ExternalContext, renew bool) (LoginResult, error) {
 	var out LoginResult
-	err := withProof(ctx, e.st, in.BindingSession, in.Browser, e.now(), func(tx *storage.Store, pre factorProof) error {
-		now := e.now()
+	err := withProof(ctx, e.st, in.BindingSession, in.Browser, e.now, func(tx *storage.Store, pre factorProof, now int64) error {
 		p, err := e.bindingProof(ctx, tx, in, now)
 		if err != nil {
 			return err

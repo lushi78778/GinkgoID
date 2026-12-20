@@ -109,7 +109,7 @@ func TestEnableDuringAdminRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.Recover(ctx, s, first.Token, browser, e.Codes[1], now); err != nil {
+		if _, err := m.Recover(ctx, s, first.Token, browser, e.Codes[1], atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 		for _, op := range []string{"disable", "enable"} {
@@ -124,7 +124,7 @@ func TestEnableDuringAdminRecovery(t *testing.T) {
 		if err != nil || !first.FirstOnly {
 			t.Fatal("恢复中只能获得首验凭据", err)
 		}
-		if _, err := m.Recover(ctx, s, first.Token, browser, e.Codes[2], now); err != nil {
+		if _, err := m.Recover(ctx, s, first.Token, browser, e.Codes[2], atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 	})

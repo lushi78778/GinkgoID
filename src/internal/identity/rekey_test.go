@@ -115,7 +115,7 @@ func TestRecoveryAndRekey(t *testing.T) {
 			t.Fatal(err)
 		}
 		targetMFA, _ := NewMFA(next)
-		if _, err := targetMFA.VerifyTOTP(ctx, dst, first.Token, b, enrollmentCode(t, enrolled, now), now); err != nil {
+		if _, err := targetMFA.VerifyTOTP(ctx, dst, first.Token, b, enrollmentCode(t, enrolled, now), atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 		failure := errors.New("磁盘中断")

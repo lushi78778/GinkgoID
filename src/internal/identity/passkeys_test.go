@@ -107,7 +107,7 @@ func TestPasskeyLifecycle(t *testing.T) {
 			"attestationObject": attestation,
 		})
 
-		if err := k.FinishRegistration(ctx, token, browser, []byte(registration), now); err != nil {
+		if err := k.FinishRegistration(ctx, token, browser, []byte(registration), atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 		if id, err := SessionUser(ctx, st, token, browser, now); id != u.ID || err != nil {
@@ -180,7 +180,10 @@ func TestPasskeyLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		token = login("visitor", "user-password-123")
-		if err := k.Remove(ctx, token, browser, credentialID, now); err != nil {
+		if err := k.Remove(ctx, token, browser, credentialID, advancingClock(now+299, now+300)); !errors.Is(err, ErrForbidden) {
+			t.Fatal("等待账号锁期间认证过期仍可移除通行密钥", err)
+		}
+		if err := k.Remove(ctx, token, browser, credentialID, atUnix(now)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := SessionUser(ctx, st, token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
@@ -229,7 +232,7 @@ func TestKeepLastPasskey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := keys.Remove(ctx, session.Token, browser, id, now); !errors.Is(err, ErrForbidden) {
+		if err := keys.Remove(ctx, session.Token, browser, id, atUnix(now)); !errors.Is(err, ErrForbidden) {
 			t.Fatal("未拒绝移除最后登录方式", err)
 		}
 		if list, err := keys.Summaries(ctx, u.ID); err != nil || len(list) != 1 {

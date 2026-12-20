@@ -30,7 +30,7 @@ func TestLastAdminTransfer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := m.VerifyTOTP(ctx, s, first.Token, browser, enrollmentCode(t, e, now), now)
+			result, err := m.VerifyTOTP(ctx, s, first.Token, browser, enrollmentCode(t, e, now), atUnix(now))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -21,7 +21,7 @@ type Passkeys struct {
 	rp *webauthn.WebAuthn
 }
 
-// NewPasskeys 只在已初始化的 2.0 数据库上装配。
+// NewPasskeys 从初始化时写入的 issuer 构建 WebAuthn 配置。
 func NewPasskeys(ctx context.Context, st *storage.Store) (*Passkeys, error) {
 	var origin string
 	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&origin); err != nil {
@@ -158,8 +158,9 @@ func (k *Passkeys) BeginRegistration(ctx context.Context, token, browser string,
 	return options, nil
 }
 
-// FinishRegistration 成功后递增安全版本，登记前的会话不再可用。
-func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string, response []byte, now int64) error {
+// FinishRegistration 在锁内复核近期认证和账号策略，新增凭据保留现有会话。
+func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string, response []byte, clock func() int64) error {
+	now := clock()
 	if len(response) > 65536 {
 		return ErrInvalidInput
 	}
@@ -184,7 +185,7 @@ func (k *Passkeys) FinishRegistration(ctx context.Context, token, browser string
 		return err
 	}
 	hash := sha256.Sum256(key.ID)
-	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
+	return withProof(ctx, k.st, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if p.method == "external" || p.first || p.id != u.id || now-p.issued >= 300 {
 			return ErrForbidden
 		}
@@ -327,28 +328,28 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
 }
 
 // Remove 只允许本人使用近期正式会话移除。现阶段必须保留密码，强制 MFA 账号还须有可用动态码。
-func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, now int64) error {
+func (k *Passkeys) Remove(ctx context.Context, token, browser string, id []byte, clock func() int64) error {
 	hash := sha256.Sum256(id)
-	return k.removeHash(ctx, token, browser, hash, now, nil)
+	return k.removeHash(ctx, token, browser, hash, clock, nil)
 }
 
 // RemoveByReference 仅接受本地摘要，事务内再按当前用户限定删除范围。
-func (k *Passkeys) RemoveByReference(ctx context.Context, token, browser, ref string, now int64) error {
+func (k *Passkeys) RemoveByReference(ctx context.Context, token, browser, ref string, clock func() int64) error {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
 	if err != nil || len(b) != 32 {
 		return ErrInvalidInput
 	}
-	return k.removeHash(ctx, token, browser, [32]byte(b), now, nil)
+	return k.removeHash(ctx, token, browser, [32]byte(b), clock, nil)
 }
 
 // RemoveByReferenceAndRenew 移除通行密钥并使其他设备失效，同时为当前浏览器续签新会话。
-func (k *Passkeys) RemoveByReferenceAndRenew(ctx context.Context, token, browser, ref string, now int64) (LoginResult, error) {
+func (k *Passkeys) RemoveByReferenceAndRenew(ctx context.Context, token, browser, ref string, clock func() int64) (LoginResult, error) {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(ref)
 	if err != nil || len(b) != 32 {
 		return LoginResult{}, ErrInvalidInput
 	}
 	var out LoginResult
-	if err := k.removeHash(ctx, token, browser, [32]byte(b), now, &out); err != nil {
+	if err := k.removeHash(ctx, token, browser, [32]byte(b), clock, &out); err != nil {
 		return LoginResult{}, err
 	}
 	return out, nil
@@ -381,8 +382,8 @@ func (k *Passkeys) Summaries(ctx context.Context, userID int64) ([]PasskeySummar
 	return out, rows.Err()
 }
 
-func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, now int64, renew *LoginResult) error {
-	return withProof(ctx, k.st, token, browser, now, func(tx *storage.Store, p factorProof) error {
+func (k *Passkeys) removeHash(ctx context.Context, token, browser string, hash [32]byte, clock func() int64, renew *LoginResult) error {
+	return withProof(ctx, k.st, token, browser, clock, func(tx *storage.Store, p factorProof, now int64) error {
 		if p.method == "external" || p.first || now-p.issued >= 300 {
 			return ErrForbidden
 		}

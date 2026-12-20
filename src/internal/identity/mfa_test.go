@@ -63,10 +63,10 @@ func TestMFAFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 			code := model.TOTPCode(key, now/30)
-			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, "wrong", e.Codes[0], now); !errors.Is(err, ErrInvalidCode) {
+			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, "wrong", e.Codes[0], atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 				t.Fatal(err)
 			}
-			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, code, e.Codes[0], now); err != nil {
+			if err := m.Activate(ctx, st, r.Token, browser, e.Packet, code, e.Codes[0], atUnix(now)); err != nil {
 				t.Fatal(err)
 			}
 			if r.FirstOnly {
@@ -83,25 +83,25 @@ func TestMFAFlow(t *testing.T) {
 		_, adminKey := enroll(login(true))
 		admin := login(true)
 		for range 5 {
-			if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, "00000", now); !errors.Is(err, ErrInvalidCode) {
+			if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, "00000", atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 				t.Fatal(err)
 			}
 		}
 		var limit *BudgetExceededError
-		if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, "00000", now+1); !errors.As(err, &limit) || limit.RetryAfter != 899 {
+		if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, "00000", atUnix(now+1)); !errors.As(err, &limit) || limit.RetryAfter != 899 {
 			t.Fatal(err)
 		}
 		now += 900
 		admin = login(true)
-		a, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30), now)
+		a, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30), atUnix(now))
 		if err != nil || a.ExpiresAt != now+30*86400 {
 			t.Fatal(err)
 		}
-		if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30+1), now); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := m.VerifyTOTP(ctx, st, admin.Token, browser, model.TOTPCode(adminKey, now/30+1), atUnix(now)); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
 		initial := login(false)
-		if _, err := m.VerifyTOTP(ctx, st, initial.Token, browser, "123456", now); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := m.VerifyTOTP(ctx, st, initial.Token, browser, "123456", atUnix(now)); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
 		e, key := enroll(initial)
@@ -113,7 +113,7 @@ func TestMFAFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 		code := model.TOTPCode(key, now/30+1)
-		if _, err := m.VerifyTOTP(ctx, st, first.Token, NewBrowserToken(), code, now); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := m.VerifyTOTP(ctx, st, first.Token, NewBrowserToken(), code, atUnix(now)); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
 		race := func(fn func(string) (LoginResult, error)) LoginResult {
@@ -135,19 +135,23 @@ func TestMFAFlow(t *testing.T) {
 			}
 			return x.r
 		}
-		session := race(func(token string) (LoginResult, error) { return m.VerifyTOTP(ctx, st, token, browser, code, now) })
+		session := race(func(token string) (LoginResult, error) {
+			return m.VerifyTOTP(ctx, st, token, browser, code, atUnix(now))
+		})
 		if id, err := SessionUser(ctx, st, session.Token, browser, now); id != u.ID || err != nil {
 			t.Fatal(err)
 		}
 		first, other = login(false), login(false)
-		if _, err := m.Recover(ctx, st, first.Token, browser, e.Codes[0], now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := m.Recover(ctx, st, first.Token, browser, e.Codes[0], atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 			t.Fatal(err)
 		}
 		// 模拟丢失设备同时登记的公钥，恢复必须同步撤销。
 		if _, err := st.Exec(ctx, "INSERT INTO login_passkeys(key_hash,user_id,credential,created_at) VALUES(?,?,?,?)", make([]byte, 32), u.ID, []byte("{}"), now); err != nil {
 			t.Fatal(err)
 		}
-		recovery := race(func(token string) (LoginResult, error) { return m.Recover(ctx, st, token, browser, e.Codes[1], now) })
+		recovery := race(func(token string) (LoginResult, error) {
+			return m.Recover(ctx, st, token, browser, e.Codes[1], atUnix(now))
+		})
 		checkRecoveryNotice(t, st, "visitor@example.org", now)
 		var remaining int
 		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM login_passkeys WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 0 {
@@ -158,7 +162,7 @@ func TestMFAFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := m.Recover(ctx, st, recovery.Token, browser, e.Codes[2], now); !errors.Is(err, ErrForbidden) {
+		if _, err := m.Recover(ctx, st, recovery.Token, browser, e.Codes[2], atUnix(now)); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
 		}
 		now += 300
@@ -166,13 +170,45 @@ func TestMFAFlow(t *testing.T) {
 		if !fresh.FirstOnly {
 			t.Fatal("中断恢复不得降级")
 		}
-		if _, err := m.Recover(ctx, st, fresh.Token, browser, e.Codes[1], now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := m.Recover(ctx, st, fresh.Token, browser, e.Codes[1], atUnix(now)); !errors.Is(err, ErrInvalidCode) {
 			t.Fatal(err)
 		}
-		replacement, err := m.Recover(ctx, st, fresh.Token, browser, e.Codes[2], now)
+		replacement, err := m.Recover(ctx, st, fresh.Token, browser, e.Codes[2], atUnix(now))
 		if err != nil {
 			t.Fatal(err)
 		}
 		enroll(replacement)
+	})
+}
+
+func TestFactorProofExpiresWhileWaiting(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx, s, h, now := t.Context(), newTestStore(t, d), testHasher(t), fixedNow().Unix()
+		u := registerUser(t, s, h, "alice", "alice@example.org", "source", now)
+		const password = "user-password-123"
+		e := enrollTestFactor(t, s, h, u.Username, password, now)
+		m, err := NewMFA(testCodeKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := NewBrowserToken()
+		now += 30
+		first, err := LoginPassword(ctx, s, h, u.Username, password, "source", b, now)
+		if err != nil || !first.FirstOnly {
+			t.Fatal(err)
+		}
+		if _, err := m.Recover(ctx, s, first.Token, b, e.Codes[1], advancingClock(now, first.ExpiresAt)); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("首验在等待写锁时过期仍可恢复", err)
+		}
+		session, err := m.VerifyTOTP(ctx, s, first.Token, b, enrollmentCode(t, e, now), atUnix(now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DisableTOTPAndRenew(ctx, s, h, session.Token, b, password, advancingClock(now+299, now+300)); !errors.Is(err, ErrForbidden) {
+			t.Fatal("近期认证过期仍可停用动态码", err)
+		}
+		if active, err := HasActiveTOTP(ctx, s, u.ID); err != nil || !active {
+			t.Fatal(active, err)
+		}
 	})
 }

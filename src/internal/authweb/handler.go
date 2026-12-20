@@ -561,7 +561,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			return err
 		}
 	case "/verify":
-		result, err = a.m.VerifyTOTP(ctx, a.st, token, browser, f("code"), now)
+		result, err = a.m.VerifyTOTP(ctx, a.st, token, browser, f("code"), currentUnix)
 		if err != nil {
 			var budget *identity.BudgetExceededError
 			if errors.Is(err, identity.ErrInvalidCode) || errors.As(err, &budget) {
@@ -581,7 +581,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		p.Screen = "enroll"
 		return nil
 	case "/activate":
-		result, err = a.m.ActivateAndRenew(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), now)
+		result, err = a.m.ActivateAndRenew(ctx, a.st, token, browser, f("packet"), f("code"), f("saved"), currentUnix)
 		if err != nil {
 			p.Screen = "retry"
 			return err
@@ -608,13 +608,13 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			if f("confirm") != "on" {
 				return identity.ErrInvalidInput
 			}
-			result, err = a.keys.RemoveByReferenceAndRenew(ctx, token, browser, f("reference"), now)
+			result, err = a.keys.RemoveByReferenceAndRenew(ctx, token, browser, f("reference"), currentUnix)
 		case "/account/totp/remove":
 			if f("confirm") != "on" {
 				p.Screen = "security-error"
 				return identity.ErrInvalidInput
 			}
-			result, err = identity.DisableTOTPAndRenew(ctx, a.st, a.h, token, browser, f("password"), now)
+			result, err = identity.DisableTOTPAndRenew(ctx, a.st, a.h, token, browser, f("password"), currentUnix)
 		}
 		if err != nil {
 			p.Screen = "security-error"
@@ -653,7 +653,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			return json.NewEncoder(w).Encode(map[string]any{"options": options, "challenge": base64.RawURLEncoding.EncodeToString(challenge)})
 		}
 		if register {
-			if err := a.keys.FinishRegistration(ctx, token, browser, []byte(f("response")), now); err != nil {
+			if err := a.keys.FinishRegistration(ctx, token, browser, []byte(f("response")), currentUnix); err != nil {
 				return err
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -696,7 +696,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 		if f("password") != f("repeat") {
 			return identity.ErrInvalidInput
 		}
-		if err := identity.ConfirmPasswordReset(ctx, a.st, a.h, key, read(r, resetCookie), p.Email, f("code"), f("password"), now); err != nil {
+		if err := identity.ConfirmPasswordReset(ctx, a.st, a.h, key, read(r, resetCookie), p.Email, f("code"), f("password"), currentUnix); err != nil {
 			return err
 		}
 		p.Screen = ""
@@ -771,3 +771,5 @@ func (a *handler) verificationPage(ctx context.Context, p *page, token, browser 
 	p.Screen = "verify"
 	return nil
 }
+
+func currentUnix() int64 { return time.Now().Unix() }
