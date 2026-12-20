@@ -1,290 +1,911 @@
-# GinkgoID
+<p align="center">
+  <img src="src/web/static/logo.png" width="112" height="112" alt="GinkgoID Logo">
+</p>
 
-GinkgoID 2.0 是一个用 Go 编写的自托管 OpenID Connect 身份提供方（OP）。用户在 GinkgoID 验证身份，接入网站（RP）通过授权码获取身份结果，再建立自己的会话和权限。一个发行版本可在部署时选择 SQLite 或 MySQL 8。
+<h1 align="center">GinkgoID</h1>
 
-[正式版 v2.1.2](https://github.com/lushi78778/GinkgoID/tree/v2.1.2) · [线上 OP](https://sso.xray.top/) · [独立 Demo RP](https://demo.sso.xray.top/) · [2.0 接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+<p align="center">基于 Go 的自托管 SSO 单点登录与 OpenID Connect 身份认证服务</p>
 
-- **启动与配置**。按[本地启动](#quickstart)验证探针，按[初始管理员](#first-admin)启用账号和管理入口。
-- **接入站点**。阅读 [OIDC 能力与接入](#oidc)，了解客户端申请、授权时序、令牌和退出的实际边界。
-- **修改代码**。从[工程架构](#architecture)和[开发与测试](#development)定位入口、事务和测试。
-- **维护实例**。从[生产运行](#operations)与[升级、回退和恢复](#upgrade)了解配置、探针、备份与恢复流程。
+<p align="center">
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white" alt="Go 1.26.12"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-undeclared-lightgrey" alt="License 尚未声明"></a>
+  <a href="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml"><img src="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml/badge.svg" alt="OP CI"></a>
+  <a href="https://github.com/lushi78778/GinkgoID/tags"><img src="https://img.shields.io/github/v/tag/lushi78778/GinkgoID?label=Release&sort=semver" alt="Release tags on GitHub"></a>
+  <a href="#development"><img src="https://img.shields.io/badge/Coverage-local-lightgrey" alt="Coverage 可本地复测"></a>
+</p>
 
-## 项目解决什么问题
+<p align="center">
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.0.0">2.0 正式版</a> ·
+  <a href="https://sso.xray.top/">线上 OP</a> ·
+  <a href="https://demo.sso.xray.top/">Demo RP</a> ·
+  <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
+  <a href="docs/CHANGELOG.md">变更记录</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/releases">GitHub Releases</a> ·
+  <a href="CONTRIBUTING.md">参与开发</a>
+</p>
 
-| 谁 | 遇到的问题 | GinkgoID 提供的能力 |
-| --- | --- | --- |
-| 自托管站点维护者 | 每个站点各自存密码、做验证和处理会话 | 集中身份验证和 OIDC 授权，RP 各自负责本地会话、角色和业务权限。 |
-| OIDC 接入开发者 | 回调白名单、密钥发放、授权重放和退出行为需统一 | 域名证明、人工审批、一次性密钥领取、S256 PKCE、短期身份结果、刷新及撤销。 |
-| 站点管理员 | 账号停用、管理员交接和旧备份恢复容易影响访问控制 | 账号策略、会话撤销、近期强认证、管理员交接、离线核验及恢复隔离。 |
-| 用户 | 如何管理安全因素、撤回站点授权及结束账号 | 邮箱验证、本地密码、通行密钥、TOTP 和恢复码、授权撤回、资料导出及延迟注销。 |
+[快速开始](#quickstart) · [OIDC 接入](#oidc) · [工程架构](#architecture) · [配置参考](#configuration) · [生产运维](#operations) · [开发与测试](#development)
 
-锁定个人账号资料编辑后，用户仍能在账户页撤回已授权站点。公开共享账号只在唯一绑定的 RP 启用时获得最长 8 小时的 OP 会话，尝试预算按来源扣减。应用暂停时停止签发共享会话，既有 RP 授权同时失效。
+## 1. 项目简介
 
-当前部署模型是**一个活跃 OP 实例**持有同一站点的数据库锁。MySQL 8 可以独立部署，OP 仍需一个活跃实例。2.0 用明确的引擎配置启用新架构。1.x 的账号库、客户端及主体关联需要按 2.0 重新建立。机密客户端是当前支持的 RP 类型。运营选型时请结合[协议能力](#oidc)和[容量复测方法](#verification)。
+### 1.1 GinkgoID 是什么
+
+GinkgoID 是一个基于 Go 语言开发的 SSO（Single Sign-On，单点登录）与身份认证项目，致力于为多应用系统提供统一的身份入口，降低重复登录和账号体系分散带来的维护成本。项目设计强调轻量、可部署、可扩展，希望成为开发者可信赖的身份基础设施。
+
+多个独立网站可以共用一套 GinkgoID 身份服务。用户在身份提供方完成注册、登录、安全验证与授权，网站通过 OpenID Connect（OIDC）取得经过验证的身份结果，再建立本站的登录会话、角色与业务权限。用户可以集中管理自己的认证方式和已授权站点。维护者可以集中管理账号风险、应用接入、签名密钥、审计及数据处置。
+
+### 1.2 项目定位与设计理念
+
+- **统一身份入口**。身份验证、邮箱验证、认证因素、授权及凭据失效由 OP 统一管理；各应用负责自己的会话、资料、角色和业务权限。
+- **自托管与简单部署**。以单 Go 进程、关系型数据库和 HTTPS 反向代理为部署基础。站点可根据规模选择 SQLite 或 MySQL 8。
+- **明确的业务边界**。以稳定主体标识关联账号，以精确回调、客户端身份、授权范围和修订版本约束协议，以事务保护账号和授权状态。
+- **最小化数据出站**。RP 获得必要的主体标识及经同意的资料。个人邮箱、密码、认证器与第三方身份关联由 OP 管理。
+- **可维护与可恢复**。结构迁移、密钥轮换、数据导出、延迟注销、故障诊断和隔离恢复是系统的组成部分。关键路径需要双数据库及并发一致性验证。
+
+### 1.3 命名由来：银杏与身份底座
+
+> “Ginkgo”取自银杏。银杏历经漫长岁月而保持稳定，叶片呈独特扇形，常被视为坚韧、长久与可靠的象征。GinkgoID 将这种语义融入项目命名：身份系统应当像银杏一样，安静、稳定、长期运行，成为所有应用背后可信的“身份底座”。
+
+### 1.4 目标用户
+
+GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者，以及需要通过自有域名为多个后端网站提供统一登录的开发者。适合已有自己的 RP 后端、可以维护 HTTPS 和私有配置、希望自行管理账号与应用接入的场景。
+
+### 1.5 问题与能力对照
+
+| 遇到的问题 | GinkgoID 的处理方式 |
+| --- | --- |
+| 不同应用重复实现密码登录、邮件验证和认证器 | 集中认证，RP 使用 OIDC 授权码流程接入。 |
+| 每个站点有独立账号关联规则 | RP 通过稳定的 `(iss, sub)` 关联用户，用户名仅作为可展示资料。 |
+| 应用回调、密钥和接入资格难以管控 | 域名 TXT 验证、接入审批、精确回调、一次性密钥领取、密钥轮换和暂停。 |
+| 用户频繁重复授权 | 有效 OP 会话与匹配的在线同意支持静默续接，离线范围独立确认。 |
+| 用户无法集中处理认证因素、站点授权与注销 | 账号中心、通行密钥、TOTP、恢复码、按应用撤权、资料导出与延迟注销。 |
+| 过期备份导致账号状态、角色或凭据回退 | 显式迁移、独占维护锁、恢复隔离以及恢复后的重新确认。 |
+
+### 1.6 核心能力概览
+
+| 能力域 | 实现 |
+| --- | --- |
+| 认证 | 用户名或已验证邮箱登录、Argon2id 密码、邮件验证、忘记密码、可选 TOTP、WebAuthn 通行密钥、恢复码、GitHub 和 Gitee。 |
+| OIDC | Authorization Code、S256 PKCE、RS256 ID Token、UserInfo、离线刷新、撤销、受控内省、RP 发起退出。 |
+| 账号治理 | 账号状态与策略、共享演示范围、近期强认证、安全版本、授权复用和撤回、数据导出与注销匿名化。 |
+| 应用治理 | 开发者申请、DNS 验证、审批、启停、回调维护、授权说明修订、常规及泄露密钥轮换。 |
+| 运维 | SQLite / MySQL 8、实例锁、编号迁移、健康探针、内置入口限流、回环指标、备份及隔离恢复。 |
+
+完整能力和限制见[功能能力](#features)及[协议接入](#oidc)。
+
+### 1.7 当前版本与成熟度
+
+2.0 系列已于 `v2.0.0` 定版，随后 `2.1.x` 继续完善账号体验、第三方登录和入口限流。版本记录以 [CHANGELOG](docs/CHANGELOG.md)、[Git 标签](https://github.com/lushi78778/GinkgoID/tags)及[发布流程](#verification)为准。
+
+| 版本信息 | 本次文档草案核对结果 |
+| --- | --- |
+| 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
+| 当前本地最新标签 | `v2.1.4`，见[变更记录](docs/CHANGELOG.md) |
+| 程序内嵌版本 | 本地 `v2.1.4` 标签内的 [version.Release](src/internal/version/version.go) 为 `v2.1.3`；本轮变更列在[未发布记录](docs/CHANGELOG.md)。 |
+| 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
+| Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
+
+历史正式版验收见[第 15 节](#verification)。本地标签、GitHub 发布、线上站点运行版本和现场验收属于不同记录，阅读任一项时都应核对其适用版本。
+
+### 1.8 部署模型与约束
+
+- 每个站点同一时刻只有一个活跃 OP 实例持有数据库实例锁。MySQL 服务器可以独立部署，OP 仍为单活跃实例。
+- 启动前显式选择 `sqlite` 或 `mysql`。SQLite 数据目录需要稳定本地持久存储。MySQL 需要专用数据库和可验证的 TLS 连接。
+- **版本兼容。** 项目采用语义化版本。跨主版本允许对公开接口和部署方式作不兼容调整。发布规则见[贡献指南](CONTRIBUTING.md#versioning)。
+- 目前支持可保管客户端密钥的服务端机密客户端。一个 RP 可管理自己的用户关系和应用权限。
+- 公网访问需要固定 HTTPS issuer，开发环境同样通过可信 HTTPS 入口验证浏览器流程。
+
+### 1.9 快速链接
+
+| 场景 | 资料 |
+| --- | --- |
+| 启动自己的 OP | [快速开始](#quickstart)、[生产运维](#operations) |
+| 初始化管理员 | [首位管理员](#first-admin) |
+| 接入已有网站 | [OIDC 接入](#oidc)、[独立开发者指南](docs/GinkgoID-开发者接入指南.md) |
+| 了解源码和提交 PR | [工程架构](#architecture)、[开发与测试](#development)、[贡献指南](CONTRIBUTING.md) |
+| 查看线上实例 | [站点首页](https://sso.xray.top/)、[Discovery](https://sso.xray.top/.well-known/openid-configuration)、[Demo RP](https://demo.sso.xray.top/) |
+
+## 2. 目录
+
+- [3. 快速开始](#quickstart)
+- [4. 首位管理员初始化](#first-admin)
+- [5. 核心概念与术语](#concepts)
+- [6. 功能能力](#features)
+- [7. OIDC 接入](#oidc)
+- [8. 账号与数据治理](#accounts)
+- [9. 工程架构](#architecture)
+- [10. 配置参考](#configuration)
+- [11. 生产部署与运维](#operations)
+- [12. 安全](#security)
+- [13. 升级、回退与恢复](#upgrade)
+- [14. 开发与测试](#development)
+- [15. 验收与容量](#verification)
+- [16. FAQ 与故障排查](#faq)
+- [17. 路线图](#roadmap)
+- [18. 文档索引](#documents)
+- [19. License 与致谢](#license)
+- [20. 联系与支持](#support)
 
 <a id="quickstart"></a>
-## 本地启动
+## 3. 快速开始
 
-首次使用请选独立检出目录、Compose 项目名和空数据卷。已有 2.0 数据时跳到[升级与回退](#upgrade)。
+### 3.1 前置条件与运行方式
 
-1. 使用 [配置模板](.env.example) 创建私有 `.env`。可执行 `umask 077` 和 `test -e .env || cp .env.example .env` 保留已有配置。选定稳定的 HTTPS issuer，并取消注释下列两项。SQLite 数据文件、WAL、SHM 和锁文件随同一个持久卷保存。
+| 运行方式 | 前置条件 | 数据库 |
+| --- | --- | --- |
+| Docker Compose（推荐） | 支持 Compose 的 Docker、持久卷、HTTPS 反代 | SQLite 或外部 MySQL 8 |
+| Go 源码 | [go.mod](go.mod) 指定的 Go 工具链、Linux/macOS、可信 HTTPS 入口 | SQLite 或 MySQL 8 |
+| 开发测试 | Go；界面构建另需 Node.js/npm；浏览器测试另需 Playwright 和 Chromium | 默认测试 SQLite，按配置测试真实 MySQL |
 
-   ```dotenv
-   GINKGOID_DB_DRIVER=sqlite
-   GINKGOID_SQLITE_PATH=/data/ginkgoid-v2.db
-   ```
+初次运行使用独立检出目录、独立 Compose 项目名和空数据卷。已有数据库应使用[升级流程](#upgrade)。
 
-2. 确认容器 UID/GID 10001 能读取 `.env` 并写入数据卷。例如把配置设置为 UID 10001 属主的 `0600` 文件，或授权给运行组只读的 `0640` 文件。使用仓库的 [Dockerfile](Dockerfile) 和 [Compose](compose.yaml) 构建并初始化。
+### 3.2 Docker Compose 快速启动（SQLite）
 
-   ```sh
-   docker compose -p ginkgoid-v2 config --quiet
-   docker compose -p ginkgoid-v2 build ginkgoid
-   docker compose -p ginkgoid-v2 run --rm -T ginkgoid init
-   docker compose -p ginkgoid-v2 run --rm -T ginkgoid doctor
-   docker compose -p ginkgoid-v2 up -d ginkgoid
-   curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8080/readyz
-   ```
+**第一步，准备配置与持久目录。**
 
-`init` 只用于空库。`/livez` 检查 HTTP 进程，`/readyz` 检查实例锁与数据库，启用可写模式后还会定期试写。负载均衡应使用就绪结果摘流，避免因短时 503 循环重启。
+~~~sh
+git clone https://github.com/lushi78778/GinkgoID.git
+cd GinkgoID
+# 实际部署请选择已核对的发布版本。
+umask 077
+test -e .env || cp .env.example .env
+~~~
 
-### 从 Go 源码运行
+编辑私有 `.env`，将 issuer 替换为自己可控制的固定 HTTPS 域名。首次快速验证可以先开启探针模式：
 
-容器之外也可直接编译同一个入口。静态资源和迁移已内嵌到程序，运行只需发行二进制、配置文件和数据目录。使用 [go.mod](go.mod) 指定的工具链。Linux/macOS 的开发环境可按下例创建独立目录，将配置中的 SQLite 路径填为自己机器的绝对路径，监听设置为 `127.0.0.1:8080`。浏览器访问仍需通过可信 HTTPS 反代。
+~~~dotenv
+GINKGOID_ISSUER=https://id.example.org
+GINKGOID_DB_DRIVER=sqlite
+GINKGOID_SQLITE_PATH=/data/ginkgoid-v2.db
+GINKGOID_LISTEN_ADDR=:8080
+GINKGOID_HOST_PORT=8080
+GINKGOID_CORE_WEB=false
+GINKGOID_CORE_JOBS=off
+~~~
+
+Docker 镜像以 UID/GID `10001:10001` 运行。宿主机上的 Compose 需要读取 `.env` 来展开端口，容器进程也要能读取挂载的同一个文件。在未启用用户命名空间重映射的原生 Linux 上，可以让部署用户保有文件属主权限，授予容器运行组只读权限：
+
+~~~sh
+sudo chgrp 10001 .env
+chmod 640 .env
+~~~
+
+也可由具备读取权限的运维进程运行 Compose，并使用容器运行用户拥有的 `0600` 文件。Rootless Docker 或用户命名空间重映射环境需按宿主机映射后的 UID/GID 设置权限。数据卷也必须可由容器运行用户写入。默认新命名卷从镜像预建的 `/data` 初始化。自建 bind mount 时需自行设置目录属主与权限。
+
+**第二步，构建、初始化、诊断、启动。**
+
+~~~sh
+docker compose -p ginkgoid-v2 config --quiet
+docker compose -p ginkgoid-v2 build ginkgoid
+docker compose -p ginkgoid-v2 run --rm -T ginkgoid init
+docker compose -p ginkgoid-v2 run --rm -T ginkgoid doctor
+docker compose -p ginkgoid-v2 up -d ginkgoid
+curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8080/readyz
+~~~
+
+`init` 只初始化空库并建立完整的编号迁移及站点身份。`doctor` 检查连接、实际结构、迁移状态和离线隔离状态。`serve` 拒绝自动迁移业务库。此时 `/livez`、`/readyz` 可用，启用 Web 才会提供账号页面。
+
+**第三步，启用账号能力。**
+
+确保 HTTPS 反代保留 Host 和可信来源，配置独立 MFA 密钥、邮箱 HMAC 密钥和 SMTP：
+
+~~~dotenv
+GINKGOID_CORE_WEB=true
+GINKGOID_CORE_JOBS=cleanup-mail
+GINKGOID_ALLOW_REGISTRATION=false
+GINKGOID_MFA_KEY_B64=
+GINKGOID_EMAIL_HMAC_KEY_B64=
+GINKGOID_SMTP_ADDR=
+GINKGOID_SMTP_USER=
+GINKGOID_SMTP_FROM=
+GINKGOID_SMTP_PASSWORD_B64=
+~~~
+
+其中空值必须替换为真实私有配置。密钥的生成和保管见[第 10 节](#configuration)。重建进程以读取新配置，并按[第 4 节](#first-admin)签发管理员引导票据。
+
+~~~sh
+docker compose -p ginkgoid-v2 up -d --no-deps --force-recreate ginkgoid
+curl -fsS https://id.example.org/readyz
+~~~
+
+### 3.3 从 Go 源码运行
+
+静态资源、内嵌公开文档及双引擎迁移文件随二进制构建。无需运行时 Node.js 服务。
 
 ~~~sh
 mkdir -p ./bin
-go build -trimpath -o ./bin/ginkgoid ./src/cmd/ginkgoid
-sandbox_dir="$(mktemp -d)"
-install -m 0600 .env.example "$sandbox_dir/config.env"
-mkdir -m 0700 "$sandbox_dir/data"
-# 编辑配置中的数据库类型、SQLite 绝对路径和监听地址。
-export GINKGOID_CONFIG_FILE="$sandbox_dir/config.env"
+CGO_ENABLED=0 go build -trimpath -o ./bin/ginkgoid ./src/cmd/ginkgoid
+dev_dir="$(mktemp -d)"
+install -m 0600 .env.example "$dev_dir/config.env"
+mkdir -m 0700 "$dev_dir/data"
+# 编辑 config.env：显式选择 sqlite，将数据库路径设为上述 data 目录中的绝对路径。
+# 调整 issuer、监听和所需开关，开发模式的浏览器仍使用可信 HTTPS。
+export GINKGOID_CONFIG_FILE="$dev_dir/config.env"
 ./bin/ginkgoid init
 ./bin/ginkgoid doctor
 ./bin/ginkgoid serve
 ~~~
 
-程序从 `GINKGOID_CONFIG_FILE` 指定的配置文件读取应用参数，未指定时读取工作目录的 `.env`。Compose 以只读挂载提供容器内配置，应用参数写入被挂载的文件。修改后重新创建容器，让新进程重新读取配置。
+应用使用 `GINKGOID_CONFIG_FILE` 指定的文件。未指定则读取工作目录的 `.env`。所有子命令使用同一配置来识别站点和数据库。
 
-### 配置启用顺序
+### 3.4 使用 MySQL 8
 
-| 想验证什么 | 配置与预期 |
-| --- | --- |
-| 数据库、镜像、挂载和安全权限 | 设置 `GINKGOID_DB_DRIVER`，先保持 Web 和任务关闭。空库运行 `init`，然后运行 `doctor` 和两个探针。 |
-| 管理员初始化与账号登录 | 打开 `GINKGOID_CORE_WEB=true`、`GINKGOID_CORE_JOBS=cleanup-mail`，配置 MFA、邮箱 HMAC、SMTP 和 HTTPS。 |
-| 公开注册 | 按运营需要设置 `GINKGOID_ALLOW_REGISTRATION=true`，保留可正常投递验证码的邮件配置。 |
-| OIDC 授权 | 打开 `GINKGOID_CORE_OIDC=true`，提供独立签名密钥，通过 Discovery 和 JWKS 验证实际公布的配置。 |
-| 应用申请和审批 | 打开 `GINKGOID_CORE_PORTAL=true`，准备一个普通应用所有者和一个管理员。 |
-| 运维观察 | 按需设置回环指标监听 `GINKGOID_METRICS_ADDR=127.0.0.1:9090`，由受控采集器访问。 |
+支持 MySQL 8.0.16+ 与 8.4 LTS。准备专用的 `utf8mb4` 空库及应用账号，初始化和迁移所需的 DDL 权限应按实际库授予。实例必须可通过 TCP 访问，TLS 证书链与连接主机名必须匹配。
 
-### 使用 MySQL 8
+~~~dotenv
+GINKGOID_DB_DRIVER=mysql
+GINKGOID_MYSQL_DSN_FILE=/run/secrets/ginkgoid_mysql_dsn
+GINKGOID_MYSQL_TLS_CA_FILE=/run/secrets/mysql_ca
+~~~
 
-选择 `GINKGOID_DB_DRIVER=mysql`，清空 SQLite 路径。为应用准备专用的 `utf8mb4` 空库，容器须能访问其 TCP 地址。使用 MySQL 8.0 或 8.4 的专用库，应用身份需要满足初始化、迁移和日常读写权限。测试账号的建删临时库权限只用于隔离测试实例。将单行 DSN 以 `0600` 或 `0640` 只读挂载至 `GINKGOID_MYSQL_DSN_FILE`，私有 CA 通过 `GINKGOID_MYSQL_TLS_CA_FILE` 挂载。连接会校验证书与主机名。可以在独立的 Compose 覆盖文件中为 `ginkgoid` 服务加只读挂载，后续所有命令使用同一组 `-f` 参数和项目名。
+选择 MySQL 时清除 SQLite 路径。DSN 文件仅包含一行实际连接串，例如 `appuser:<密码>@tcp(mysql.example.org:3306)/ginkgoid?tls=true`。私有 CA 使用独立 PEM 文件，公开可信 CA 可按部署情况省略 CA 项。程序会建立强制校验 TLS 的配置。
 
-### 启用网页与管理员
+使用 MySQL 时，需要自行准备数据库服务。可在 `secrets/compose.mysql.yaml` 中增加两个只读文件挂载。私有 DSN 文件使用与 `.env` 相同的文件权限策略，并确保源文件已创建。仅使用系统信任的证书时，省略 CA 配置和挂载。Compose 按 `-f` 的顺序加载文件，挂载的相对路径以第一份配置所在目录为准。[Compose 配置合并规则](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/#merging-rules)
 
-- 将反向代理转发到 Compose 发布的回环端口，保留与 issuer 一致的 Host。由代理覆盖 `X-Real-IP`，应用通过 `GINKGOID_TRUSTED_PROXY_CIDRS` 信任实际代理来源。公网仅发布 HTTPS。不要记录授权查询串、请求体、Cookie 或 Authorization。应用已内置全站入口限流与统一 429 响应（默认开启，可用 `GINKGOID_RATE_LIMIT=off` 关闭）。
-- 设置 `GINKGOID_CORE_WEB=true` 和 `GINKGOID_CORE_JOBS=cleanup-mail`。将独立生成的 32 字节 MFA 密钥和至少 32 字节的邮箱 HMAC 密钥，以标准 Base64 分别填入 `GINKGOID_MFA_KEY_B64`、`GINKGOID_EMAIL_HMAC_KEY_B64`。2.0 直接读取模板中的 SMTP 地址、用户名、发件人和密码字段。`cleanup` 只启用清理和到期处置。公开注册由 `GINKGOID_ALLOW_REGISTRATION` 控制，默认关闭。
-- 准备好接收邮件验证码后，按下文创建首位管理员。公开启用前核对 `/terms`、`/privacy` 展示的站点主体、联系邮箱与实际处理范围，使用已核实且允许公开的值。
+~~~yaml
+services:
+  ginkgoid:
+    volumes:
+      - type: bind
+        source: ./secrets/mysql.dsn
+        target: /run/secrets/ginkgoid_mysql_dsn
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/mysql-ca.pem
+        target: /run/secrets/mysql_ca
+        read_only: true
+        bind:
+          create_host_path: false
+~~~
 
-页脚从 `GINKGOID_ICP_RECORD_NUMBER` 和 `GINKGOID_PSB_RECORD_NUMBER` 读取备案。用原域名由 1.x 切到 2.0 时，核对并沿用该站点已有备案值，独立保存在部署配置中。
+统一使用同一组 `-f` 和项目名执行 `config --quiet`、`build`、`init`、`doctor` 和 `up`。例如空库初始化使用 `docker compose -p ginkgoid-v2 -f compose.yaml -f secrets/compose.mysql.yaml run --rm -T ginkgoid init`。本地覆盖文件与凭据放在 Git 忽略的 `secrets/` 目录。
+
+### 3.5 配置启用顺序
+
+| 阶段 | 必要条件 | 验收 |
+| --- | --- | --- |
+| 数据库与探针 | 选择引擎、固定 issuer、私有配置、空库 `init` | `doctor`、`/livez`、`/readyz` |
+| Web 与后台任务 | `CORE_WEB=true`、`CORE_JOBS=cleanup` 或 `cleanup-mail`、独立密钥 | 账号页面、Cookie 和 HTTPS |
+| 邮件与公开注册 | `cleanup-mail` 及有效 SMTP；按需 `ALLOW_REGISTRATION=true` | 邮件送达、验证码核销及注册 |
+| OIDC | `CORE_OIDC=true`、Web、RSA 签名密钥 | Discovery 与 JWKS |
+| 门户与审批 | `CORE_PORTAL=true`，实际启用 OIDC 后接入应用 | 草稿、TXT、审批、领取密钥 |
+| 指标 | `GINKGOID_METRICS_ADDR=127.0.0.1:9090` | 回环 `/metrics` |
+
+表中缩写均以 `GINKGOID_` 为实际配置名前缀。详细参数见[配置参考](#configuration)。
+
+### 3.6 首次启动常见问题
+
+- `config --quiet` 通过但程序拒绝读配置，检查普通文件类型、属主和权限。
+- `init` 提示已存在结构时，使用 `migrate plan` 与 `doctor` 核对当前库，保留原数据。
+- 探针返回 200 但首页 404，检查 Core Web 是否已启用。
+- 反代返回 400 或登录循环，检查实际 issuer、Host、Secure Cookie、浏览器使用的 URL。
+- MySQL 建连失败，检查私有网络、账号权限、CA 与证书主机名。
+- 未收到邮件，检查 SMTP 与 `cleanup-mail`，并使用真实收件地址核验送达。
 
 <a id="first-admin"></a>
-### 初始化首位管理员
+## 4. 首位管理员初始化
 
-数据库初始化、管理员引导和激活是连续步骤。`init` 只建立库结构。`bootstrap create` 在尚无管理员时创建待设置账号，签发 30 分钟内有效的一次性引导票据。管理员用邮箱验证码设置密码后即可直接登录管理端（动态码与通行密钥与普通账号一致，按需在账户页自愿启用）。引导不依赖公开注册开关。
+### 4.1 流程概要与命令边界
 
-**在部署机器操作。** 进入当前线上 2.0 Compose 文件所在目录，沿用原来的 `-p`、`-f`、服务名和持久卷。仓库示例的服务名是 `ginkgoid`，项目名在下面以 `ginkgoid-v2` 为例。先核对 `docker compose ... ps` 确实列出了目标实例。不要在已初始化的线上库再执行 `init`，也不要用新项目名或新数据卷签发票据。
+~~~mermaid
+flowchart TD
+    A["init：建立空库"] --> B["停服后 bootstrap create"]
+    B --> C["签发 30 分钟一次性引导票据"]
+    C --> D["启动 OP，访问 /setup"]
+    D --> E["验证本人的邮箱"]
+    E --> F["设置本地密码并核销票据"]
+    F --> G["登录并进入账户中心"]
+    G --> H["按需登记 TOTP、恢复码、通行密钥"]
+    G --> I["核对 /admin/users 与管理权限"]
+~~~
 
-```sh
+`init` 建立库结构；`bootstrap create` 只在没有管理员时创建待设置账号并签发票据。票据补发由 `bootstrap reissue` 管理。2.1 系列管理员与普通个人账号使用统一登录流程，TOTP 和通行密钥可按需启用。管理操作仍校验正式会话、角色、策略和近期本地强认证。
+
+### 4.2 创建待设置管理员与引导票据
+
+在实际部署机进入 OP 的 Compose 目录，核对当前项目名、服务名、配置和持久卷。下例使用仓库默认的 `ginkgoid` 服务与示例项目名：
+
+~~~sh
 docker compose -p ginkgoid-v2 stop ginkgoid
 docker compose -p ginkgoid-v2 run --rm -T --no-deps ginkgoid bootstrap create owner
 docker compose -p ginkgoid-v2 up -d --no-deps ginkgoid
-```
+~~~
 
-把 `owner` 换成所需登录用户名。第二条成功时输出票据，不在命令参数传密码。将票据保留在私有终端，或用 `umask 077` 写入仅运维人员可读的一次性文件。第二条报错时也要执行第三条恢复服务，再排查数据库、配置、实例锁或已有管理员。校验 `/readyz` 返回 200 后开始网页设置。
+替换 `owner` 为管理员希望使用的用户名。输出是一张 30 分钟有效的引导票据，保留在私人终端或只允许运维人员读取的临时文件中。引导命令失败时也要恢复服务并定位失败原因。已有初始化的生产库直接执行上述引导步骤，无需再次 `init`。
 
-**在同一个浏览器内操作。**
+原生程序使用同一子命令 `./bin/ginkgoid bootstrap create owner`，并保持线上服务与离线写命令互斥。
 
-1. 打开实际 issuer 的 `/setup`。填入引导票据与管理员自己的邮箱，点击「发送验证码」。
-2. 在「设置管理员密码」页再次输入同一张票据、收到的 8 位邮件验证码和新密码。密码至少 12 个字符。提交成功消费票据。
-3. 从 `/login` 用刚才创建的用户名及密码登录。按页面指引选择设置动态验证码。v2.0.1 可直接扫描二维码，亦可手动输入密钥。手动添加时选择基于时间、6 位、每 30 秒更新。离线保存页面上的恢复码。
-4. 填入当前动态码及任意一枚已保存的恢复码来确认启用。用于确认的那一枚会立即失效，保管其余恢复码。再次用密码和动态码登录，到 `/account` 检查管理员入口，再打开 `/admin/users` 核对权限。启用门户后也可访问 `/admin/apps`。
-5. 若要用设备验证日常登录，在 `/account` 的「登录方式」添加通行密钥。注册需要近期正式会话。添加后重新登录并验证设备通行密钥可用。管理员仍须保留动态码和恢复码，用于后续管理和恢复。
+### 4.3 `/setup` 网页设置流程
 
-| 遇到的问题 | 后续处理 |
+1. 从实际 HTTPS issuer 打开 `/setup`，填入一次性引导票据、管理员自己的邮箱，发送验证码。
+2. 保持同一个浏览器，在下一页输入相同票据、收到的 8 位邮件验证码及至少 12 个 Unicode 字符的新密码。
+3. 校验成功后正式设置密码、邮箱和账号状态，消费引导票据。
+4. 使用用户名或者已验证邮箱、刚设置的密码登录。进入 `/account`，核对角色以及管理员入口。
+
+该流程依赖邮件投递；公开注册即使关闭，也可以初始化首位管理员。
+
+### 4.4 动态验证码、恢复码与通行密钥
+
+- 在 `/account` 的账号安全区自愿启用动态验证码，使用验证器扫描 OP 本地生成的二维码，或者手动配置基于时间的 6 位、30 秒周期验证码。
+- 离线保存页面生成的恢复码，输入当前动态码及其中任意一枚确认启用。用于确认的恢复码随即失效。
+- 在近期本地认证后添加 WebAuthn 通行密钥。设备需要支持相应认证器，浏览器来源必须与 issuer / RP ID 匹配。
+- 个人账号可关闭 TOTP，须通过近期强认证并提交当前密码确认。启停、恢复与凭据变更按各自策略处理会话。
+
+### 4.5 管理员入口核对
+
+| 入口 | 用途 |
 | --- | --- |
-| `/setup` 不可访问 | 核对 2.0 Web 开关、HTTPS issuer 和实际部署版本。 |
-| 收不到验证码 | 先核对收件邮箱、垃圾邮件、SMTP 配置和 `GINKGOID_CORE_JOBS=cleanup-mail`，再从同一浏览器重发。 |
-| 票据过期或遗失 | 在管理员仍待设置时，按相同的停服和重启流程，把中间的子命令替换为 `bootstrap reissue`。旧票据随补发失效。 |
-| 已设置密码，仍进不了管理页 | 登录后按提示完成动态码登记、保存恢复码并重新登录。首次设置票据只用于待设置账号。 |
-| 后续丢失动态码 | 使用原密码、尚未使用的恢复码，以及停服签发的 `bootstrap approve-recovery <主体标识> --confirm` 票据。 |
+| `/account` | 确认账号信息、认证方式及管理入口 |
+| `/admin/users` | 账号列表、账号策略和角色管理 |
+| `/admin/apps` | 应用审批与接入管理 |
+| `/admin/audit` | 最近的管理员及应用管理事件 |
+| `/reauth` | 使用本地登录方式重新认证，刷新敏感操作窗口 |
+
+### 4.6 票据过期、因素恢复与管理员交接
+
+- **票据过期或遗失。** 待设置阶段停止 OP，使用同一数据库执行 `bootstrap reissue`，再恢复服务。旧票据被替换。已完成设置的管理员使用正常账号恢复流程。
+- **忘记密码。** 从 `/forgot` 使用已验证邮箱完成验证码与新密码设置。原会话全部失效；已启用的 TOTP 仍按登录规则校验。
+- **丢失动态码。** 密码首验后从验证页进入 `/recover`，使用未消费的恢复码确认恢复，清除旧认证器及设备通行密钥并重新登记。2.1 的管理员与普通个人账号采用同一恢复流程。`bootstrap approve-recovery` 和旧双人交接票据已退出当前 2.1 CLI。
+- **管理员交接。** 确认接任者为活跃、具有个人邮箱和本地密码的可编辑个人账号。在 `/admin/users` 提升接任者，确认其能独立登录并访问管理入口，再由管理员降级原角色。每次角色变更都检查最后可用管理员条件。交接后检查会话和应用管理权。
+
+| 常见问题 | 检查 |
+| --- | --- |
+| `/setup` 404 | Web 与邮件是否启用 |
+| 票据无效 | 票据仍在有效期、尚未消费且指向同一数据库 |
+| 验证码失效 | 同一浏览器、邮件地址和有效挑战，避免超过 10 分钟 |
+| 管理操作要求再认证 | 重新完成 `/reauth`，在 5 分钟内操作 |
+| 不能降级或停用管理员 | 需先确保至少有一名其他可用管理员 |
+
+<a id="concepts"></a>
+## 5. 核心概念与术语
+
+| 概念 | 在 GinkgoID 中的含义 |
+| --- | --- |
+| OP（OpenID Provider） | 统一身份认证和 OIDC 授权服务，例如线上 GinkgoID。 |
+| RP（Relying Party） | 信赖 OP 身份结果的接入网站，独立管理本站用户与会话。 |
+| OAuth 2.0 / OIDC | OAuth 2.0 定义授权框架；OIDC 在此基础上加入身份验证与 ID Token。 |
+| Issuer | 初始化时登记的签发方 HTTPS 地址，必须与 Discovery 和 ID Token 的 `iss` 一致。 |
+| Subject（`sub`） | OP 签发的稳定不透明用户标识。使用 16 字节随机值，以无填充 Base64URL 表示。RP 使用 `(iss, sub)` 作为账号关联键。 |
+| Client ID / Secret | 应用编号及后端认证密钥。Client ID 可用于公开授权请求，Secret 由 RP 后端保管。 |
+| Redirect URI | RP 预先登记的完整登录回调地址，授权与换码逐字符匹配。退出回调单独登记。 |
+| Authorization Code | 短期、一次性授权码，绑定客户端、回调和 PKCE。 |
+| PKCE / S256 | RP 保存随机 verifier，授权时携带其 SHA-256 Base64URL challenge，换码时证明掌握 verifier。 |
+| State | RP 为一次浏览器授权生成并保存的随机关联值，用于验证返回与请求对应。 |
+| Nonce | RP 发起授权时生成的随机值，ID Token 需返回原 nonce 以绑定此次认证。 |
+| ID Token | RS256 签名的身份断言，用于 RP 验证用户身份。 |
+| Access Token | 短期不透明访问凭据，可用于 OP UserInfo 或获准内省。 |
+| Refresh Token | 获准离线范围后的刷新凭据，每次使用轮换。 |
+| JWKS / `kid` | OP 公布的验签公钥集合及密钥标识，RP 据此匹配签名密钥。 |
+| UserInfo / Introspection / Revocation | 分别获取获准身份资料、查询本客户端 Access Token 状态、撤销授权族。 |
+| 同意与授权修订 | 记录用户同意范围及全站、应用修订，用于决定何时可以复用、何时必须重新确认。 |
+| 账号安全版本 | 账号安全状态的单调版本，旧会话与授权必须匹配当前版本才有效。 |
+| 近期强认证 | 服务端检查过去 5 分钟内签发的已验证正式会话。密码流程、通行密钥或完成第二因素后的会话可满足此条件，各操作仍可要求当前密码等额外证明。 |
+| 实例锁 | 保证同一数据库仅由一个 OP/离线写维护过程操作的互斥约束。 |
+| 受限账号 | 锁定身份修改、第三方绑定、导出和注销等个人治理能力的账号。 |
+| 共享账号 | 受限能力及唯一活动客户端白名单的演示账号；可通过离线登记创建无个人邮箱账号。 |
+| 离线授权 | 经应用审批及用户显式同意的 `offline_access`，允许 OP 会话自然到期后继续刷新。 |
+| 引导票据 / 恢复隔离 | 一次性管理员设置凭据；恢复历史快照时冻结旧状态并限定复核接口。 |
+
+<a id="features"></a>
+## 6. 功能能力
+
+| 功能 | 当前行为 |
+| --- | --- |
+| OIDC / OAuth 2.0 | 机密客户端、Authorization Code、强制 S256、RS256、公开 Discovery / JWKS、`openid`、`profile`、获批 `offline_access`。 |
+| 撤销、内省与联动退出 | 按授权族撤销、仅本客户端获准 Access Token 内省、RP-Initiated Logout 用户确认。 |
+| 本地密码和邮箱 | 用户名/验证邮箱登录，Argon2id，邮件验证码注册、换绑和忘记密码。 |
+| TOTP 动态码 | 自愿启用的第二因素，可登记、关闭及恢复，已启用时密码等登录流程按要求验证。 |
+| WebAuthn 通行密钥 | 设备认证器登记、独立登录、查看与移除。 |
+| 恢复码 | 一次性离线恢复凭据，使用后失效；恢复过程替换旧因素并约束会话。 |
+| 会话与安全版本 | 浏览器绑定、首验凭据、正式会话、近期再认证、安全状态变化撤销旧版本。 |
+| 账号策略 | 普通个人账号、受限个人账号、共享账号、管理员角色与最后可用管理员保护。 |
+| 共享演示账号 | 唯一允许的活动 RP、来源预算、8 小时最长会话、身份资料与个人治理受限。 |
+| 开发者门户 | 草稿、送审、退回及修改、DNS TXT 验证、批准后领密。 |
+| 客户端管理 | 暂停、恢复、删除、修改回调、应用修订发布、常规轮换及泄露轮换。 |
+| 上游 OAuth | GitHub、Gitee 分别启用，已有绑定直接登录，独立注册与站内主动绑定/解绑。 |
+| 管理后台及审计 | 账号及应用管理、角色与策略变更、近期管理事件查询、受控账号 CSV。 |
+| 个人资料治理 | 个人 ZIP 导出、15 天注销冷静期、主动撤销、到期匿名化和去关联处置事实。 |
+
+当前协议边界集中于服务端 OIDC 网站集成。Discovery 公布当前实现的能力，未实现的协议和平台能力列于[7.6](#protocol-endpoints)与[路线图](#roadmap)。
 
 <a id="oidc"></a>
-## 接入 OIDC
+## 7. OIDC 接入
 
-先启用 `GINKGOID_CORE_OIDC=true`，配置独立的 RSA 签名密钥。使用至少 2048 位 RSA、PKCS#8 PEM 的标准 Base64，填入 `GINKGOID_SIGNING_KEY_B64`。启用 `GINKGOID_CORE_PORTAL=true` 后，由应用所有者在 `/developer` 创建草稿，填写同域的 HTTPS 隐私链接、登录回调和退出回调。提交后按页面添加 `_ginkgoid.<域名>` TXT 记录，验证通过再由另一位拥有管理员权限的账号在 `/admin/apps` 审批。批准后由申请人领取一次性客户端密钥，保存在 RP 后端。字段、协议边界和排查步骤见 [2.0 开发者接入指南](docs/GinkgoID-开发者接入指南.md)。
+### 7.1 启用服务与签名密钥
 
-1. 请求 `/.well-known/openid-configuration`，以返回的端点配置客户端。每次登录分别生成 `state`、`nonce` 和 PKCE verifier，关联 RP 的浏览器会话。
-2. 浏览器跳转到 `/authorize`，传入 `response_type=code`、客户端 ID、精确登记的 HTTPS 回调、scope、state、nonce 和 S256 challenge。先用 `openid` 跑通，需用户名时加 `profile`。获准的客户端才可请求 `offline_access`。
-3. RP 回调核对并一次性消费 `state`。由后端在 `/token` 使用 Basic 客户端认证和原 verifier 换码。回调地址须与发起授权时及登记值一致。
-4. 用 JWKS 校验 ID Token 签名与 `iss`、`aud`、`exp`、`nonce`。如调用 `/userinfo`，确认其 `sub` 与 ID Token 相同，再以 `(iss, sub)` 建立 RP 会话。
-5. RP 退出时清除本站会话。可用 Discovery 公布的退出端点携带 `id_token_hint`，并使用精确登记的退出回调。用户确认后，GinkgoID 撤销当前浏览器关联的授权。其他浏览器及其他 RP 的本地会话各自管理。
+在完成站点初始化与 Web 登录后，将 `GINKGOID_CORE_OIDC=true` 写入配置，提供至少 2048 位 RSA PKCS#8 PEM 私钥的标准 Base64 编码（`GINKGOID_SIGNING_KEY_B64`）。私钥与邮箱、MFA 密钥独立保管。启用 `GINKGOID_CORE_PORTAL=true` 以提供申请和管理能力。
 
-访问令牌为不透明串。内省需单独授权，只允许查询自己的令牌。刷新令牌每次使用后轮换，客户端应串行刷新。修改回调或撤回单应用会使该应用既有授权失效。
+~~~sh
+curl -fsS https://id.example.org/.well-known/openid-configuration
+curl -fsS https://id.example.org/jwks.json
+~~~
 
-### 协议端点与兼容性
+RP 配置固定可信的 issuer，服务发现成功后核对实际端点、算法以及客户端认证方式。
 
-| 端点 | 作用 | 需要留意 |
+### 7.2 应用草稿、DNS 证明与审批
+
+已验证邮箱的个人账号通过 `/developer` 创建草稿，可修改或撤回。每项应用登记独立域名，隐私链接、登录回调和退出回调全部采用 HTTPS，主机与登记域名完全一致，无端口、用户信息及片段。回调不能预置 OIDC 保留参数。
+
+| 字段 | 示例 |
+| --- | --- |
+| 应用名称 | 示例应用 |
+| 精确域名 | `app.example.org` |
+| 隐私链接 | `https://app.example.org/privacy` |
+| 登录回调 | `https://app.example.org/callback` |
+| 退出回调 | `https://app.example.org/signed-out` |
+| 离线刷新 / 内省 | 各自按实际需求申请 |
+
+提交草稿后依据页面提供的证明添加 TXT：
+
+~~~text
+记录名：_ginkgoid.app.example.org
+记录值：ginkgoid=<页面生成的一次性证明>
+~~~
+
+~~~sh
+dig +short TXT _ginkgoid.app.example.org
+~~~
+
+DNS 证明有效 24 小时，修改并重提后同步更新记录。未验证的草稿不保留域名资源。验证并送审后管理员通过 `/admin/apps` 审核，单管理员可以审核自己的申请。批准后申请人在门户领取 Client Secret，密钥通过当前 POST 响应展示一次。将它写入 RP 的后端私有配置，按页面状态核对应用已启用。
+
+### 7.3 授权码流程时序
+
+~~~mermaid
+sequenceDiagram
+    participant B as 用户浏览器
+    participant R as RP 后端
+    participant O as GinkgoID OP
+    R->>O: GET Discovery 与 JWKS
+    B->>R: 登录
+    R->>R: 生成 state、nonce、verifier
+    R-->>B: 303 至 /authorize
+    B->>O: 客户端、回调、范围、S256 challenge
+    O->>O: 校验客户端与 OP 会话，按需登录和同意
+    O-->>B: 303 到登记的 RP 回调
+    B->>R: code、state、iss
+    R->>R: 核对并消费 state、核对 iss
+    R->>O: POST /token，Basic、code、verifier
+    O-->>R: ID Token 与 Access Token
+    R->>R: 核验 RS256 签名、iss/aud/exp/nonce
+    R->>O: 按需 GET /userinfo
+    O-->>R: sub 与获准资料
+    R-->>B: 建立 RP 本地会话
+~~~
+
+1. RP 后端生成独立随机 `state`、`nonce` 和 `code_verifier`，随自己的浏览器会话保存。使用 verifier 的 SHA-256 无填充 Base64URL 作为 challenge。
+2. 浏览器发出授权请求，参数包含 `response_type=code`、`client_id`、`redirect_uri`、`scope`、`state`、`nonce`、`code_challenge`、`code_challenge_method=S256`。可按需加入 `prompt`、`max_age`。
+3. 首次授权显示同意页。符合复用条件时自动回跳。收到回调后 RP 一次性消费 state，校验回调 `iss`，在后端将原 verifier 与授权码提交 `/token`。
+4. 使用 HTTP Basic 提交客户端名和密钥，`Content-Type: application/x-www-form-urlencoded`，以 `grant_type=authorization_code` 换码。
+5. 验证 ID Token 签名及 issuer、audience、过期时间、签发时间、nonce，使用 `max_age` 时核验 `auth_time`。需要 UserInfo 时以 Bearer Token 请求并核对 `sub`。
+6. 最终使用 `(iss, sub)` 映射业务用户并建立 RP 自身的安全会话。
+
+### 7.4 同意复用与静默续接
+
+**首次授权后**，只要 OP 会话有效、账号安全版本匹配、客户端可用、全站和应用授权修订一致、请求范围为已同意范围的子集，就可以复用在线同意。个人账号按账号和客户端记录同意；共享账号仅复用当前 OP 会话的同意。
+
+| 请求或事件 | 行为 |
+| --- | --- |
+| 省略 `prompt`，同意覆盖当前范围 | 直接签发新的短期授权码 |
+| `prompt=none` | 无交互返回授权码，缺少登录或同意时返回协议错误 |
+| `prompt=login` / `max_age` 超过期限 | 重新认证 |
+| `prompt=consent`、范围扩大 | 重新显示同意 |
+| 请求 `offline_access` | 需要显式同意，离线授权范围不进入静默复用缓存 |
+| 撤回授权、应用暂停或修订推进 | 清理相应同意、待办流程、旧码及派生授权，后续按新状态处理 |
+
+更细的参数与返回码见[开发者接入指南](docs/GinkgoID-开发者接入指南.md)。
+
+### 7.5 RP 退出
+
+RP 先销毁本站会话。需要联动 OP 时，导航至 Discovery 的 `end_session_endpoint`，带当前 OP 会话对应且仍有效的 `id_token_hint`、精确登记的 `post_logout_redirect_uri` 和由 RP 保存的一次性退出 `state`。用户确认后，OP 撤销当前浏览器相关会话与派生授权，RP 核对退出 state。其他浏览器以及其他网站的本地会话仍按各自生命周期管理。
+
+<a id="protocol-endpoints"></a>
+### 7.6 协议端点与兼容性
+
+| HTTP 端点 | 方法 | 协议角色 |
 | --- | --- | --- |
-| `/.well-known/openid-configuration`、`/jwks.json` | 发现能力与获取公钥 | 固定可信 HTTPS issuer，按 `kid` 验签，轮换前预发布公钥。 |
-| `/authorize` | 浏览器发起授权 | 2.0 的查询参数与回调范围见接入指南。必须有正确的 PKCE、state 和 nonce。 |
-| `/token` | 后端换码、刷新 | Basic 认证，表单传输，授权码 60 秒有效。刷新轮换后应保存最新令牌。 |
-| `/userinfo` | 读取主体和获准的资料 | 持有效 Access Token 可读 `sub`，获准 `profile` 时可读 `preferred_username`。 |
-| `/revoke`、`/introspect` | 主动撤销与查询令牌状态 | 限制在当前客户端。内省权限需要单独审批。 |
-| `/end-session` | RP 发起退出 | 使用与当前 OP 浏览器会话对应的 ID Token 提示，退出重定向匹配独立登记值。 |
+| `/.well-known/openid-configuration` | GET | OIDC 元数据 |
+| `/jwks.json` | GET | RS256 验签公钥 |
+| `/authorize` | GET | 授权码流程入口 |
+| `/token` | POST | 换码与刷新，`client_secret_basic` |
+| `/userinfo` | GET 或空请求体 POST | Bearer Access Token，`sub`、获准的 `preferred_username` |
+| `/revoke` | POST | RFC 7009 风格令牌撤销，限制客户端归属 |
+| `/introspect` | POST | 获批客户端内省自己的 Access Token |
+| `/end-session` | GET（随后确认 POST） | RP 发起退出 |
 
-2.0 发布版使用 RS256，ID Token 有效期 5 分钟，Access Token 最长 10 分钟。默认授权可随 OP 会话结束而失效。获准的离线授权可以超出浏览器会话自然有效期，撤销和安全状态变化仍影响它。RP 应对本地会话设置独立时限。按实际 Discovery 判断是否要求授权回调 `iss`，并始终严格校验 ID Token 中的签发方。浏览器只需要与 OP 交互，Client Secret、Access Token 和 Refresh Token 留在 RP 后端。
+当前 `response_type=code`，`response_mode=query`，`client_secret_basic`、`S256` 和 `RS256`。公有 SPA / 移动端应通过 RP 后端接入。现有实现未提供 SAML、LDAP、SCIM、动态客户端注册、客户端凭据授权、设备码、公开客户端或 OIDC Back-Channel Logout。个人邮箱留在 OP，不提供 `email` / `email_verified` scope。完整合规测试或第三方 OIDC 认证状态以实际取得的证据为准。
 
-### Demo RP 与共享账号
+### 7.7 令牌有效期及离线授权
 
-[Demo RP](https://demo.sso.xray.top/) 是独立站点。迁入 2.0 时需要重新申请客户端、核对 RP 回调兼容性并部署新凭据。先以普通私有账号持有应用，再在 `/admin/users` 给另一普通账号设置「共享账号（仅允许指定应用）」，填入已启用的完整 Client ID。共享账号用于实际演示登录，身份资料与可访问应用由策略限制。公开共享账号按来源限流，散列计算仍受进程并发上限保护。普通申请通过 DNS 验证后才保留域名。单管理员自托管站点可通过本机独占运维命令登记站点自有 RP 并创建无个人邮箱的共享账号。登记人保留为历史记录，管理权随当前管理员角色，交接后从 RP 管理页处置或轮换密钥。核对一次 Demo 登录和一次其它客户端被拒绝，再发布演示凭据。具体迁移顺序与版本差异见 [Demo RP 接入](docs/GinkgoID-开发者接入指南.md#9-现有-demo-rp-迁移)。
+| 对象 | 有效期或条件 |
+| --- | --- |
+| 授权码 | 60 秒、一次兑换；还需满足授权状态和绑定条件。 |
+| ID Token | 5 分钟，签名身份结果，RP 校验全部所需声明。 |
+| Access Token | 最长 10 分钟，不透明凭据，活跃状态受账号和授权约束。 |
+| Refresh Token | 单枚最长 30 天，获批的离线授权族总期限最长 90 天。 |
+| Discovery / JWKS | HTTP 缓存 300 秒。 |
 
-### 可选上游登录
+刷新采用单一后继轮换，RP 应串行刷新并原子保存新凭据。重用已消费的授权码或刷新令牌会撤销对应授权族。换码结果未知时重新发起授权，刷新错误应清理失效凭据，避免盲目重放。普通授权依赖现有 OP 会话；离线授权可跨会话自然到期，但主动退出当前浏览器、撤回、账号安全变更或应用处置可以提前终止它。
 
-GitHub 或 Gitee 应用各自配置客户端 ID 和密钥，回调为 `<issuer>/auth/github/callback` 或 `<issuer>/auth/gitee/callback`。同邮箱不会自动合并账号，绑定走站内确认，创建账号必须在本站验证邮箱。首次启用时从发起上游授权到回调确认做一次真实联调。
+### 7.8 Demo RP 与共享账号演示
+
+[Demo RP](https://demo.sso.xray.top/) 是独立部署的示例网站。OP 中需要建立对应客户端并在 RP 使用新凭据。线上普通流程由个人账号持有应用、管理员审批，然后由管理员将专用演示账号绑定唯一活动 Client ID。
+
+站点拥有自己的 Demo 域名，且仅有一名可用管理员时，可在停服、备份、独占访问数据库条件下使用以下 `site-app` 命令：
+
+~~~sh
+ginkgoid site-app prepare owner 'Demo' demo.example.org \
+  https://demo.example.org/terms \
+  https://demo.example.org/callback \
+  https://demo.example.org/
+~~~
+
+按输出添加 DNS TXT 后执行 `site-app activate owner <应用编号> demo`，通过标准输入交付演示密码，密钥输出写入权限受控文件。`prepare` 输出应用编号及 TXT 名和值，`activate` 输出演示用户名与客户端密钥。仅在自行核实的站点自有域名场景下可附加 `--confirm-domain-owned` 并记录原因。该操作同时启用站点自有应用与无个人邮箱的共享账号。应用管理权随当前管理员角色，登记人保留为历史事实。
+
+共享账号启用前实测允许的 Demo RP 和另一活动客户端的拒绝路径。应用暂停则停止为共享账号签发新的会话，对应既有授权失效。
+
+### 7.9 上游登录（GitHub / Gitee）
+
+OP 可作为两家平台的 OAuth 客户端。每家分别在平台创建应用，使用同一 OP issuer 配置回调：
+
+| 平台 | 回调地址示例 | 配置键 |
+| --- | --- | --- |
+| GitHub | `https://id.example.org/auth/github/callback` | `GINKGOID_GITHUB_CLIENT_ID`、`GINKGOID_GITHUB_CLIENT_SECRET` |
+| Gitee | `https://id.example.org/auth/gitee/callback` | `GINKGOID_GITEE_CLIENT_ID`、`GINKGOID_GITEE_CLIENT_SECRET` |
+
+一组 ID 与 Secret 同时配置才启用对应平台。登录、注册与绑定各有独立发起路径；GitHub/Gitee 账号已在 OP 绑定后，从登录入口完成授权回调可直接建立适用的登录凭据，已启用 TOTP 的账号继续第二因素。尚未绑定时通过提示选择注册或已有账号绑定。注册仍需本站验证邮箱、设定本地密码并同意规则；邮箱相同不会自动合并身份。绑定需从账户中心通过近期本地认证发起，回调后确认本站密码。解绑后发送安全通知并按当前安全版本续签当前会话。
+
+实际配置需核对平台应用后台的回调、原凭据及 HTTPS 来源，完成真实账号授权、首次注册、绑定、解绑、再次登录及 TOTP 验收。[GitHub OAuth 文档](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) · [Gitee OAuth 文档](https://gitee.com/api/v5/oauth_doc)。
+
+### 7.10 常见接入错误
+
+| 错误或现象 | 检查 |
+| --- | --- |
+| Discovery 404 | OIDC 开关、签名材料与 Web 状态 |
+| 授权请求 400 | 客户端状态、完整回调、S256、必需参数、重复及不支持的参数 |
+| `login_required` / `consent_required` | `prompt=none` 的前置条件，视情况重新发起交互流程 |
+| `invalid_client` | 后端 Basic 认证、轮换后密钥及所用环境 |
+| `invalid_grant` | 授权码时间、是否已消费、回调与 verifier、刷新重放 |
+| ID Token 验签失败 | 正确 issuer 和算法、JWKS 缓存及 `kid` |
+| 429 / 503 | 遵守 `Retry-After`，核对限流及 OP 就绪状态 |
+
+进一步的字段、请求示例、退出和联调清单见 [GinkgoID 开发者接入指南](docs/GinkgoID-开发者接入指南.md)，站内可访问 `/developers`。
 
 <a id="accounts"></a>
-## 账号与数据治理
+## 8. 账号与数据治理
 
-未登录的 `/` 是站点首页。已登录用户访问 `/` 或 `/login` 会进入账号中心。公开 `/developers` 提供站内接入说明。配置 `GINKGOID_DEMO_URL` 后，首页显示「体验统一登录」。
+### 8.1 站点入口与账号中心
 
-| 操作 | 入口与边界 |
+未登录的 `/` 提供首页、登录及按配置显示的注册和 Demo 入口。已有正式会话的用户访问首页或登录入口会进入账号中心。`/developers` 提供公开接入说明；`/terms`、`/privacy` 提供当前内嵌规则和适用站点披露。
+
+| 页面 | 职责 |
 | --- | --- |
-| 账号与授权管理 | `/account` 管理绑定邮箱、密码、通行密钥、动态码和应用授权。已登记的动态码用于第二因素。管理操作和高敏操作要求近期强认证。 |
-| 账号与客户端管理 | `/admin/users` 查看脱敏账号清单并处理策略，`/admin/apps` 审批和管理客户端，`/admin/audit` 查看最近的管理操作。受限账号按策略限制身份修改、外部绑定、导出和注销。共享策略还限制可登录的客户端。 |
-| 管理员交接与因素恢复 | 从账号页交接，接任人需具备可用强认证，双方交接后重新登录。管理员丢失动态码需原密码、恢复码及停服签发的 `bootstrap approve-recovery <主体标识> --confirm` 票据。 |
-| 导出与注销 | 从账号页先下载资料再申请注销。15 天内停止普通登录，可凭撤销票据核对和撤销。到期清除登录材料、绑定和授权并匿名化，保留去关联处置事实。 |
+| `/account` | 账号信息、安全因素、第三方关联、已授权应用及退出 |
+| `/account/privacy` | 个人资料导出、注销申请 |
+| `/reauth` | 本地再认证 |
+| `/forgot` | 邮箱找回密码 |
+| `/developer` | 应用申请、领密、维护 |
+| `/admin/users` | 脱敏账号列表及管理动作 |
+| `/admin/apps` | 应用审批与客户端管理 |
+| `/admin/audit` | 近期管理事件 |
+| `/closure` | 用注销票据核对期限和撤销 |
 
-从 1.x 迁入时，原登录方式、密码和邮箱书签定位到 `/account` 对应区块，接入申请进入 `/developer`，接入审批及 RP 管理进入 `/admin/apps` 的相应区块。2.0 审批按应用进行，操作审计读取 2.0 已记录的事件。独立开发者认证、用户名修改和历史登录明细依赖旧版业务和数据，应按各自能力核对后再迁移。
+### 8.2 账号安全与授权管理
+
+个人账号可换绑邮箱、修改密码、启停 TOTP、登记与移除通行密钥以及绑定/解绑已启用的上游平台。部分操作要求 5 分钟内本地强认证以及密码、验证码或确认项。
+
+修改密码、更换邮箱、移除通行密钥、关闭动态码及部分认证方式变更提升安全版本，撤销旧设备和派生授权，并按操作规则为当前浏览器续签。添加通行密钥及主动绑定在正常成功后保持当前登录。找回密码使全部旧会话失效。用户可在「已授权站点」按应用撤回授权，受限个人账号也保留这一权利；共享账号按专用策略处理。
+
+### 8.3 用户、客户端与审计
+
+管理员通过 `/admin/users` 分页查看必要的脱敏资料，以主体标识、当前修订号和明确操作进行停用、启用、撤销凭据、切换策略及角色提升/降级。角色变化和最后管理员判断在事务内处理。普通个人账号可按站点公开注册流程建立；管理员管理端通过角色和策略管理现有账号。
+
+`/admin/apps` 负责批准、退回或拒绝申请及后续客户端管理。普通应用由所有者领取和轮换密钥。站点自有应用由当前管理员管理密钥。常规换密保留当前用户授权，泄露处置换密并撤销授权。回调变动、说明修订、暂停及删除均触发相应旧凭据处置。`/admin/audit` 展示近期管理事件。
+
+### 8.4 受限账号、共享账号与管理员
+
+| 策略 | 账号使用范围 |
+| --- | --- |
+| 普通个人 | 个人认证和数据治理；可以申请应用，经同意访问活动客户端。 |
+| 受限个人 | 身份修改、外部绑定、个人导出/注销等能力受限，仍可查看及撤回授权。 |
+| 共享 | 仅指定的一个活动 RP；身份编辑、持有应用、第三方绑定、个人导出/注销和新增认证因素受限制。 |
+| 管理员 | 活跃的可编辑个人账号、邮箱及本地密码，具备管理角色。管理员按普通个人认证流程登录，高敏操作重新核验角色和近期强认证。 |
+
+共享账号走来源维度预算与进程哈希并发上限，不使用共享的个人账号登录预算。停止使用或暂停绑定应用时，服务端阻止继续登录及授权。无个人邮箱的共享账号不能直接转为普通个人策略。接任者须先具备活跃个人账号资格，最后可用管理员不可停用、降级或申请注销。
+
+### 8.5 数据导出
+
+个人账号从 `/account/privacy` 发起资料 ZIP 下载。内容来自显式白名单查询，包括账号与邮箱、认证方式状态、第三方绑定平台、协议记录、应用、同意及处置记录。敏感凭据本身不导出。管理员可从 `/admin/users` 下载受控的账号 CSV。
+
+导出读取一致快照，限制未压缩数据总量为 8 MiB。最多同时处理两份，同一账号最多一份，生成和发送分别限时 15 秒与 1 分钟。发送前重新核对权限和近期认证并提交生成审计，发送后记录交付结果。
+
+### 8.6 注销申请、15 天冷静期与匿名化
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Active
+    Active --> Closing: 申请注销，立即限制登录和撤销凭据
+    Closing --> Active: 15 天内持专用票据取消
+    Closing --> Anonymized: 到期后台处置
+    Anonymized --> [*]
+~~~
+
+用户需要先处理仍持有的活动应用及待办接入申请。申请成功后进入 15 天冷静期，普通登录和既有凭据随账号状态失效。专用撤销票据可在期限内核对或撤销申请，不具备登录权限。到期后后台分批处理，清除账号身份资料、密码、绑定、认证材料、协议记录和授权，匿名化主体、释放原用户名，保留去关联的必要处置事实。
+
+### 8.7 数据保留与处置事实
+
+业务库持久化当前账号、授权、管理员操作、隐私事件及通知待办。验证码、安全预算、会话凭据与临时授权按各自时间窗口清理。运行和网络日志、只读备份按实际部署与适用保留要求管理。历史快照恢复依靠隔离与冻结复核，避免在缺失后续注销、改密或交接信息时直接恢复旧账号能力。
+
+站点的具体个人信息处理方式和披露由[个人信息处理规则](docs/GinkgoID-个人信息处理规则.md)及运营配置提供。
 
 <a id="architecture"></a>
-## 工程架构
+## 9. 工程架构
 
-### 运行结构
+### 9.1 运行结构
 
-GinkgoID 以一个 Go 进程部署。HTTP 服务、账号业务、OIDC 和后台任务共享站点配置与实例锁。反代负责终止 TLS，OP 管理认证与授权，RP 后端负责换码、验签和本站会话。部署时在 SQLite 与 MySQL 8 中选一种。
-
-```mermaid
+~~~mermaid
 flowchart LR
-    B["用户浏览器"]
-    R["RP 后端"]
-    E["HTTPS 反向代理"]
-    H["authweb · 页面与 HTTP"]
-    I["identity · 账号与认证"]
-    P["provider · OIDC 授权与令牌"]
-    J["cmd/ginkgoid · 后台任务"]
-    S["storage · 事务与迁移"]
-    D[("SQLite 或 MySQL 8")]
-    B -->|登录、同意、账号操作| E
-    R -->|换码、UserInfo、撤销| E
-    E --> H
-    H --> I
-    H --> P
-    J --> I
-    I --> S
-    P --> S
-    S --> D
-```
+    B["用户浏览器"] --> E["HTTPS 反向代理"]
+    R["RP 后端"] --> E
+    subgraph OP["单进程 GinkgoID OP"]
+      C["cmd/ginkgoid：配置、HTTP、实例锁"]
+      L["入口限流、并发控制"]
+      H["authweb：HTTP 与页面"]
+      I["identity：认证、账号、门户、治理"]
+      P["provider：OIDC 授权和令牌"]
+      K["oidc：签名、JWKS、PKCE"]
+      J["后台清理与通知"]
+      S["storage：双引擎事务、迁移"]
+      C --> L --> H
+      C --> J
+      H --> I
+      H --> P --> K
+      I --> S
+      P --> S
+      J --> I
+    end
+    E --> C
+    S --> D[("SQLite / MySQL 8")]
+    I --> M["SMTP / DNS / GitHub / Gitee"]
+    C --> Metrics["回环指标"]
+~~~
 
-### 工程目录与修改入口
+### 9.2 单 Go 进程模型
 
-| 目录 | 职责 |
-| --- | --- |
-| [`src/cmd/ginkgoid`](src/cmd/ginkgoid) | 程序入口。按配置选择 2.0 服务，装配 HTTP、后台任务、探针和离线维护命令。 |
-| [`src/internal/config`](src/internal/config) | 校验 issuer、存储选择、可信代理、文件权限和启用的功能。 |
-| [`src/internal/authweb`](src/internal/authweb) | 校验请求 Host、Origin、CSRF 与 Cookie，解析表单，把业务结果映射为页面、跳转或协议响应。 |
-| [`src/internal/identity`](src/internal/identity) | 注册、邮箱、密码、通行密钥、动态码、账号策略、应用审批和个人数据治理。 |
-| [`src/internal/provider`](src/internal/provider) | 校验客户端与回调，维护待同意授权、授权码、令牌族和会话撤销边界。[`oidc`](src/internal/oidc) 负责签名、JWKS 和 PKCE 相关原语。 |
-| [`src/internal/storage`](src/internal/storage)、[`src/migrations`](src/migrations) | 连接池、事务、实例锁、迁移校验和与结构检查。两套编号 SQL 随程序内嵌。 |
-| [`src/internal/mailer`](src/internal/mailer)、[`upstream`](src/internal/upstream) | 分别承担 SMTP 传输和第三方 OAuth 平台交互。 |
-| [`src/web`](src/web) | 2.0 模板使用 `core*.html`。静态 JS 提供表单辅助与通行密钥交互，授权和校验仍由服务端执行。 |
-| [`src/internal/view`](src/internal/view) | 页面共用的渲染辅助函数，例如动态验证码二维码生成。 |
-| [`docs`](docs) | 开发者指南、服务协议、个人信息处理规则和变更记录。`docs/internal/docgen` 生成嵌入式 HTML 与协议版本常量。 |
-| [`test`](test)、[`.github/workflows`](.github/workflows) | 架构约束、浏览器及 Linux 部署脚本，配合自动验收工作流。 |
-| [`compose.yaml`](compose.yaml)、[`Dockerfile`](Dockerfile) | 容器和持久卷定义，以及分阶段非 root 镜像构建。 |
+`cmd/ginkgoid` 是装配层。运行时先解析私有配置、打开数据库、取得实例锁、检查迁移与结构，再装配探针和按需启用的账号 Web、OIDC、入口限流、指标与后台任务。HTTP 进程的并发槽位为 64，后台任务每 30 秒运行一轮，清理和通知具备单轮工作量与时间边界。
 
-旧版入口使用 `router → controller → service → dao`。显式选择 `GINKGOID_DB_DRIVER` 时从 `cmd/ginkgoid` 启动 2.0，业务请求进入 `authweb`。修 2.0 行为时先确定实际请求走的入口。比如 `/login` 的 2.0 表单由 `authweb/handler.go` 处理，`controller` 中的同名逻辑属于旧版。2.0 启用后拒绝调用旧版 `admin`、`user` 和 `maintenance` 命令。
+业务入口 `authweb` 负责请求地址、方法、来源、CSRF、Cookie、表单与协议响应；`identity` 管理账号域；`provider` 管理 OP 授权及令牌域；`storage` 负责关系库访问、事务及结构契约。通过 `oidc`、`mailer`、`upstream` 共用具体协议原语、SMTP 和上游 OAuth 适配器。
 
-### 关键链路和数据边界
+### 9.3 存储引擎选择
 
-| 修改内容 | 从哪里读起 | 必须守住的行为 |
+| 项目 | SQLite | MySQL 8 |
 | --- | --- | --- |
-| 登录、MFA 与会话 | [HTTP 处理](src/internal/authweb/handler.go) → [密码登录](src/internal/identity/login.go) | 密码首验与正式会话分开。会话绑定浏览器和安全版本，改密、停用或角色变化后旧凭据失效。 |
-| OIDC 授权与刷新 | [浏览器授权](src/internal/authweb/portal.go) → [授权状态](src/internal/provider/grants.go) → [换码与刷新](src/internal/provider/tokens.go) | 同意与核销时复核客户端、回调和账号状态。授权码一次性消费，刷新保持单一后继，重放触发相应撤销。 |
-| 门户与账号处置 | [管理入口](src/internal/authweb/management.go) → [业务操作](src/internal/identity/portal.go) | 服务端重查角色、近期强认证与修订号。DNS 查询在事务外，提交时重查证明对应的修订。 |
-| 迁移与恢复 | [存储命令](src/cmd/ginkgoid/storage.go) → [迁移器](src/internal/storage/migrate.go) → [离线命令](src/cmd/ginkgoid/offline.go) | 普通启动核对结构，迁移须独占实例锁。历史恢复先隔离，新管理员复核和备份后才解除隔离。 |
+| 典型部署 | 本地持久卷，单机自托管 | 独立数据库，可在私有网络部署 |
+| 驱动 | `modernc.org/sqlite`，纯 Go | `go-sql-driver/mysql` |
+| 写入 | WAL、`synchronous=FULL`、单写连接、`BEGIN IMMEDIATE` | Read Committed 写事务、显式行锁 |
+| 读取 | 独立 `query_only` 读池，最多 4 个连接 | 有界连接池，快照读取使用 Repeatable Read 只读事务 |
+| 连接池 | 写 1，读 4 | 最多 8 个连接，最多 4 个空闲连接 |
+| 互斥 | 与 SQLite 文件同路径的 `.lock` 文件，`flock` | 数据库名派生的 MySQL 命名锁，绑定专用连接 |
+| 迁移 | SQL 与迁移记录按事务维护 | DDL 隐式提交，记录未完成迁移并拒绝自动接管 |
+| 数据目录 | DB/WAL/SHM/锁文件共同持久化 | 专用 `utf8mb4` 库，严格 SQL 模式、UTC、TLS |
 
-SQLite 使用 WAL、单写连接和独立读池。MySQL 使用有限连接池及数据库命名锁。两种引擎需要保持业务约束一致，锁语义和 DDL 失败后的处置可以不同。已提交的业务事实由事务保护，SMTP、DNS 和上游换码放在写事务之外。只对明确可重试的事务错误做有界重试，提交结果未知时先核对状态。
+共享业务不变量在两种真实引擎中验证，连接与锁实现由存储层封装。生产选择取决于磁盘、网络、维护与故障恢复条件。
 
-服务启动核对 issuer、迁移记录和实际结构。结构变更同时维护 SQLite 和 MySQL 两份迁移，已发布的 SQL 保持原校验和。后台任务独立处理通知和过期数据，就绪探针反映数据库与实例锁，存活探针用于区分进程故障与短时存储阻塞。
+### 9.4 工程目录
 
-### 从一次请求理解边界
+~~~text
+GinkgoID/
+├── src/
+│   ├── cmd/ginkgoid/        # HTTP 服务、装配、探针、运维 CLI
+│   ├── internal/
+│   │   ├── authweb/         # HTTP 页面、会话、协议入口
+│   │   ├── identity/        # 账号认证、应用管理和治理业务
+│   │   ├── provider/        # OIDC 同意、码、令牌族
+│   │   ├── storage/         # 双数据库、事务、锁与迁移
+│   │   ├── config/          # 配置解析与校验
+│   │   ├── oidc/            # 签名、验签公钥和协议基础逻辑
+│   │   ├── upstream/        # GitHub / Gitee OAuth HTTP 适配
+│   │   ├── mailer/          # SMTP
+│   │   ├── model/           # 公共校验、协议与页面辅助类型
+│   │   ├── view/            # 页面共用渲染辅助
+│   │   └── version/         # 程序版本
+│   ├── migrations/
+│   │   ├── sqlite/          # SQLite 0001–0016
+│   │   └── mysql/           # MySQL 0001–0016
+│   └── web/                 # 内嵌 HTML、CSS、JavaScript、Logo
+├── docs/                    # 指南、协议、隐私规则、变更记录
+│   ├── internal/docgen/     # 文档生成器
+│   └── generated/           # 随程序内嵌的生成 HTML
+├── test/
+│   ├── architecture/        # 依赖方向与路由约束
+│   ├── browser/             # Chromium / Playwright 脚本
+│   └── ops/                 # Linux 部署、慢盘和 SQLite 回退
+├── .github/                 # CI 与贡献模板
+├── .env.example             # 公开模板（无实际凭据）
+├── go.mod / go.sum          # Go 工具链与依赖
+├── Dockerfile / compose.yaml
+├── Makefile
+├── CONTRIBUTING.md
+└── README.md
+~~~
 
-**浏览器登录。** `authweb` 先解析请求并校验 Host、Origin 和 CSRF。用户名识别、密码校验、第二因素和正式会话分段进行。密码由 `identity/password.go` 使用 Argon2id 验证和哈希，耗时计算有并发上限。管理员完成密码验证后还需动态码，初次设置须确认恢复码已保存。浏览器凭据使用 Secure、HttpOnly、SameSite Cookie。登录凭据绑定浏览器和账号安全版本，修改高敏状态后旧版本凭据失效。
+包级测试按 Go 通用布局与源文件同目录，浏览器和部署演练统一在 `test/`。更详细的修改入口见下表。
 
-**提交 OIDC 授权。** `authweb/portal.go` 验证客户端和回调，再进入交互认证或同意。`provider/grants.go` 保管待确认授权并在写入时重新核对会话、账号策略和客户端。拒绝同意只结束该授权请求。在线同意与授权码、令牌分开存储。个人账号按账号和客户端复用，共享账号限定在本次 OP 会话。账号安全版本、客户端告知、OP 规则、请求范围和当前会话均需匹配。主动撤回同时清除记忆同意、待办和派生授权。签出的短期授权码通过 `provider/tokens.go` 一次性核销，访问令牌与刷新令牌绑定授权族。RP 后端的换码和 UserInfo 请求不依赖浏览器登录 Cookie。
-
-**修改账号或客户端。** `identity/portal.go` 与 `identity/management.go` 在事务内复核调用者角色、账号安全版本、应用修订和近期认证。管理员交接同时复核双方。邮箱、DNS 和上游平台需要网络交互，发信与查询不占用业务写事务。状态变更时写入需要持久化的事实或通知待办，由后台任务异步处理适合延后的对外投递。
-
-### 数据组织与并发设计
-
-| 数据 | 2.0 实现 | 应核对的不变量 |
-| --- | --- | --- |
-| 账号身份 | `users`、`user_emails`、`user_passwords`、`user_roles` | 主体是稳定的不透明标识，用户名和邮箱按各自规则归一及约束。改名不改变主体。 |
-| 账号策略和共享权限 | `account_policies`、`account_allowed_clients` | 共享账号只授权到列入名单的活动客户端。管理操作不接受来自表单的角色声明。 |
-| 认证与会话 | `login_credentials`、`login_totp`、通行密钥与恢复码 | 初步认证不能授予正式权限。认证因素变更后旧凭据撤销。 |
-| OIDC 客户端、授权和令牌 | `clients`、`op_clients`、`op_grants`、`op_tokens` | 回调精确匹配，核销与刷新具备事务边界，过期、重放与跨客户端访问失败。 |
-| 审核与治理 | `portal_apps`、`management_events`、`closures`、`privacy_events`、`privacy_outbox` | 学会区分当前业务状态、已发生事件和仍待投递的通知。 |
-| 实例与迁移 | `instance_meta`、迁移记录和实际结构约束 | 启动匹配 issuer 与实例身份，检查 SQL 校验和及物理结构。 |
-
-SQLite 使用 WAL、`synchronous=FULL`、单写连接和最多四条只读连接，写事务使用 `BEGIN IMMEDIATE`。数据库文件、WAL、SHM 和实例锁保留在同一本地持久目录。MySQL 写事务使用 Read Committed，快照读取使用独立只读事务，账户与管理操作使用显式锁约束竞争。运行时使用数据库命名锁持有单实例权。选择引擎时考虑真实部署磁盘与网络延迟。
-
-迁移在 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql) 各有一份编号 SQL。当前迁移从 `0001` 到 `0015`。新增结构时先定义约束，再追加双引擎迁移并更新 [结构契约](src/internal/storage/contract.go)，测空库、上一版升级和两种引擎业务不变量。已发行迁移文件应保持相同字节和校验和。服务启动检查结构，实际变更走独占的 `migrate apply`。
-
-<a id="development"></a>
-## 开发与测试
-
-使用 [go.mod](go.mod) 指定的 Go 工具链。包内测试使用标准 `*_test.go`，可以直接用 Go 或 IDE 运行。需要访问未导出状态的测试留在对应包内，浏览器脚本和运维演练独立存放。
-
-| 位置 | 跑什么 |
+| 目录 | 典型职责与阅读起点 |
 | --- | --- |
-| 与被测包同目录的 `*_test.go` | 单元、事务和 HTTP 集成测试。[`authweb` 的 Go 测试](src/internal/authweb/browser_test.go) 负责启动临时 HTTPS 服务和测试库。 |
-| [`test/browser`](test/browser) | Chromium 交互、跨站 OIDC，以及已部署站点的只读浏览器烟测。 |
-| [`test/architecture`](test/architecture) | 依赖方向和旧版路由注册约束。 |
-| [`test/ops`](test/ops) | Docker 双库部署、换版、回退、Nginx 限流及隔离慢盘演练。 |
+| [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
+| [authweb](src/internal/authweb) | `handler.go` 共用 HTTP 保护，`portal.go` OIDC 浏览器交互，`machine.go` 机器端点，`external.go` 上游登录，`management.go`/`privacy.go` 管理和治理。 |
+| [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`management.go`/`portal.go` 管理，`governance.go` 注销。 |
+| [provider](src/internal/provider) | `grants.go` 授权状态，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订。 |
+| [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
+| [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
+| [docs](docs) | 文档源码、公开内容生成器和生成 HTML。 |
+| [test](test) | 独立浏览器、架构和运维验收。 |
 
-```sh
-make check
-go test -race -count=1 -run 'Test(Protocol|GrantLifecycle|OfflineCommands)$' ./...
-go test -coverprofile=coverage.out ./src/internal/authweb ./src/internal/provider
-```
+### 9.5 启动入口与版本边界
 
-- **真实双库**。用隔离的 MySQL 8.0 和 8.4 TLS 测试实例。设置 `GINKGOID_TEST_MYSQL_DSN` 和 `GINKGOID_TEST_MYSQL_CA_FILE` 后运行 `make test-race`。测试账号需要在隔离实例建删 `gidtest%` 临时库的权限。缺少 MySQL 环境时相关子用例会跳过。实例配置可参考 [CI](.github/workflows/op-tests.yml)。
-- **真实浏览器**。准备 Node.js、Playwright 和 Chromium，必要时用绝对路径设置 `NODE_PATH`、`CHROMIUM_PATH`。执行 `GINKGOID_TEST_BROWSER=1 go test -race -count=1 -run 'Test(Chromium|CrossSite|SharedSiteBrowser)' ./src/internal/authweb`。共享账号浏览器用例以两个启用的客户端核对允许与拒绝路径。对已部署站点可执行 `node test/browser/public-browser.cjs <HTTPS地址> <实际版本>`，只访问公开页面和协议元数据。
-- **运维演练**。运行 `bash test/ops/linux.sh`，覆盖隔离双库部署、权限与断连恢复。将同结构的上一版 Linux 二进制作为 `GINKGOID_TEST_PREVIOUS_BINARY` 传入，可演练同库切换。SQLite 跨结构备份回退使用 [独立演练](#sqlite-rollback)。
-- **网页和公开内容**。改 CSS 后执行 `npm ci` 和 `npm run build:css`。改协议、处理规则或站内指南后运行 `go generate ./docs` 和 `make docs-check`。协议与处理规则的版本分别取各自修订日期，与软件标签独立。
+`serve` 通过 `cmd/ginkgoid` 装配服务。`GINKGOID_DB_DRIVER` 必须明确设为 `sqlite` 或 `mysql`，缺失或无效时启动报错。数据库初始化只接受空库。已初始化的实例按编号迁移升级，结构检查与恢复步骤见[第 13 节](#upgrade)。
+
+### 9.6 关键业务链路
+
+| 链路 | 实现层 | 一致性约束 |
+| --- | --- | --- |
+| 登录 | `authweb/handler.go → identity/login.go → storage` | 来源与账号预算独立提交；密码计算在写锁外；发会话时重查账号、密码版本和共享客户端。 |
+| MFA / 会话 | `identity/mfa.go`、`passkeys.go`、`account.go` | 首验凭据与正式会话区分，浏览器、安全版本及因素重放约束。 |
+| 授权 | `authweb/portal.go → provider/grants.go/consents.go` | 会话、客户端、范围、同意与修订在事务中核对。 |
+| 令牌兑换 | `authweb/machine.go → provider/tokens.go` | 账号与客户端锁顺序一致，已消费码/刷新令牌重放终止授权族。 |
+| 应用与账号管理 | `identity/portal.go`、`management.go`、`roles.go` | 操作者正式会话、角色、近期认证、策略和修订条件在提交时复核。 |
+| 注销与通知 | `identity/governance.go`、`maintenance.go`、`core_jobs.go` | 冻结账号、处置事实、通知待办共用事务，SMTP 网络调用在事务外。 |
+| 迁移与恢复 | `cmd/ginkgoid/storage.go`、`offline.go`、`storage/migrate.go` | 唯一实例、迁移校验和、结构契约和恢复隔离。 |
+
+### 9.7 数据组织与并发
+
+| 数据域 | 主要表 |
+| --- | --- |
+| 实例与结构 | `instance_meta`、`schema_migrations`、`offline_guards` |
+| 身份与角色 | `users`、`user_emails`、`user_passwords`、`user_roles` |
+| 账号策略 | `account_policies`、`account_allowed_clients` |
+| 认证与会话 | `login_credentials`、`login_totp`、`login_passkeys`、`login_recovery_codes` |
+| 临时挑战、安全额度 | `email_challenges`、`security_budgets`、`passkey_challenges`、`bootstrap_tokens` |
+| 上游登录 | `external_links`、`external_flows`、`unlink_notices` |
+| OIDC | `clients`、`op_clients`、`op_grants`、`op_tokens`、`op_consents` |
+| 接入与管理 | `portal_apps`、`site_owned_apps`、`management_events` |
+| 个人数据治理 | `signup_agreements`、`closures`、`privacy_events`、`privacy_outbox`、`security_notices` |
+
+多步写入通过 `Store.WithTx` 统一提交。可整体重试的 MySQL 死锁或锁等待超时使用有界 `RetryTx`，网络调用及不可重复的外部副作用留在事务之外。SQL 使用绑定参数与明确排序、到期窗口和批量限制。业务变更应同步验证 SQLite 和 MySQL 的受影响行数、唯一约束、并发及事务回滚。
+
+### 9.8 迁移文件与启动结构检查
+
+当前新架构的 SQL 位于 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql)，均从 `0001` 至 `0016`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
+
+新增结构时追加两个引擎对应的迁移，并更新 [contract.go](src/internal/storage/contract.go) 及有关测试。已经发布的迁移保持字节一致，`migrate plan` 只做规划检查，`migrate apply` 持有独占锁执行待应用迁移。实际操作见[升级与恢复](#upgrade)。
+
+
+
+<a id="configuration"></a>
+## 10. 配置参考
+
+### 10.1 配置来源、优先级与文件
+
+程序入口读取进程环境中的 `GINKGOID_CONFIG_FILE` 以选择配置文件。未设置时使用工作目录的 `.env`。其余应用参数从该文件解析，文件中的值是实际配置。Compose 使用宿主机 `.env` 中的 `GINKGOID_HOST_PORT` 展开主机端口，并把同一文件只读挂入容器 `/run/ginkgoid/config.env`。覆盖容器内某个应用环境变量不能替代修改实际配置文件。
+
+[.env.example](.env.example) 给出部署参数。显式填写数据库驱动与对应路径。配置中密码、密钥和用户资料使用受控私有文件，避免运行时打印整个环境或未脱敏的 Compose 展开结果。
+
+### 10.2 核心配置与功能开关
+
+| 配置名 | 默认或要求 | 职责 |
+| --- | --- | --- |
+| `GINKGOID_ISSUER` | 必填，固定 HTTPS | 站点标识、回调、WebAuthn 与签发方 |
+| `GINKGOID_DB_DRIVER` | 必填 | `sqlite` 或 `mysql` |
+| `GINKGOID_SQLITE_PATH` | SQLite 必填 | 绝对文件路径 |
+| `GINKGOID_MYSQL_DSN_FILE` | MySQL 必填 | 私有单行 DSN 的绝对路径 |
+| `GINKGOID_MYSQL_TLS_CA_FILE` | 私有 CA 所需 | PEM CA 文件绝对路径 |
+| `GINKGOID_LISTEN_ADDR` | `:8080` | OP HTTP 监听 |
+| `GINKGOID_HOST_PORT` | Compose `8080` | 宿主机回环公布的端口 |
+| `GINKGOID_TRUSTED_PROXY_CIDRS` | 空 | 接受 `X-Real-IP` 的反代来源网段 |
+| `GINKGOID_METRICS_ADDR` | 空（关闭） | 独立回环监听，例如 `127.0.0.1:9090` |
+| `GINKGOID_RATE_LIMIT` | `on` | 全站入口限流，支持 `off` |
+| `GINKGOID_CORE_WEB` | `false` | 启用账号与页面功能 |
+| `GINKGOID_CORE_JOBS` | `off` | `off` / `cleanup` / `cleanup-mail` |
+| `GINKGOID_ALLOW_REGISTRATION` | `false` | 开放账号自助注册 |
+| `GINKGOID_CORE_OIDC` | `false` | 装配签名、协议端点及授权业务 |
+| `GINKGOID_CORE_PORTAL` | `false` | 开放开发者门户 |
+| `GINKGOID_DEMO_URL` | 空 | 首页可选 Demo HTTPS 地址 |
+
+Web 开启后至少启用清理任务，并提供独立的 MFA 和邮件 HMAC 密钥。需要注册、初始化管理员、忘记密码、更换邮箱及安全通知时配置 `cleanup-mail` 和可用 SMTP。开放门户后还应启用 OIDC 完整服务。
+
+### 10.3 密钥材料
+
+| 配置名 | 格式 | 用途 |
+| --- | --- | --- |
+| `GINKGOID_MFA_KEY_B64` | 32 随机字节的标准 Base64 | TOTP 验证器密钥保护 |
+| `GINKGOID_NEXT_MFA_KEY_B64` | 32 随机字节的标准 Base64 | 离线动态码密钥轮换 |
+| `GINKGOID_EMAIL_HMAC_KEY_B64` | 至少 32 随机字节的标准 Base64 | 邮件验证码、Web 安全上下文 |
+| `GINKGOID_SIGNING_KEY_B64` | 至少 2048 位 RSA PKCS#8 PEM 的标准 Base64 | RS256 签发 |
+| `GINKGOID_JWKS_EXTRA_PEMS_B64` | 各 SPKI 公钥 PEM 的标准 Base64，逗号分隔 | 预发布与过渡验签公钥 |
+| `GINKGOID_BACKUP_KEY_B64` | 独立 32 随机字节的标准 Base64 | 加密逻辑备份 |
+
+首次部署可用 `openssl rand -base64 32` 分别生成 MFA、邮件 HMAC 和备份密钥，使用不同的随机值填入私有配置。签名私钥生成示例：
+
+~~~sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem
+openssl base64 -A -in signing-key.pem -out signing-key.b64
+~~~
+
+`signing-key.b64` 是填入对应配置的值。两个文件均含私钥材料，应保存在受控私有位置。现有实例升级时沿用原材料，只有显式密钥轮换操作才替换。Base64 只是编码，配置仍需要访问控制。
+
+### 10.4 SMTP 与第三方 OAuth
+
+| 配置名 | 职责 |
+| --- | --- |
+| `GINKGOID_SMTP_ADDR` | SMTP 服务地址及端口 |
+| `GINKGOID_SMTP_USER` | SMTP 用户 |
+| `GINKGOID_SMTP_FROM` | 发送邮件的地址 |
+| `GINKGOID_SMTP_PASSWORD_B64` | SMTP 密码的标准 Base64 |
+| `GINKGOID_GITHUB_CLIENT_ID` / `GINKGOID_GITHUB_CLIENT_SECRET` | GitHub OAuth 应用凭据 |
+| `GINKGOID_GITEE_CLIENT_ID` / `GINKGOID_GITEE_CLIENT_SECRET` | Gitee OAuth 应用凭据 |
+
+邮件任务直接使用上述 SMTP 参数。上游登录每家配置一整组有效凭据，详见[上游登录](#oidc)。
+
+### 10.5 公开站点信息与授权修订
+
+| 配置名 | 对外展示或约束 |
+| --- | --- |
+| `GINKGOID_ICP_RECORD_NUMBER` | ICP 备案号 |
+| `GINKGOID_PSB_RECORD_NUMBER` | 公安备案号 |
+| `GINKGOID_PRIVACY_CONTROLLER_NAME` | 运营者/个人信息处理者 |
+| `GINKGOID_PRIVACY_CONTACT_EMAIL` | 联系邮箱 |
+| `GINKGOID_LEGAL_EFFECTIVE_DATE` | 公开规则生效日期（YYYY-MM-DD） |
+| `GINKGOID_PRIVACY_STORAGE` | 站点数据存储地域等披露 |
+| `GINKGOID_PRIVACY_MAIL_DELIVERY` | 邮件服务处理范围披露 |
+| `GINKGOID_PRIVACY_DISTRIBUTION` | 分发等相关披露 |
+| `GINKGOID_OIDC_AUTHORIZATION_REVISION` | 全站 OIDC 授权修订正整数，首次默认 `1` |
+
+站点真实备案信息和运营披露须由维护者根据实际站点核实并配置。在已有域名上换版时原样保留相应配置。源码的两份公开规则各自利用 Markdown 修订日期生成版本常量，软件标签、授权修订和法律文本修订分别维护。
+
+### 10.6 环境变量总表
+
+<details>
+<summary>展开配置键</summary>
+
+实际应用配置在文件中读取。以下是服务配置项，以及 Compose 使用的宿主机端口参数。
+
+| 类别 | 配置键 |
+| --- | --- |
+| 地址 | `GINKGOID_ISSUER`、`GINKGOID_DEMO_URL`、`GINKGOID_HOST_PORT`、`GINKGOID_LISTEN_ADDR`、`GINKGOID_TRUSTED_PROXY_CIDRS` |
+| 数据库 | `GINKGOID_DB_DRIVER`、`GINKGOID_SQLITE_PATH`、`GINKGOID_MYSQL_DSN_FILE`、`GINKGOID_MYSQL_TLS_CA_FILE` |
+| 核心功能 | `GINKGOID_CORE_WEB`、`GINKGOID_CORE_OIDC`、`GINKGOID_CORE_PORTAL`、`GINKGOID_CORE_JOBS`、`GINKGOID_ALLOW_REGISTRATION` |
+| 运维 | `GINKGOID_RATE_LIMIT`、`GINKGOID_METRICS_ADDR`、`GINKGOID_OIDC_AUTHORIZATION_REVISION` |
+| 密钥 | `GINKGOID_MFA_KEY_B64`、`GINKGOID_NEXT_MFA_KEY_B64`、`GINKGOID_BACKUP_KEY_B64`、`GINKGOID_EMAIL_HMAC_KEY_B64`、`GINKGOID_SIGNING_KEY_B64`、`GINKGOID_JWKS_EXTRA_PEMS_B64` |
+| SMTP | `GINKGOID_SMTP_ADDR`、`GINKGOID_SMTP_USER`、`GINKGOID_SMTP_FROM`、`GINKGOID_SMTP_PASSWORD_B64` |
+| OAuth 上游 | `GINKGOID_GITHUB_CLIENT_ID`、`GINKGOID_GITHUB_CLIENT_SECRET`、`GINKGOID_GITEE_CLIENT_ID`、`GINKGOID_GITEE_CLIENT_SECRET` |
+| 备案与披露 | `GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER`、`GINKGOID_PRIVACY_CONTROLLER_NAME`、`GINKGOID_PRIVACY_CONTACT_EMAIL`、`GINKGOID_LEGAL_EFFECTIVE_DATE`、`GINKGOID_PRIVACY_STORAGE`、`GINKGOID_PRIVACY_MAIL_DELIVERY`、`GINKGOID_PRIVACY_DISTRIBUTION` |
+
+配置文件选择器 `GINKGOID_CONFIG_FILE` 来自进程环境。测试专用变量见[开发与测试](#development)，它们无需写入生产站点配置。
+
+</details>
+
+### 10.7 文件权限与诊断
+
+`config.ReadFile` 要求配置是普通文件，其他用户不得访问，组权限最多只读。常用模式 `0600`/`0640`。数据库、DSN、备份及密钥文件同样需要受控读取权限。敏感材料禁止进 Git、镜像层、公共日志、PR 及测试记录。
+
+`doctor` 可只读地核对数据库连接、引擎、迁移记录、结构、站点身份和离线隔离。实际 Web/OIDC/邮件装配校验需通过启动和功能烟测。不要把诊断成功等同于邮件已送达或第三方 OAuth 已完成真实授权。
 
 <a id="operations"></a>
-## 生产运行
+## 11. 生产部署与运维
 
-### 反代、配置文件与密钥
+### 11.1 部署模型
 
-生产流量从可信 HTTPS 反代进入，应用端口只暴露到回环或反代所在的私有网络。先确定最终 issuer，再初始化数据库。客户端校验、WebAuthn 和数据库站点标识都依赖它。以实际域名配置证书，保留原始 Host。客户端来源地址由反代覆盖，OP 只从 `GINKGOID_TRUSTED_PROXY_CIDRS` 中配置的实际反代地址读取 `X-Real-IP`。
+站点使用一个持有实例锁的活跃 OP，数据库、配置、签名材料和邮件凭据持久保存。Compose 默认只发布宿主机回环 `127.0.0.1:8080`，容器以非 root UID 10001 运行，文件系统只读、去除容器能力、限制进程与内存。SQLite 数据写入 `/data` 持久卷。隐私治理和主体生成由服务通过所选数据库处理。
 
-下面是 Nginx 的最小转发片段，放入使用所选域名与有效证书的 HTTPS `server` 段。若 Nginx 前还有负载均衡，先在 Nginx 配置可信来源和真实 IP 解析，再标记来源。按主机拓扑配置回环端口和实际受信任代理网段。
+### 11.2 HTTPS 反向代理
+
+以 Nginx 为例，在实际域名的 HTTPS server 中转发请求：
 
 ~~~nginx
+# server 段内使用真实域名和有效 TLS 证书。
 location / {
     proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $http_host;
@@ -293,106 +914,505 @@ location / {
 }
 ~~~
 
-公开请求日志用 `$uri` 记录路径，避免 `$request` 或 `$request_uri` 记录授权和退出参数。保留浏览器所需的安全响应头。应用已内置全站分级入口限流与统一 429 HTML/JSON 响应（默认开启，前置已有 WAF 或边缘限流时可通过 `GINKGOID_RATE_LIMIT=off` 关闭）。
+OP 校验的发行方与原始 Host 必须一致。反代负责终止 TLS、覆盖客户端传入的 `X-Real-IP`，如有多层可信代理，应在最前边界解析真实来源，再将其传入 OP。`GINKGOID_TRUSTED_PROXY_CIDRS` 只填 OP 实际看到且受控的上级代理 IP/网段。容器内看到的来源可能是宿主机桥接地址，需要根据实际连接检查。
 
-| 配置或材料 | 如何管理 |
+访问日志使用 `$uri` 记录路径，避免默认记录包含授权码、state 或退出 hint 的完整请求行。Linux 上确认反代有合理的连接、请求体、超时和日志轮转设置，并保留应用安全响应头。服务内置分类入口限流和 429 HTML/JSON 响应，反代无需旧版 Nginx 分流文件。已有前置限流时可按实际全站策略选择是否关闭内置入口桶；领域安全预算仍由 OP 独立执行。
+
+### 11.3 生产材料管理
+
+| 材料 | 保管方式 |
 | --- | --- |
-| `GINKGOID_CONFIG_FILE` 与 SQLite `/data` | 配置私有只读，UID/GID 10001 可以读。SQLite 数据目录允许应用 UID 写入，并持续挂载同一卷。 |
-| MySQL DSN 与 CA | 通过只读文件挂载。服务器至少为 MySQL 8.0.16，或使用 8.4 LTS。应用核对 UTC 会话、严格 SQL 模式和 `utf8mb4`。连接必须验证证书链与主机名。 |
-| `GINKGOID_MFA_KEY_B64` | 32 字节独立随机密钥，用于验证器密钥保护。与数据库中的密钥引用一起管理。 |
-| `GINKGOID_EMAIL_HMAC_KEY_B64` | 至少 32 字节独立随机密钥，用于邮件验证码以及 Web 相关的签名上下文。 |
-| `GINKGOID_SIGNING_KEY_B64` | 至少 2048 位 RSA PKCS#8 PEM，用标准 Base64 编码。附加验签公钥用 `GINKGOID_JWKS_EXTRA_PEMS_B64`。 |
-| `GINKGOID_BACKUP_KEY_B64` | 独立 32 字节密钥。加密备份与密钥分别保管，并记录所需 MFA 密钥版本。 |
-| SMTP 和上游 OAuth | 在部署配置中保管实际凭据。2.0 邮件任务使用显式 SMTP 地址、用户名、发件人和标准 Base64 密码。 |
-| 公开站点信息 | 按已核实资料配置备案号、运营者、联系邮箱和隐私披露。账号协议和处理规则的版本各取其修订日期。 |
+| 固定 issuer 与配置 | 受控部署目录，记录当前版本与站点名 |
+| SQLite 数据目录 / MySQL 库 | 持久化、限制访问、独占写入及一致备份 |
+| 签名密钥和验签公钥 | 私有备份，独立轮换计划，公网 JWKS 仅发布公钥 |
+| MFA / 邮件 HMAC / 备份密钥 | 每类独立随机材料，记录引用与对应快照 |
+| SMTP、GitHub、Gitee 凭据 | 私有配置，部署环境单独管理 |
+| 运营者、备案、个人信息披露 | 以核实的站点公开信息配置，换版核对展示 |
 
-Base64 是编码格式。环境文件、私钥、SMTP 密码、DSN、备份数据及演示库均属于部署资料，不进 Git、镜像构建上下文或验收日志。
+修改配置后用原项目名及原持久卷重建 OP 容器，例如 `docker compose -p ginkgoid-v2 up -d --no-deps --force-recreate ginkgoid`。新容器重新加载只读配置挂载。
 
-### 观察健康、拥塞与任务
+### 11.4 健康检查、诊断与指标
 
-| 指标或诊断 | 怎样使用 |
+| 检测 | 含义 |
 | --- | --- |
-| `/livez` | HTTP 进程仍在运行，用于区分进程故障与存储问题。 |
-| `/readyz` | 检查实例锁和读池，写入模式还抽样试写。连续写拥塞可能使它返回 503。此时从流量入口摘除，排查锁、慢盘和 MySQL 连通性。 |
-| `healthcheck` | 容器内访问本机就绪地址，监听端口须与 `GINKGOID_LISTEN_ADDR` 一致。 |
-| `doctor` | 输出引擎、站点匹配、迁移和结构状态，以及需要关注的处置待办，适合故障核对和上线前检查。 |
-| `/metrics` | 在单独的回环监听器提供请求数、并发、429/5xx、连接池等待、WAL 体积、写探针错误以及清理、通知和隐私队列统计。采集器应部署于同一受控网络边界内。 |
+| `/livez` | 进程 HTTP 存活，不访问业务数据库。 |
+| `/readyz` | 实例锁与数据库连通性。可写模式还检查定期写探针与拥塞状态。 |
+| `healthcheck` | CLI 请求回环的 `/readyz`，根据监听端口确定地址。 |
+| `doctor` | 数据库与迁移结构诊断、站点匹配、处置待办及隔离。 |
+| `/metrics` | 仅绑定回环 IP 的独立监听器，采集请求、限流、拥塞、池等待、WAL 与后台错误。 |
 
-常见现象可以从最靠近故障的边界开始排查。端口不通先查容器监听与反代，探针健康但登录异常时查 issuer、Host、Cookie 和邮件，只有协议端点失败时查 OIDC 开关和签名配置。遇到锁冲突时先找是否同时运行了第二个 OP 或离线写命令。慢盘或远端数据库抖动时结合就绪状态、数据库等待和通知队列定位，待恢复后再切回流量。
+指标地址直接访问配置的回环监听器（容器网络命名空间内的回环与宿主机回环不同），对外反向代理无需发布该端口。
 
-### 上线检查
+| 指标 | 诊断 |
+| --- | --- |
+| `ginkgoid_http_requests_total`、`ginkgoid_http_active` | 总请求、当前并发 |
+| `ginkgoid_http_rejected_total`、`ginkgoid_http_limited_total`、`ginkgoid_http_errors_total` | 过载拒绝、限流、服务端错误 |
+| `ginkgoid_db_in_use`、`ginkgoid_db_wait_total`、`ginkgoid_db_wait_seconds_total` | 连接使用量和等待 |
+| `ginkgoid_wal_bytes` | SQLite WAL 大小 |
+| `ginkgoid_write_probe_errors_total` | 写探针失败或超时 |
+| `ginkgoid_cleanup_errors_total`、`ginkgoid_notification_errors_total` | 清理和通知错误 |
+| `ginkgoid_privacy_outbox_due` | 待处理隐私通知（查询成功时暴露） |
 
-1. 记录候选镜像摘要或程序标签，确认期望引擎、配置来源和持久卷。
-2. 新库执行 `init`，旧库执行 `migrate plan` 并按迁移计划操作。上线前运行 `doctor`，核对唯一运行实例与备份位置。
-3. 从外部 HTTPS 检查证书、就绪、实际版本、登录和账号页面、备案与规则页。检查内部指标没有通过公网反代发布。
-4. 用真实邮件完成一次批准的收件验证，用隔离账号和客户端跑一轮真实浏览器 OIDC 登录、拒绝授权、换码、UserInfo 和退出。启用第三方登录或通行密钥时补对应实测。
-5. 核对备份可在隔离环境读取，记录回退版本和处理人。上线验收证据仅写必要的元数据。
+内存计数随服务重启重新计算，若需要形成长期历史，由实际部署使用监控采集与留存系统。
+
+### 11.5 故障定位与上线清单
+
+当出现故障时，依次核对入口 HTTPS、OP 容器/进程、存活和就绪、数据库与实例锁、功能开关、业务状态。慢磁盘和数据库断连会体现在就绪、连接等待和后台任务中。就绪失败应先摘流定位，不要在连接故障时循环初始化或迁移数据库。
+
+上线前至少确认：
+
+- [ ] 使用经过核对的程序标签或镜像摘要，同一实例的配置、数据库、issuer 和原有密钥均正确。
+- [ ] 已备份且核对完整性、迁移计划、回退条件及可用性。
+- [ ] 外部 HTTPS 证书、页脚版本、备案、首页、账号、协议及开发者页面正确。
+- [ ] 探针健康、指标仅在受控回环监听、访问日志脱敏。
+- [ ] 真实收件邮箱确认邮件验证码可达。
+- [ ] 实际启用的本地密码、TOTP、通行密钥、GitHub/Gitee 和 OIDC 核心路径逐项验收。
+- [ ] 首次授权、静默续接、撤权与旧令牌失效、账号和应用策略拒绝路径符合预期。
+- [ ] 将站点部署证据与软件版本验收证据分开记录。
+
+<a id="security"></a>
+## 12. 安全
+
+### 12.1 安全模型与信任边界
+
+OP 负责验证用户身份、账号及授权状态；浏览器在可信 HTTPS 与 OP/RP 之间交互；RP 后端持有自己的 Client Secret，核对 OP 身份结果及保护本站会话。反向代理、数据库、系统管理员、SMTP 和上游 OAuth 平台是实际部署的独立信任边界。授权给一个 RP 后由 RP 独立管理其取得的资料及本站访问。
+
+### 12.2 传输、Cookie 与请求校验
+
+- 使用稳定 HTTPS issuer 和原始 Host 校验；生产只从实际可信代理读取所声明的来源。
+- 会话 Cookie 使用 `__Host-` 前缀、`Secure`、`HttpOnly`、`SameSite=Lax` 和根路径，浏览器绑定值独立于会话凭据。
+- 表单 POST 检查准确 Origin 与 CSRF；表单签名关联浏览器、会话、操作路径及相应流程。OIDC 机器端点以相应客户端或 Bearer 身份认证保护。
+- 限制请求大小、查询和表单参数形态，严格检查重复参数、回调地址和不支持字段。页面使用 CSP、HSTS、禁止嵌框、Referrer Policy 与 no-store 等安全响应头。
+- 密码经 HTTPS 加密传输，在 OP 服务端验证并执行 Argon2id 散列。日志、URL 查询串、前端存储以及 RP 页面不承载密码和其他明文凭据。
+
+### 12.3 会话、密码与认证器
+
+密码散列采用 Argon2id PHC 编码，默认 64 MiB 内存、3 次迭代、单线程、16 字节随机盐和 32 字节摘要。同时最多两个哈希计算进入 OP 的密码计算器，并在数据库写事务之外计算。新设密码至少 12 个 Unicode 码点，最大 1024 字节，禁止无效 UTF-8 与 NUL。
+
+| 对象或行为 | 当前约束 |
+| --- | --- |
+| 个人正式会话 | 默认最长 30 天；状态、安全版本或主动处置可提前使其失效 |
+| 共享账号会话 | 最长 8 小时，绑定唯一活动客户端 |
+| 需要 MFA 的首验 | 10 分钟短期凭据，尚未取得正式业务会话 |
+| 邮件验证码 | 8 位、最长 10 分钟，绑定用途与浏览器流程，连续尝试受限 |
+| TOTP 与恢复码 | TOTP 第二因素、已用时间步防重放，密钥加密保存，恢复码一次性 |
+| 通行密钥 | WebAuthn 公钥凭据、正确 issuer/RP ID、一次性挑战及认证器状态校验 |
+| 近期强认证 | 5 分钟内签发的已验证正式会话，部分操作另需当前密码或邮件验证码 |
+
+邮箱验证、找回密码和第三方授权使用分离的目的上下文、有限时间和失败预算。管理员须保持活跃个人账号、已验证邮箱、本地密码和管理角色，可按需启用 TOTP 和通行密钥。仅通过上游登录建立的会话需先完成本地再认证，才能执行要求近期强认证的操作。上游登录后完成本站 TOTP 的会话会升级为已验证正式会话。
+
+### 12.4 令牌、授权修订与撤权
+
+ID Token 使用 RS256 签发。JWKS 可以同时发布新旧公钥。Access/Refresh Token 使用不透明随机串，数据库中使用摘要作为查找凭据。业务授权在账号状态、安全版本、客户端状态和全站及应用授权修订的共同约束下生效。
+
+授权码先确认客户端归属再处理已消费码的重放，首次换码需要原精确回调和 S256 verifier。刷新令牌使用单一后继轮换；同族重放撤销。客户端密钥变化由客户端锁保护；常规轮换与泄露轮换分别确定授权处置。
+
+用户撤回应用授权会同时处理可复用同意、待办、旧码及在线/离线派生授权。应用说明实质变动发布应用修订，OP 全站授权变动推进全站授权修订。两者独立于公开协议文本的修订日期。旧 ID Token 本身为已签名的短期身份结果，RP 应结合独立的会话生命周期和实际 OP 凭据状态处理授权变化。
+
+### 12.5 入口限流与过载
+
+2.1.1 起默认启用进程内分级入口令牌桶，按 IPv4 或 IPv6 `/64` 归一化来源，并在业务并发槽位及数据库访问之前分类限流。
+
+| 入口类 | 每秒补充 | 突发额度 |
+| --- | ---: | ---: |
+| 静态资源 | 30 | 90 |
+| 协议机器端点（Discovery/JWKS、Token、UserInfo 等） | 30 | 60 |
+| 普通页面 GET/HEAD | 15 | 45 |
+| 其他写操作 | 10 | 30 |
+
+入口桶最多 8192 个条目并定期回收。超额按端点与 Accept 返回统一 HTML/JSON 429 与 `Retry-After: 3`。进程并发过载返回 503。登录、邮件、验证码、操作等领域仍有持久化安全预算及哈希并发上限。共享账号的密码尝试使用来源预算，避免多个陌生浏览器耗尽同一公开账号的个人预算。
+
+### 12.6 审计、隐私事件及已知边界
+
+管理事件和隐私处置事实持久化，相关安全通知通过队列有界重试。后台任务按批清理过期挑战、凭据和预算。备份解密、恢复隔离、密钥材料及主管理员资格纳入离线维护条件。管理审计的可见范围以当前实现为准。
+
+应重点考虑 OP 自身可用性、宿主机及账号凭据泄露、客户端密钥保管、RP 本地会话与已取得数据、配置变动和数据库恢复等边界。OP 当前采用单活跃部署、既有 RP 会话由各自管理、历史快照存在时间差，容量与可用性取决于实际部署验证。漏洞反馈按[联系与支持](#support)及[贡献指南](CONTRIBUTING.md)的私密沟通方式处理。
 
 <a id="upgrade"></a>
-## 升级、回退与恢复
+## 13. 升级、回退与恢复
 
-| 场景 | 运维动作 |
+### 13.1 先检查版本、备份与回退条件
+
+1. 确认正在升级的发行版本、目标版本、引擎、issuer、物理数据目录或数据库名、密钥引用。
+2. 停流并停止所有业务写入与后台任务，保留可重新部署的原镜像或二进制。
+3. 生成一致备份。SQLite 复制完整数据目录，包括存在的 WAL/SHM；MySQL 使用专用库的一致备份，维护恢复所需密钥与配置。
+4. 如使用 `backup`，保管独立的加密备份和对应密钥，校验备份可在隔离库解读。
+5. 核对候选版迁移计划并记载回退条件，在独立副本演练带写入场景后再迁移现有库。
+
+### 13.2 迁移与诊断命令
+
+| CLI | 职责 |
 | --- | --- |
-| 升级 2.0 | 固定 issuer、配置、密钥和挂载。停止原实例，保留镜像并校验一致备份。SQLite 备份整个数据目录，MySQL 备份专用库。用候选版运行 `migrate plan`，确有待应用迁移再离线执行 `migrate apply`。用 `doctor` 核对结构、站点和隔离状态后启动。 |
-| 2.0.3 到 2.0.4 | 停服并验证一致备份后执行 `migrate apply`，结构 13 升至 15。核对原 Client ID、签名密钥和共享账号绑定。首次访问应用重新同意一次。2.0.3 拒绝接管结构 15，升级前的物理备份只可在未放流且未发生业务写入时直接回退。 |
-| 2.0.4 到 2.0.5 | 停服并验证一致备份，结构 15 升至 16。旧授权缺少授权修订证据，升级后旧码、访问令牌、刷新令牌和可复用同意失效。用户下次进入 RP 须重新同意一次。核对 Client ID、OP 会话、密钥和站点身份后放流。 |
-| RC1 到 2.0.0 | 结构同为 13，预计无待执行迁移。公网查版本、就绪、Discovery、JWKS，实测已启用的登录和邮件功能。未计划签名轮换时公钥应保持一致。 |
-| 程序回退 | 摘流并停止新版。已验证的兼容镜像先对当前库离线运行 `doctor`，再接管该库及现有密钥。RC1 和 2.0.0 已分别在 SQLite、MySQL 上演练。 |
-| 恢复历史数据 | 将备份放入隔离环境。旧快照可能缺失后续注销、改密、撤权和管理员交接，直接公开会使旧状态重新生效。按下方流程核对并放行。 |
+| `init` | 空库基线初始化并执行完整迁移 |
+| `migrate plan` | 只读列出当前版本、待执行迁移、阻断项和实例信息 |
+| `migrate apply` | 独占实例锁应用已确认的迁移 |
+| `doctor` | 只读核对引擎、版本、校验和、结构、issuer 和隔离状态 |
 
-出现迁移校验和偏差、未完成迁移或待复核恢复标记时保持隔离。MySQL 部分 DDL 失败需要核对现场，禁止手改结构版本或直接覆盖现库。
+未知版本、迁移校验和不符、部分 DDL 失败、未经复核的恢复库均需保持隔离，先核对事实记录和结构状态。已发行迁移保持原 SQL 字节，运维不能只改版本号来强行接管。
 
-### 同库程序升级示例
+### 13.3 同库程序升级示例
 
-以下使用本仓库的 Compose 服务名。升级前固定目标镜像或检出对应标签，并做一致备份。命令均指向同一份运行配置和数据库。
+下例使用本仓库 Compose 默认服务名。原来的启动、停止、维护和候选版命令都需使用同一实际配置与库。
 
 ~~~sh
 docker compose -p ginkgoid-v2 stop ginkgoid
-# 在这里备份当前数据、配置与镜像标识，然后准备候选镜像。
+# 在此备份数据、配置、密钥引用与原镜像，再准备经过核验的候选镜像。
 docker compose -p ginkgoid-v2 run --rm -T --no-deps ginkgoid migrate plan
-# 仅在计划列出待执行迁移且备份已验证时执行 migrate apply。
+# 如果计划列出待执行迁移且备份已核验，执行下一条。
+docker compose -p ginkgoid-v2 run --rm -T --no-deps ginkgoid migrate apply
 docker compose -p ginkgoid-v2 run --rm -T --no-deps ginkgoid doctor
 docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 ~~~
 
-原生二进制部署使用相同子命令并保留同一 `GINKGOID_CONFIG_FILE`。升级后失败时先保留现场和候选日志。旧程序可接管当前库的前提是对该库离线运行诊断通过。恢复较旧的数据可能回退注销和安全策略，需要按隔离恢复流程处理。
+候选库结构已相同时可以省略 `migrate apply`。原生二进制采用同名子命令与同一 `GINKGOID_CONFIG_FILE`。启动后复核健康、公钥、业务功能及授权变更再放流。
+
+### 13.4 版本间迁移说明
+
+| 区间 | 结构变化与关键动作 |
+| --- | --- |
+| `v2.0.0-rc.1` → `v2.0.0` | 结构 13 不变。核对原站点、密钥、实际 Web、邮件和协议。 |
+| `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
+| `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
+| `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.1.x` → 当前未发布变更 | 结构仍为 16。升级前备份并运行 `migrate plan` 核对数据库，明确设置数据库驱动，将旧书签和旧 CLI 运维脚本改用当前入口。 |
+
+具体版本历程见 [CHANGELOG](docs/CHANGELOG.md)。同结构不意味着所有业务行为和凭据语义均可回退，需验证旧版诊断及必要业务路径。
+
+### 13.5 程序回退
+
+先摘流、停止候选版，保留故障现场。使用候选前的程序对当前库离线执行 `doctor`，并在独立副本实测兼容基础及写入行为。通过后用原版本接管当前库与密钥。旧运行状态或旧快照可能含安全回退风险，处理数据结构变化见下节。
 
 <a id="sqlite-rollback"></a>
-### SQLite 跨结构回退
+### 13.6 SQLite 跨结构回退
 
-1. **停流并停写。** 摘除公网入口，停止 OP、后台任务和离线写命令。保存镜像标识、issuer、配置和密钥引用。复制整个 SQLite 数据目录。保留随库存在的 WAL 文件，避免单独复制主库或把不同副本的文件混合。另存用于隔离恢复的加密逻辑备份。
-2. **在副本上验收。** 保存备份校验和。用支持当前结构的 SQLite 执行 `PRAGMA integrity_check` 和 `PRAGMA foreign_key_check`，分别要求返回 `ok` 和空结果。用候选版执行 `migrate plan`、`migrate apply` 和 `doctor`，核对迁移终态、站点身份及快照可读性。放流前用独立副本完成有写入的测试。
-3. **未放流且无业务写入。** 保留失败现场，在新的数据目录还原升级前完整备份。用旧版 `doctor` 核对通过后，才切换到旧镜像和还原目录。旧库已经变为新结构时，禁止手工删迁移记录或把旧程序指向升级后的库。
-4. **已经放流或无法核实写入。** 保留现库并优先向前修复。旧物理副本可能重新启用已撤销会话、旧凭据和旧管理员，也会丢失快照后的写入。必须回到历史数据时，在独立环境执行下方隔离恢复流程，复核快照后的账号、角色和客户端处置后再决定切流。
+1. **停流并停写。** 停止 OP、后台任务和离线写命令，记录原程序、issuer、配置、密钥引用和数据库目录。备份主文件及随库存在的 WAL/SHM 等完整目录。
+2. **副本验证。** 校验备份完整性，用支持现有结构的 SQLite 工具执行 `PRAGMA integrity_check`（`ok`）及 `PRAGMA foreign_key_check`（空结果）。在独立候选库执行迁移、诊断和真实业务写入用例。
+3. **尚未放流且未发生业务写入。** 可在新目录还原升级前完整备份，由旧二进制 `doctor` 通过后接管。保留故障后的现有库作为事实记录。
+4. **已经放流或发生写入。** 旧快照可能缺失会话撤销、账号改密、角色、客户端和同意变更。使用隔离恢复并复核，保持现有现场备份。任何历史数据副本都须核对旧凭据是否可能重新满足校验。
+5. **结构不匹配时保持隔离。** 2.0.3 拒绝结构 15，2.0.4 拒绝结构 16。不要手工删迁移记录、覆盖正在使用的库、混合不同快照的 WAL 或以旧版强接新结构。
 
-运行 `bash test/ops/sqlite-rollback.sh` 可用已发布的 2.0.3 和 2.0.4 构建物演练迁移、旧程序拒绝接管、备份可恢复，以及历史副本重新满足旧会话校验的情形。脚本只使用临时库，需要本地已有对应标签。
+真实回退演练入口 `bash test/ops/sqlite-rollback.sh`，使用本地 `v2.0.3`、`v2.0.4` 标签构建旧版二进制和临时测试库。
 
-### 离线恢复
+### 13.7 加密逻辑备份与隔离恢复
 
-停服时使用独立的 `GINKGOID_BACKUP_KEY_B64` 执行 `ginkgoid backup <文件>`，把加密备份和对应密钥分开保管。恢复目标为原 issuer、同引擎的独立空库。
+备份及恢复命令使用独占实例锁，目标为同引擎、原 issuer 的独立空库。准备 `GINKGOID_BACKUP_KEY_B64`，保留动态码密钥引用。容器执行时将备份输出/输入目录显式挂载，使文件离开临时容器后仍持久保存。
 
-1. 执行 `init`，再执行 `recover plan <备份>` 检查来源、快照时间和缺失历史。核对后执行 `recover apply <备份> <计划摘要>`。历史账号冻结，旧客户端和旧凭据不能继续使用。
-2. 创建新管理员。开启 Web 与邮件验证，关闭公开注册、OIDC、门户和上游登录。运行 `recover review <计划摘要>`，仅通过独立 HTTPS 反代访问回环 18087，完成管理员初始化与强认证。
-3. 停止复核进程，在强认证后五分钟内运行 `recover confirm <计划摘要> <新的备份路径>`。新备份成功后才解除隔离，检查 `doctor`、登录和入口，再决定是否切流。
+~~~sh
+# 在停止服务的源实例上备份。
+ginkgoid backup /private/backup/ginkgoid.snapshot
+# 使用隔离环境中已初始化的空库及其配置执行下列命令。
+ginkgoid recover plan /private/backup/ginkgoid.snapshot
+# 核对计划，将输出中的 64 字符摘要填入下方变量。
+plan_digest='替换为计划摘要'
+ginkgoid recover apply /private/backup/ginkgoid.snapshot "$plan_digest"
+~~~
 
-动态码密钥可在停服后先用 `mfa-rotate plan` 核对，再用 `mfa-rotate apply` 轮换。混合密钥期间普通服务拒绝启动，旧备份未核对前保留所需密钥。签名轮换先通过 JWKS 同时发布新旧公钥，等 RP 缓存刷新后切换签名私钥，旧签名对象到期再移除旧公钥。
+上例后两条应在已初始化的独立恢复目标上执行。恢复后，历史用户处于冻结状态、原客户端和旧凭据不能继续使用，恢复计划会列出来源、快照时间和历史缺失风险。
 
-### 推进 OIDC 授权修订
+**复核步骤**
 
-全站处理目的或授权范围发生实质变化时，在确认新说明、备份和摘流后，把 `GINKGOID_OIDC_AUTHORIZATION_REVISION` 调至更高的正整数并重启。首次默认为 `1`，推进后保留显式配置。启动时将修订写入数据库，低于库中已启用的值会阻止 OIDC 服务启动。推进会撤销旧码和在线、离线令牌，并要求重新同意。说明文字改动可以保留原授权修订，协议和个人信息处理规则继续各用自己的修订日期。单一应用的变更通过应用管理页发布，不影响其他 RP。
+1. 为恢复目标创建新管理员引导票据。设置 Web、邮件及新管理员所需的私有配置，关闭公开注册、OIDC、门户和两家上游登录。
+2. 执行 `ginkgoid recover review <计划摘要>`，通过受控 HTTPS 入口转发到回环 `127.0.0.1:18087`，Host 保持原 issuer，仅开放必要复核页面。
+3. 新管理员完成设置与登录，进入 `/account` 确认登录状态，随后停止复核服务。若该账号已启用 TOTP，应完成第二因素验证。
+4. 从完成本地认证起五分钟内执行 `ginkgoid recover confirm <计划摘要> <新的备份文件路径>`。新备份成功后，程序撤销复核会话并解除隔离。
+5. `doctor` 核对结构和隔离状态，逐项恢复所需功能配置。审核历史账号与应用，完成必要复核后方可对外放流。
+
+### 13.8 动态码密钥轮换
+
+准备相互独立的 `GINKGOID_MFA_KEY_B64`（当前）和 `GINKGOID_NEXT_MFA_KEY_B64`（新），停服、备份后执行：
+
+~~~sh
+ginkgoid mfa-rotate plan
+ginkgoid mfa-rotate apply
+~~~
+
+根据输出核对旧、新引用数量，轮换完成后按实际结果将新密钥设为当前密钥，再使用 `doctor` 验证并恢复服务。混合密钥、引用不匹配或离线状态未解除时服务会拒绝启动。旧备份需要旧密钥才能打开其认证材料，保留至相应快照退役和复核完成。
+
+### 13.9 签名轮换与授权修订
+
+**签名密钥常规轮换**
+
+1. 生成新 RSA 私钥和对应 SPKI 公钥，把新公钥加入 `GINKGOID_JWKS_EXTRA_PEMS_B64`。
+2. 重启并检查 JWKS 同时公布旧、新公钥，等待 Discovery/JWKS 缓存更新与 RP 预热。
+3. 切换 `GINKGOID_SIGNING_KEY_B64` 到新私钥，把旧公钥暂时留在附加公钥列表。
+4. 检查新 ID Token 的 `kid` 及现存旧签名对象的校验，在旧对象有效期和相关缓存窗口结束后退役旧公钥。
+
+客户端 Secret 轮换通过门户管理操作完成。常规轮换保留用户授权；泄露处置选择轮换并撤销授权。OP 签名私钥的泄露需根据事件制定紧急切换和验签信任处置。
+
+**推进全站授权修订**
+
+当处理目的或授权范围发生实质变化时，在新说明确定、备份和摘流后，把 `GINKGOID_OIDC_AUTHORIZATION_REVISION` 调至高于当前数据库记录的正整数。重启后推进全站修订、撤销旧码和授权并要求用户重新同意。低于已启用修订的值会阻止 OIDC 装配。仅应用自身说明变更通过其管理页发布单应用修订。只改展示文字时可沿用已有授权修订。
+
+<a id="development"></a>
+## 14. 开发与测试
+
+### 14.1 工具链与本地环境
+
+- Go 版本以 [go.mod](go.mod) 为准（当前 1.26.12），仓库构建入口为 `./src/cmd/ginkgoid`。
+- 使用 Go 原生包级测试与 IDE/gopls 调试。SQLite 测试使用临时文件，不需要额外数据库服务。
+- 真实 MySQL 测试需要专用 8.0 和 8.4 TLS 实例；前端构建安装 Node.js/npm；真实浏览器演练另装 Playwright 和 Chromium。
+- 使用独立临时数据与合成账号，提交中不包含开发机和线上站点的私有配置。
+
+### 14.2 测试组织
+
+| 位置 | 内容 |
+| --- | --- |
+| `src/**/⟨name⟩_test.go` | 包内单元、参数解析、事务、并发、HTTP 集成及存储真实引擎测试 |
+| `docs/embed_test.go` | 内嵌文档及生成物 |
+| [test/architecture](test/architecture) | 模块分层与依赖约束 |
+| [test/browser](test/browser) | 与真实 Chromium 交互：桌面、移动端、跨站 OIDC、共享演示、公开站点烟测 |
+| [test/ops](test/ops) | 原生 Linux/Docker 部署、双库断连、SQLite 慢盘、跨结构回退 |
+
+包测试保留标准 `*_test.go`。浏览器与运维脚本从 `test/` 统一管理。
+
+### 14.3 常用命令
+
+~~~sh
+go version
+go mod download
+make check
+go test -count=1 ./...
+go test -race -count=1 ./...
+go test -count=1 -run '^TestProtocol$' ./src/internal/authweb
+go test -coverprofile=coverage.out ./src/internal/authweb ./src/internal/provider
+go tool cover -func=coverage.out
+~~~
+
+`make check` 包含 `fmt-check`、`docs-check`、`go vet` 和竞态测试。单独 `make test` 执行普通全包测试，`make test-race` 可用 `TEST_FLAGS` 追加参数。覆盖率可以本地生成 HTML（`go tool cover -html=coverage.out`）。当前 CI 未上传统一覆盖率产物或徽章数据。
+
+### 14.4 真实 MySQL 双引擎测试
+
+参考 [CI 工作流](.github/workflows/op-tests.yml) 创建两台隔离的 MySQL 8.0/8.4 测试实例，启用可验证 TLS，测试账号对以 `gidtest` 开头的临时数据库具备建删权限。每条领域测试可以通过 `storage/storagetest.EachDriver` 对同一行为分别运行 SQLite 与 MySQL。
+
+~~~sh
+# 以下变量填写隔离测试实例的凭据与 CA 路径。
+export GINKGOID_TEST_MYSQL_DSN='ginkgo:<测试密码>@tcp(127.0.0.1:33306)/ginkgoid_test?tls=true'
+export GINKGOID_TEST_MYSQL_CA_FILE=/absolute/path/to/test-ca.pem
+make test-race TEST_FLAGS=-json
+~~~
+
+切换到 MySQL 8.0 实例重复相关包测试。通过 JSON 或详细输出确认有实际通过的 `/mysql` 子用例，未配置真实 MySQL 时会跳过对应子测试。测试账号不使用线上站点用户和凭据。
+
+### 14.5 真实浏览器
+
+浏览器脚本使用 Node.js 的 `playwright-core`（该依赖独立于项目的 CSS 构建包）。可以单独安装到临时工具目录并提供 Chromium：
+
+~~~sh
+# 安装于隔离工具目录，保留项目 package.json 原依赖。
+browser_tools="$(mktemp -d)"
+npm install --prefix "$browser_tools" playwright-core
+"$browser_tools/node_modules/.bin/playwright-core" install chromium
+export NODE_PATH="$browser_tools/node_modules"
+# 如使用系统浏览器，按需设 CHROMIUM_PATH 为浏览器可执行文件绝对路径。
+GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
+  -run 'Test(Chromium|CrossSite|SharedSiteBrowser)' ./src/internal/authweb
+~~~
+
+测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、退出、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
+
+~~~sh
+node test/browser/public-browser.cjs https://id.example.org v2.1.3
+~~~
+
+示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
+
+### 14.6 原生 Linux 运维演练与架构约束
+
+~~~sh
+go test -count=1 ./test/architecture
+bash test/ops/linux.sh
+bash test/ops/sqlite-rollback.sh
+bash test/ops/slow-disk.sh
+~~~
+
+运维脚本面向隔离 Linux 测试环境、Docker、MySQL 与本地标签。慢盘脚本涉及临时 ext4 文件系统和写入故障注入。`GINKGOID_TEST_PREVIOUS_BINARY` 可传入同结构旧版 Linux 二进制，验证换版流程。不要在生产机直接运行这些故障演练。
+
+### 14.7 文档、CSS 与静态资源
+
+~~~sh
+go generate ./docs
+make docs-check
+npm ci
+npm run build:css
+~~~
+
+修改 `docs/GinkgoID-账号服务协议.md`、`docs/GinkgoID-个人信息处理规则.md` 或 `docs/GinkgoID-开发者接入指南.md` 后生成 HTML 和独立协议版本常量，并提交对应生成物。根目录 README 和贡献规范直接维护 Markdown。改动 Tailwind 样式源后重建 `src/web/static/app.css`，Core CSS/JS 按具体入口修改与测试。
+
+### 14.8 CI 工作流与发布
+
+| 工作流 | 触发方式 | 当前检查 |
+| --- | --- | --- |
+| [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、go vet、SQLite/MySQL 8.4 竞态测试及 8.0 复测、govulncheck；标签额外核对程序版本常量。 |
+| [Linux 发布验收](.github/workflows/ops-linux.yml) | 手动 workflow_dispatch | Ubuntu 24.04 原生 Linux、双库非 root 容器、断连恢复、SQLite 跨结构回退与 ext4 慢盘。 |
+
+真实 Chromium 和生产账号端到端联调有独立入口，当前两个 GitHub Actions 工作流未默认执行全部浏览器场景。发布候选需要根据具体风险补齐相应验收证据。
+
+### 14.9 参加开发（PR 与代码规范）
+
+详细流程集中在 [CONTRIBUTING.md](CONTRIBUTING.md)，PR 统一使用[提交模板](.github/pull_request_template.md)。
+
+1. 先明确问题、受影响版本和预期行为；涉及架构或协议变化时先讨论设计。
+2. 从最新主分支创建独立主题分支，按逻辑拆分变更；单个提交可以独立解释与验证。
+3. 阅读实际业务入口，保留层次与事务边界。当前服务使用 `authweb`、`identity`、`provider` 和 `storage`。
+4. Go 代码经过 gofmt、go vet，必要中文注释说明业务约束、锁序或安全原因，导出符号有准确文档；避免重复实现及不必要依赖。
+5. 涉及数据模型时同步双引擎迁移和结构契约；涉及认证、授权、隐私及管理时添加拒绝路径、竞争条件和事务回滚测试。
+6. 通过 `make check`，按变更范围附真实 MySQL、浏览器、Linux 验收或明确未执行项。文档与实现同步。
+7. 使用清晰中文提交说明，PR 写明变更目的、主要设计、测试结果、兼容影响以及升级/回退条件。讨论与评审保持专业，尊重其他参与者和隐私。
+
+示例提交消息：
+
+~~~text
+fix(oidc): 修复撤回授权后的旧码兑换边界
+feat(identity): 支持邮箱验证码自助重置密码
+docs(readme): 完善双数据库部署和首位管理员引导说明
+test(storage): 增加 MySQL 与 SQLite 并发一致性验收
+~~~
 
 <a id="verification"></a>
-## 验收与容量
+## 15. 验收与容量
 
-| 已核对的版本 | 证据 |
+### 15.1 已核对的历史版本与证据
+
+下表保留 2.0 正式发布时已记录的结果。
+
+| 版本 | 验收内容 | 记录 |
+| --- | --- | --- |
+| `v2.0.0-rc.1` | 标签 CI，Ubuntu 双库部署，MySQL 断连、SQLite 慢盘、当时的 Nginx 429 断言；公网 SQLite 健康与页面，真实 SMTP 测试信送达；同机隔离实例 Chromium 登录、授权、换码、UserInfo 与退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997120053) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791) |
+| `v2.0.0` | 标签 CI 覆盖 SQLite 与 MySQL 8.0/8.4，原生 Linux 双库部署、故障恢复；公网 SQLite 健康、页面与备案，同机隔离实例 Chromium 登录、换码和退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/50073456197) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/50073458551) |
+
+新版验收应使用与候选提交对应的 CI 记录和现场证据。上述记录只适用于对应的历史版本。
+
+### 15.2 版本验收清单
+
+| 类别 | 验收目标 |
 | --- | --- |
-| RC1 | 标签 CI、原生 Ubuntu 双库安装与 MySQL 断连、SQLite 慢盘故障恢复、Nginx 27 项断言通过。公网 SQLite 验证健康和页面，真实 SMTP 测试信确认送达。同机隔离实例完成 Chromium 登录、授权、PKCE、验签、UserInfo 与退出。[标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997120053) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791) |
-| [2.0.0 正式版](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) | 标签 CI 覆盖 SQLite 与 MySQL 8.0、8.4；原生 Linux 验收覆盖两库部署、断连、SQLite 慢盘恢复与 Nginx 27 项断言。公网 SQLite 核对页面、备案和健康状态，同机隔离实例完成 Chromium 登录、换码及退出。[标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/50073456197) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/50073458551) |
+| 代码与文档 | 格式、vet、文档生成物、竞态、依赖安全公告 |
+| 双数据库 | 空库、迁移、事务失败、并发登录、授权/换码、身份与客户端管理 |
+| OIDC | Discovery/JWKS、正常与异常授权、回调、换码、验签、刷新、撤回、内省、退出 |
+| 实际浏览器 | 登录、再认证、注册、账号中心、TOTP、通行密钥、管理页、跨站授权、静默续接、共享账号边界 |
+| 生产现场 | 公网健康、版本、备案、邮件送达、真实 GitHub/Gitee 授权回调与绑定（启用时）、配置备份 |
+| Linux 与运维 | 部署权限、实例锁冲突、数据库断连、慢盘、结构回退和恢复隔离 |
 
-软件定版记录与某个站点的部署记录分别核对。实际启用上游平台、实体认证器或恢复生产账号要补对应的现场验收记录。
+软件定版记录应注明版本、提交哈希、运行环境、命令与结果。生产部署记录应注明实际镜像/程序、引擎、站点实际开关、备份标识与现场操作结果。合成测试账号与真实生产账号的证据分别注明，禁止将秘密写进记录。
 
-容量复测用 `GINKGOID_TEST_CAPACITY=1 go test -count=1 -v -run '^TestCapacity$' ./src/internal/provider`。SQLite 单写，MySQL 连接池与 Argon2id 并发受限，实际吞吐取决于登录占比、磁盘与连接延迟。早期合成微基准不作为站点容量承诺。
+### 15.3 容量复测方法
 
-## 随程序发布的文档
+仓库提供 provider 容量测试，可分别用 SQLite 和真实 MySQL 运行：
 
-[账号服务协议](docs/GinkgoID-账号服务协议.md) · [个人信息处理规则](docs/GinkgoID-个人信息处理规则.md) · [2.0 开发者接入指南](docs/GinkgoID-开发者接入指南.md) · [变更记录](docs/CHANGELOG.md)
+~~~sh
+GINKGOID_TEST_CAPACITY=1 go test -count=1 -v -run '^TestCapacity$' ./src/internal/provider
+~~~
+
+记录 CPU、RAM、磁盘、数据库类型与版本、MySQL 网络延迟、数据量、并发数、请求分布、有效吞吐、P50/P95/P99、超时与拒绝计数、连接等待和内存峰值。必要时使用回环指标和实际部署流量复测。
+
+认证散列、SQLite 单写连接、MySQL 连接池、64 个请求槽位、入口/领域限流、邮件与外部平台网络都会影响真实吞吐。历史合成微基准（[RC1 容量记录](https://github.com/lushi78778/GinkgoID/blob/v2.0.0-rc.1/docs/beta%E5%AE%B9%E9%87%8F%E4%B8%8E%E9%99%90%E5%88%B6.md)）只能用于对应环境比较，本站容量按实际压测与可用性目标评估。
+
+<a id="faq"></a>
+## 16. FAQ 与故障排查
+
+| 现象 | 定位顺序 |
+| --- | --- |
+| 初次启动不知道从哪开始 | 选择引擎、固定 issuer、空库 `init`、`doctor`、探针、Web 和邮件，再 `bootstrap create`。 |
+| 管理员票据无效 | 核对创建时使用的数据库、有效期、是否已消费。待设置阶段可以停服 `bootstrap reissue`。 |
+| 登录后反复回到登录页面 | 核对实际 HTTPS、Host 与发行方、浏览器 Cookie、认证要求和账号状态。 |
+| 邮件无送达 | 检查 `CORE_JOBS=cleanup-mail`、SMTP 地址、TLS、发件认证以及真实邮箱垃圾邮件，确认限额和投递结果。 |
+| OIDC Discovery/JWKS 不存在 | 检查 Web、OIDC 功能开关及签名材料，验证服务启动日志。 |
+| 回调 400 | 确认登记字符串、必需参数和是否重复、state、nonce 与 S256 verifier。上游 GitHub/Gitee 回调由各自应用核对。 |
+| 授权后每次仍显示同意 | 是否使用 `prompt=consent`、请求 `offline_access`、扩权、客户端或全站修订变更、账号安全版本变化或共享账号新会话。 |
+| 刷新失败 | 客户端归属、授权期限、是否已消费旧令牌、账号/应用处置或用户撤回。 |
+| 密钥轮换后换码失败 | 核对 RP 当前客户端配置，签名轮换后检查新 `kid` 与验签缓存。 |
+| `/readyz` 503 | 查询 OP 实例锁、数据库、写探针、并发槽位和慢盘，维护或过载期间先摘流。 |
+| MySQL 实例锁冲突 | 查是否同时运行旧 OP 或离线写命令，确认锁绑定连接和数据库名。 |
+| 迁移校验和或结构异常 | 保持隔离，用 `migrate plan` 和 `doctor` 核对版本及实际结构，检查完整备份。 |
+| 共享账号无法给另一 RP 登录 | 核对唯一活动客户端白名单、账号策略和绑定应用状态。 |
+| GitHub/Gitee 按钮不存在 | 核对实际生效的私有配置中该平台 ID 与 Secret 均已设置，重建容器，注册入口需开启公开注册。 |
+| 上游已登录但 GinkgoID 报未绑定 | 从注册入口独立验证邮箱建号，或登录已有个人账号后在账户页主动绑定。 |
+| 端点被限流 | 遵循 429 `Retry-After`，区分内置入口桶和业务安全预算。 |
+
+### 16.1 与其他身份服务如何选型
+
+GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网站接入。对于已有其他生态需求，可围绕身份来源、协议种类、账号管理、部署规模和维护成本调查下面项目。
+
+| 项目 | 适合重点评估的需求 |
+| --- | --- |
+| GinkgoID | Go 单进程、SQLite / MySQL 8、统一个人账号、受控网站 OIDC 接入和治理。 |
+| [Keycloak](https://www.keycloak.org/) | 多协议身份管理、LDAP/AD、身份联邦、复杂权限及组织级部署。 |
+| [Dex](https://dexidp.io/docs/) | OIDC 身份联邦、通过连接器接入已有身份源的部署。 |
+| [authentik](https://docs.goauthentik.io/) | 多类应用集成和可定制认证流程、不同身份管理场景。 |
+
+选型应根据各项目当前正式文档、目标版本、安全维护及实测结果作出，表中未进行跨产品性能或完整功能对比。
+
+<a id="roadmap"></a>
+## 17. 路线图
+
+### 17.1 已完成能力与版本里程碑
+
+| 阶段 | 已实现的主要能力 |
+| --- | --- |
+| 2.0 定版 | SQLite / MySQL 8、核心账号认证、OIDC、应用门户、治理、隔离恢复与历史发布验收。 |
+| 2.0.1–2.0.5 | 认证器二维码、RFC 9207 回调、公共页面及备案、站点自有应用、在线同意复用、共享账号、授权修订和跨结构回退。 |
+| 2.0.6–2.1.1 | 上游 GitHub 回调适配、邮箱登录、密码找回、账号与会话体验调整、管理员流程统一、内置入口限流。 |
+| 2.1.2–2.1.4（本地标签） | 上游授权安全响应头、流程一致性、动态码关闭与通行密钥改进、公开协议及开发指南修订。 |
+
+### 17.2 后续维护方向（讨论项）
+
+- 版本、配置、公开文档及自动验收持续对齐；完善实际 GitHub/Gitee、实体通行密钥和各类 RP 的现场验收记录。
+- 持续审视双库 SQL、热点事务、隔离恢复与凭据失效，量化运行容量并记录回归。
+- 依据实际接入需求评估 OIDC 联邦扩展、退出联动、公开客户端和签名算法等协议方向。
+- 根据真实维护需求评估运维自动化、审计可观测性及恢复工具的简化。
+
+当前仓库没有对这些讨论项定义公开交付日期或版本号。项目保持轻量部署目标；多活高可用、跨产品全部协议兼容、承诺 SLA 和固定吞吐等需要独立评估与正式验收。
+
+<a id="documents"></a>
+## 18. 文档索引
+
+根目录 README 是项目总入口，面向开发者、部署人员和维护者。独立的对外规则与 RP 接入指南保留其各自阅读对象。
+
+| 文档 | 阅读目的 |
+| --- | --- |
+| [README.md](README.md) | 目标、工程架构、配置、部署、账号和 OIDC、恢复及测试 |
+| [GinkgoID 开发者接入指南](docs/GinkgoID-开发者接入指南.md) | RP 开发者的字段、授权请求、回调、验签、刷新、内省、退出详细说明 |
+| [GinkgoID 账号服务协议](docs/GinkgoID-账号服务协议.md) | 面向账号用户的服务规则 |
+| [GinkgoID 个人信息处理规则](docs/GinkgoID-个人信息处理规则.md) | 个人信息处理、权利办理与保留说明 |
+| [CHANGELOG](docs/CHANGELOG.md) | 版本间变化及历史验收 |
+| [CONTRIBUTING](CONTRIBUTING.md) | 参与开发、代码规范、测试规则、提交与 PR |
+| [配置模板](.env.example) | 部署参数的公开模板 |
+| [GitHub Actions](.github/workflows) · [test](test) | 自动化检查与可复现验收 |
+
+架构与安全、部署与恢复集中在 README 对应章节。此前 2.0 RC1 的改革方案、发布审计及容量资料仍可在 [RC1 的 docs 历史目录](https://github.com/lushi78778/GinkgoID/tree/v2.0.0-rc.1/docs) 查阅。
+
+站内的 `/terms`、`/privacy`、`/developers` 由 `docs/generated` 内嵌 HTML 提供。程序构建内嵌这些公共文档、静态资源与 SQL 迁移，版本与文件变更保持一致。
+
+<a id="license"></a>
+## 19. License 与致谢
+
+当前仓库尚未包含项目 LICENSE 文件。项目许可与授权条款由维护者另行明确。需要复用或再分发时，请先向维护者确认授权。
+
+### 19.1 主要依赖
+
+| 依赖 | 用途 |
+| --- | --- |
+| [Go](https://go.dev/) 标准库 | HTTP、模板、数据库接口、加密原语及命令行 |
+| [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite) | 纯 Go SQLite |
+| [go-sql-driver/mysql](https://github.com/go-sql-driver/mysql) | MySQL 驱动 |
+| [go-webauthn/webauthn](https://github.com/go-webauthn/webauthn) | WebAuthn 验证 |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | Argon2id 等密码学原语 |
+| [fxamacker/cbor](https://github.com/fxamacker/cbor) | CBOR 编解码 |
+| [godotenv](https://github.com/joho/godotenv) | dotenv 配置解析 |
+| [go-qrcode](https://github.com/skip2/go-qrcode) | 动态验证码二维码生成 |
+| [goldmark](https://github.com/yuin/goldmark) | Markdown 公开文档生成 |
+| [Tailwind CSS](https://tailwindcss.com/) | 前端 CSS 构建 |
+
+准确 Go 依赖及版本见 [go.mod](go.mod) 与 [go.sum](go.sum)，前端构建依赖见 [package.json](package.json)。各依赖的授权条款以各自发布的许可证为准。感谢 Go 及相关开源社区、OIDC/OAuth/WebAuthn 标准参与者和项目贡献者提供的基础实现与规范。
+
+目前 README 未声明商业支持或另行计费的托管产品。线上实例的适用范围以实际站点服务协议和运营披露为准。
+
+<a id="support"></a>
+## 20. 联系与支持
+
+- 项目仓库：[GitHub · lushi78778/GinkgoID](https://github.com/lushi78778/GinkgoID)。
+- 一般 Bug、功能建议与文档纠错通过 [Issue](https://github.com/lushi78778/GinkgoID/issues) 提交，附版本、环境、最小复现、结果与脱敏日志。
+- 较大的设计讨论可通过 [Discussions](https://github.com/lushi78778/GinkgoID/discussions)（仓库启用时）或 Issue 与维护者沟通。
+- 安全漏洞应联系维护者私下处理，优先使用仓库提供的私密报告渠道（启用时）；报告中仅提供必要的安全复现信息，不公开真实凭据或用户资料。
+- 线上实例的账号和个人信息相关请求使用该站点公开的[个人信息处理规则](https://sso.xray.top/privacy)中核实的联系方式。
+- 欢迎按[贡献指南](CONTRIBUTING.md)提交可复现、可评审的改进。支持与服务可用范围以实际项目维护及站点协议为准。

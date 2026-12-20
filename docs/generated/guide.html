@@ -1,4 +1,4 @@
-<p>GinkgoID 是基于 OpenID Connect 的统一身份认证提供方（OP）。本文用 <code>https://id.example.org</code> 代表 OP、<code>https://app.example.org</code> 代表接入网站（RP），实际接入时请替换为真实域名。部署 OP 或初始化管理员请参见<a href="https://github.com/lushi78778/GinkgoID#first-admin">根目录 README</a>；1.x 历史版本请参考<a href="https://github.com/lushi78778/GinkgoID/blob/v1.5.0-alpha.1/docs/GinkgoID-%E5%BC%80%E5%8F%91%E8%80%85%E6%8E%A5%E5%85%A5%E6%8C%87%E5%8D%97.md">旧版接入指南</a>。</p>
+<p>GinkgoID 是基于 OpenID Connect 的统一身份认证提供方（OP）。本文用 <code>https://id.example.org</code> 代表 OP、<code>https://app.example.org</code> 代表接入网站（RP），实际接入时请替换为真实域名。部署 OP 或初始化管理员请参见<a href="https://github.com/lushi78778/GinkgoID#first-admin">根目录 README</a>。</p>
 <p><strong>接入边界与免责说明：</strong> GinkgoID 按现状免费提供标准 OIDC 认证能力，<strong>不向任何 RP 提供可用性、SLA、兼容性或专属技术支持承诺</strong>。RP 运营者须独立承担自身站点内容、本地会话、客户端密钥保管、用户隐私告知及合规义务；如出现异常流量、凭据泄露、资料不实或违规情形，OP 有权随时限流、暂停或撤销 RP 接入而不承担赔偿责任。OP 核心数据默认存储于中国大陆境内，若 RP 部署于境外或经由境外网络接入，RP 应自行评估跨境网络连通性并独立履行相应的跨境合规义务。</p>
 <h2 id="1-">1. 客户端模型与账号标识</h2>
 <ul>

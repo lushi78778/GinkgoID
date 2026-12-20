@@ -1,6 +1,6 @@
 # GinkgoID 开发者接入指南
 
-GinkgoID 是基于 OpenID Connect 的统一身份认证提供方（OP）。本文用 `https://id.example.org` 代表 OP、`https://app.example.org` 代表接入网站（RP），实际接入时请替换为真实域名。部署 OP 或初始化管理员请参见[根目录 README](https://github.com/lushi78778/GinkgoID#first-admin)；1.x 历史版本请参考[旧版接入指南](https://github.com/lushi78778/GinkgoID/blob/v1.5.0-alpha.1/docs/GinkgoID-开发者接入指南.md)。
+GinkgoID 是基于 OpenID Connect 的统一身份认证提供方（OP）。本文用 `https://id.example.org` 代表 OP、`https://app.example.org` 代表接入网站（RP），实际接入时请替换为真实域名。部署 OP 或初始化管理员请参见[根目录 README](https://github.com/lushi78778/GinkgoID#first-admin)。
 
 **接入边界与免责说明：** GinkgoID 按现状免费提供标准 OIDC 认证能力，**不向任何 RP 提供可用性、SLA、兼容性或专属技术支持承诺**。RP 运营者须独立承担自身站点内容、本地会话、客户端密钥保管、用户隐私告知及合规义务；如出现异常流量、凭据泄露、资料不实或违规情形，OP 有权随时限流、暂停或撤销 RP 接入而不承担赔偿责任。OP 核心数据默认存储于中国大陆境内，若 RP 部署于境外或经由境外网络接入，RP 应自行评估跨境网络连通性并独立履行相应的跨境合规义务。
 
