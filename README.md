@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.0.0">2.0 正式版</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.0">v2.2.0</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -80,8 +80,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | 版本信息 | 本次文档草案核对结果 |
 | --- | --- |
 | 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
-| 当前本地最新标签 | `v2.1.4`，见[变更记录](docs/CHANGELOG.md) |
-| 程序内嵌版本 | 本地 `v2.1.4` 标签内的 [version.Release](src/internal/version/version.go) 为 `v2.1.3`；本轮变更列在[未发布记录](docs/CHANGELOG.md)。 |
+| 当前标签 | [v2.2.0](https://github.com/lushi78778/GinkgoID/tree/v2.2.0) |
+| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.0`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
 | 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
 | Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
 
@@ -1074,7 +1074,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
 | `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
-| `v2.1.x` → 当前未发布变更 | 结构仍为 16。升级前备份并运行 `migrate plan` 核对数据库，明确设置数据库驱动，将旧书签和旧 CLI 运维脚本改用当前入口。 |
+| `v2.1.x` → `v2.2.0` | 结构仍为 16。升级前备份并运行 `migrate plan` 核对数据库，明确设置数据库驱动，将旧书签和旧 CLI 运维脚本改用当前入口。 |
 
 具体版本历程见 [CHANGELOG](docs/CHANGELOG.md)。同结构不意味着所有业务行为和凭据语义均可回退，需验证旧版诊断及必要业务路径。
 
@@ -1211,7 +1211,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、退出、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.1.3
+node test/browser/public-browser.cjs https://id.example.org v2.2.0
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
