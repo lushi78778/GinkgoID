@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"testing"
@@ -432,7 +433,13 @@ func TestUpgradeBaselineToIdentity(t *testing.T) {
 		if _, err := st.Exec(ctx, "INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES (1,?,?,1)", id, issuer); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.InsertPending(ctx, [16]byte{1}, "existing", 1); err != nil {
+		if _, err := st.InsertAccount(ctx, [16]byte{1}, "existing", "pending", 1); !errors.Is(err, ErrConstraint) {
+			t.Fatal("建号必须处于写事务中", err)
+		}
+		if err := st.WithTx(ctx, func(tx *Store) error {
+			_, err := tx.InsertAccount(ctx, [16]byte{1}, "existing", "pending", 1)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {

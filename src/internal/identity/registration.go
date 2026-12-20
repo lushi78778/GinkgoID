@@ -9,7 +9,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"io"
 	"math/big"
 	"strings"
-	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -250,134 +248,132 @@ func recordChallengeFailure(ctx context.Context, st *storage.Store, challengeHas
 	})
 }
 
-// ConfirmRegistration 校验注册验证码、用户名与密码，在单事务内创建 active 账号、已验证邮箱、密码与默认策略。
-// 验证码错误、过期、已使用或占位挑战统一返回 ErrInvalidCode，不泄露邮箱占用状态；用户名冲突返回 ErrUsernameTaken。
-func ConfirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher, codeKey []byte, challenge, code, rawUsername, password string, now int64) (User, error) {
-	if len(codeKey) < 32 {
-		return User{}, errors.New("邮箱验证码密钥至少需要 32 字节")
+func verifyAddressCode(ctx context.Context, st *storage.Store, k []byte, handle, code, addressKey string, now int64) ([32]byte, error) {
+	hash := digestKey(handle)
+	_, err := verifyEmailChallenge(ctx, st, k, hash, code, addressKey, now)
+	return hash, err
+}
+
+// 多种邮箱证明共用核销规则，各入口在调用前独立派生用途密钥。
+func verifyEmailChallenge(ctx context.Context, st *storage.Store, k []byte, hash [32]byte, code, addressKey string, now int64) (registrationChallenge, error) {
+	if !validCodeFormat(code) {
+		return registrationChallenge{}, ErrInvalidCode
 	}
+	ch, err := loadRegistrationChallenge(ctx, st, hash)
+	if err != nil {
+		return registrationChallenge{}, err
+	}
+	if ch.consumedAt != nil || ch.expiresAt <= now || ch.failedAttempts >= EmailChallengeMaxFailures || addressKey != ch.addressKey {
+		return registrationChallenge{}, ErrInvalidCode
+	}
+	expected := emailCodeMAC(k, hash, "register", ch.address, code)
+	if !hmac.Equal(expected[:], ch.codeMAC[:]) || ch.placeholder {
+		if err := recordChallengeFailure(ctx, st, hash, now); err != nil {
+			return registrationChallenge{}, err
+		}
+		return registrationChallenge{}, ErrInvalidCode
+	}
+	return ch, nil
+}
+
+func consumeEmailProof(ctx context.Context, tx *storage.Store, hash [32]byte, now int64) error {
+	res, err := tx.Exec(ctx, `UPDATE email_challenges SET consumed_at=? WHERE challenge_hash=? AND purpose='register' AND consumed_at IS NULL AND expires_at>? AND failed_attempts<? AND placeholder=0`, now, hash[:], now, EmailChallengeMaxFailures)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrInvalidCode
+	}
+	return nil
+}
+
+// SignupInput 仅接收用户的本地注册信息，平台身份和协议版本从服务端上下文获得。
+type SignupInput struct {
+	Email, Username                string
+	Password, Code                 string `json:"-"`
+	AcceptedTerms, AcceptedPrivacy bool
+}
+
+func (SignupInput) String() string   { return "<redacted>" }
+func (SignupInput) GoString() string { return "<redacted>" }
+
+// ConfirmWebRegistration 接受站点展示的协议版本，注册和同意记录必须一起提交。
+func ConfirmWebRegistration(ctx context.Context, st *storage.Store, h *Hasher, key []byte, challenge, terms, privacy string, in SignupInput, clock func() int64) (User, error) {
 	if _, ok := decodeToken32(challenge); !ok {
 		return User{}, ErrInvalidCode
 	}
-	return confirmRegistration(ctx, st, hasher, codeKey, digestKey(challenge), "", code, rawUsername, password, func() int64 { return now }, nil)
+	return confirmRegistration(ctx, st, h, key, digestKey(challenge), terms, privacy, in, clock, nil)
 }
 
-// 外部注册复用本地邮箱核销及建号事务。外部身份归属冲突必须回滚整笔建号。
-func confirmRegistration(ctx context.Context, st *storage.Store, hasher *Hasher, codeKey []byte, challengeHash [32]byte, expectedAddress, code, rawUsername, password string, clock func() int64, link func(*storage.Store, int64, int64) error) (User, error) {
-	now := clock()
-	if !validCodeFormat(code) {
-		return User{}, ErrInvalidCode
-	}
-	username, err := model.NormalizeUsername(rawUsername)
-	if err != nil {
-		return User{}, ErrInvalidInput
-	}
-	if err := ValidatePassword(password); err != nil {
-		return User{}, err
-	}
-
-	// 先做廉价预检：不合法、过期、占位或错误验证码都不进入昂贵的密码计算。
-	pre, err := loadRegistrationChallenge(ctx, st, challengeHash)
-	if err != nil {
-		return User{}, err
-	}
-	if (expectedAddress != "" && pre.addressKey != expectedAddress) || pre.consumedAt != nil || pre.expiresAt <= now || pre.failedAttempts >= EmailChallengeMaxFailures {
-		return User{}, ErrInvalidCode
-	}
-	expected := emailCodeMAC(codeKey, challengeHash, "register", pre.address, code)
-	codeMatches := subtle.ConstantTimeCompare(expected[:], pre.codeMAC[:]) == 1
-	if !codeMatches || pre.placeholder {
-		if err := recordChallengeFailure(ctx, st, challengeHash, now); err != nil {
-			return User{}, err
-		}
-		return User{}, ErrInvalidCode
-	}
-
-	encoded, err := hasher.HashContext(ctx, password)
-	if err != nil {
-		return User{}, err
-	}
-	for attempt := 0; attempt < maxSubjectAttempts; attempt++ {
-		subject, err := NewSubject(rand.Reader)
-		if err != nil {
-			return User{}, err
-		}
-		rawSubject, err := DecodeSubject(subject)
-		if err != nil {
-			return User{}, err
-		}
-		bindingID := make([]byte, 16)
-		if _, err := rand.Read(bindingID); err != nil {
-			return User{}, err
-		}
-		var userID int64
-		err = st.WithTx(ctx, func(tx *storage.Store) error {
-			now = clock()
-			if err := consumeEmailProof(ctx, tx, challengeHash, now); err != nil {
-				return err
-			}
-			ins, err := tx.Exec(ctx, `INSERT INTO users(subject, username, username_key, status, created_at) VALUES(?, ?, ?, 'active', ?)`,
-				rawSubject[:], username, username, now)
-			if err != nil {
-				return err
-			}
-			userID, err = ins.LastInsertId()
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO user_emails(user_id, binding_id, address, address_key, verified_at) VALUES(?, ?, ?, ?, ?)`,
-				userID, bindingID, pre.address, pre.addressKey, now); err != nil {
-				if errors.Is(err, storage.ErrConflict) {
-					return ErrEmailTaken
-				}
-				return err
-			}
-			if err := insertPassword(ctx, tx, userID, encoded, now); err != nil {
-				return err
-			}
-			policy := DefaultPolicy()
-			policy.UpdatedAt = now
-			if err := writePolicy(ctx, tx, userID, policy); err != nil {
-				return err
-			}
-			if link != nil {
-				return link(tx, userID, now)
-			}
-			return nil
-		})
-		if err == nil {
-			return User{ID: userID, Subject: subject, Username: username, Status: string(StatusActive)}, nil
-		}
-		if !errors.Is(err, storage.ErrConflict) {
-			return User{}, err
-		}
-		// 唯一冲突：主体冲突重试生成，用户名冲突直接返回。
-		var subjectExists bool
-		if qerr := st.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE subject = ?)`, rawSubject[:]).Scan(&subjectExists); qerr != nil {
-			return User{}, storage.Classify(qerr)
-		}
-		if subjectExists {
-			continue
-		}
-		return User{}, ErrUsernameTaken
-	}
-	return User{}, ErrSubjectCollision
-}
-
-// ConfirmWebRegistration 只接受页面所展示的服务端协议版本，与建号一起提交接受记录。
-func ConfirmWebRegistration(ctx context.Context, st *storage.Store, h *Hasher, key []byte, challenge, terms, privacy string, in SignupInput) (User, error) {
+// 本地和第三方注册都要核对申请地址与两份协议，外部身份只在同一事务追加绑定。
+func confirmRegistration(ctx context.Context, st *storage.Store, h *Hasher, key []byte, hash [32]byte, terms, privacy string, in SignupInput, clock func() int64, link func(*storage.Store, int64, int64) error) (User, error) {
 	if !in.AcceptedTerms || !in.AcceptedPrivacy || terms == "" || privacy == "" || len(key) < 32 {
 		return User{}, ErrInvalidInput
-	}
-	if _, ok := decodeToken32(challenge); !ok {
-		return User{}, ErrInvalidCode
 	}
 	addr, _, err := model.NormalizeEmail(in.Email)
 	if err != nil {
 		return User{}, ErrInvalidInput
 	}
-	return confirmRegistration(ctx, st, h, key, digestKey(challenge), lowerASCII(addr), in.Code, in.Username, in.Password, func() int64 { return time.Now().Unix() }, func(tx *storage.Store, id, now int64) error {
-		_, err := tx.Exec(ctx, "INSERT INTO signup_agreements(user_id,terms_version,privacy_version,accepted_at) VALUES(?,?,?,?)", id, terms, privacy, now)
-		return err
+	username, err := model.NormalizeUsername(in.Username)
+	if err != nil {
+		return User{}, ErrInvalidInput
+	}
+	if err := ValidatePassword(in.Password); err != nil {
+		return User{}, err
+	}
+	// 验证邮箱后才执行昂贵的密码计算，等待写锁后仍需按当前时间条件核销。
+	pre, err := verifyEmailChallenge(ctx, st, key, hash, in.Code, lowerASCII(addr), clock())
+	if err != nil {
+		return User{}, err
+	}
+	encoded, err := h.HashContext(ctx, in.Password)
+	if err != nil {
+		return User{}, err
+	}
+	var binding [16]byte
+	if _, err := rand.Read(binding[:]); err != nil {
+		return User{}, err
+	}
+	var u User
+	err = st.WithTx(ctx, func(tx *storage.Store) error {
+		now := clock()
+		if err := consumeEmailProof(ctx, tx, hash, now); err != nil {
+			return err
+		}
+		var err error
+		u, err = insertAccount(ctx, tx, nil, username, StatusActive, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO user_emails(user_id,binding_id,address,address_key,verified_at) VALUES(?,?,?,?,?)`, u.ID, binding[:], pre.address, pre.addressKey, now)
+		if errors.Is(err, storage.ErrConflict) {
+			return ErrEmailTaken
+		}
+		if err != nil {
+			return err
+		}
+		if err := insertPassword(ctx, tx, u.ID, encoded, now); err != nil {
+			return err
+		}
+		policy := DefaultPolicy()
+		policy.UpdatedAt = now
+		if err := writePolicy(ctx, tx, u.ID, policy); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO signup_agreements(user_id,terms_version,privacy_version,accepted_at) VALUES(?,?,?,?)", u.ID, terms, privacy, now); err != nil {
+			return err
+		}
+		if link != nil {
+			return link(tx, u.ID, now)
+		}
+		return nil
 	})
+	if err != nil {
+		return User{}, err
+	}
+	return u, nil
 }

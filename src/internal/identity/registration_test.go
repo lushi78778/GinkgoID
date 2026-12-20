@@ -58,19 +58,19 @@ func TestRegistrationFlow(t *testing.T) {
 		}
 
 		// 错码计数提交后返回错误。
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, wrongCode(req.Code), "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req.Challenge, wrongCode(req.Code), "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("错误验证码应返回 ErrInvalidCode，实际 %v", err)
 		}
 		if n := challengeFailures(t, st, req.Challenge); n != 1 {
 			t.Fatalf("错码应累计失败次数，实际 %d", n)
 		}
 		for i := 0; i < EmailChallengeMaxFailures-1; i++ {
-			if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, wrongCode(req.Code), "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
+			if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req.Challenge, wrongCode(req.Code), "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
 				t.Fatalf("第 %d 次错码应返回 ErrInvalidCode，实际 %v", i+2, err)
 			}
 		}
 		// 达到上限后即使提交正确验证码也不可核销。
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req.Challenge, req.Code, "alice", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("失败次数耗尽后正确码也不可核销，实际 %v", err)
 		}
 
@@ -79,7 +79,7 @@ func TestRegistrationFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		user, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req2.Challenge, req2.Code, "Alice", "user-password-123", now)
+		user, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req2.Challenge, req2.Code, "Alice", "user-password-123", now)
 		if err != nil {
 			t.Fatalf("确认注册失败: %v", err)
 		}
@@ -107,7 +107,7 @@ func TestRegistrationFlow(t *testing.T) {
 			t.Fatalf("邮箱规范化不符: address=%q key=%q", address, addressKey)
 		}
 		// 同一挑战重放失败。
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req2.Challenge, req2.Code, "alice2", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req2.Challenge, req2.Code, "alice2", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("已消费挑战重放应失败，实际 %v", err)
 		}
 		// 过期挑战不可核销。
@@ -115,7 +115,7 @@ func TestRegistrationFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req3.Challenge, req3.Code, "alice3", "user-password-123", now+EmailChallengeTTL+1); !errors.Is(err, ErrInvalidCode) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req3.Challenge, req3.Code, "alice3", "user-password-123", now+EmailChallengeTTL+1); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("过期挑战应失败，实际 %v", err)
 		}
 	})
@@ -138,7 +138,7 @@ func TestRegistrationOccupiedAddressSameSemantics(t *testing.T) {
 			t.Fatalf("占用地址应得到占位挑战: %+v", req)
 		}
 		// 占位挑战即使提交返回的验证码也不可核销，错误统一为 ErrInvalidCode，不泄露占用状态。
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, "alice2", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "alice@example.org", req.Challenge, req.Code, "alice2", "user-password-123", now); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("占位挑战应返回 ErrInvalidCode，实际 %v", err)
 		}
 		var users, emails int
@@ -167,10 +167,10 @@ func TestRegistrationUsernameTakenKeepsChallenge(t *testing.T) {
 			t.Fatal(err)
 		}
 		// 用户名冲突返回 ErrUsernameTaken，且挑战回滚为未消费，可更换用户名后重试。
-		if _, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, "alice", "user-password-123", now); !errors.Is(err, ErrUsernameTaken) {
+		if _, err := confirmTestSignup(ctx, st, hasher, "bob@example.org", req.Challenge, req.Code, "alice", "user-password-123", now); !errors.Is(err, ErrUsernameTaken) {
 			t.Fatalf("重复用户名应返回 ErrUsernameTaken，实际 %v", err)
 		}
-		user, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, "bob", "user-password-123", now)
+		user, err := confirmTestSignup(ctx, st, hasher, "bob@example.org", req.Challenge, req.Code, "bob", "user-password-123", now)
 		if err != nil || user.Username != "bob" {
 			t.Fatalf("更换用户名后应成功: %+v err=%v", user, err)
 		}
@@ -266,7 +266,7 @@ func TestRegistrationConcurrentConfirm(t *testing.T) {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
-				_, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, "racer"+string(rune('a'+idx)), "user-password-123", now)
+				_, err := confirmTestSignup(ctx, st, hasher, "race@example.org", req.Challenge, req.Code, "racer"+string(rune('a'+idx)), "user-password-123", now)
 				if err == nil {
 					success.Add(1)
 					return
@@ -310,7 +310,7 @@ func TestRegistrationConcurrentEmailConflict(t *testing.T) {
 			wg.Add(1)
 			go func(idx int, r RegistrationEmail) {
 				defer wg.Done()
-				_, results[idx] = ConfirmRegistration(ctx, st, hasher, testCodeKey(), r.Challenge, r.Code, "user"+string(rune('a'+idx)), "user-password-123", now)
+				_, results[idx] = confirmTestSignup(ctx, st, hasher, "shared@example.org", r.Challenge, r.Code, "user"+string(rune('a'+idx)), "user-password-123", now)
 			}(i, req)
 		}
 		wg.Wait()
@@ -324,6 +324,50 @@ func TestRegistrationConcurrentEmailConflict(t *testing.T) {
 		}
 		if successes != 1 {
 			t.Fatalf("同一邮箱并发注册应恰好成功一次，实际 %d（%v）", successes, results)
+		}
+	})
+}
+
+// 测试只固定站点协议版本和时钟，邮箱、协议校验及落库均经过网页注册入口。
+func confirmTestSignup(ctx context.Context, st *storage.Store, h *Hasher, email, challenge, code, name, password string, now int64) (User, error) {
+	in := SignupInput{Email: email, Username: name, Password: password, Code: code, AcceptedTerms: true, AcceptedPrivacy: true}
+	return ConfirmWebRegistration(ctx, st, h, testCodeKey(), challenge, "terms-v1", "privacy-v1", in, atUnix(now))
+}
+
+func TestSignupConsentAndChallenge(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, driver storage.Driver) {
+		ctx, st, h, now := t.Context(), newTestStore(t, driver), testHasher(t), fixedNow().Unix()
+		const email = "signup@example.org"
+		msg, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), email, "source", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		submit := func(addr string, terms, privacy bool, clock func() int64) error {
+			in := SignupInput{Username: "newuser", Email: addr, Password: "user-password-123", Code: msg.Code, AcceptedTerms: terms, AcceptedPrivacy: privacy}
+			_, err := ConfirmWebRegistration(ctx, st, h, testCodeKey(), msg.Challenge, "T1", "P1", in, clock)
+			return err
+		}
+		for _, accepted := range [][2]bool{{true, false}, {false, true}} {
+			if err := submit(email, accepted[0], accepted[1], atUnix(now)); !errors.Is(err, ErrInvalidInput) {
+				t.Fatal("未接受全部协议", err)
+			}
+		}
+		if err := submit("other@example.org", true, true, atUnix(now)); !errors.Is(err, ErrInvalidCode) {
+			t.Fatal("邮箱与验证码不匹配", err)
+		}
+		if err := submit(email, true, true, advancingClock(now, msg.ExpiresAt)); !errors.Is(err, ErrInvalidCode) {
+			t.Fatal("写锁等待期间过期", err)
+		}
+		var users, agreements int
+		if err := st.QueryRow(ctx, "SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM signup_agreements)").Scan(&users, &agreements); err != nil || users != 0 || agreements != 0 {
+			t.Fatal(users, agreements, err)
+		}
+		if err := submit(email, true, true, atUnix(now)); err != nil {
+			t.Fatal(err)
+		}
+		var terms, privacy string
+		if err := st.QueryRow(ctx, "SELECT terms_version,privacy_version FROM signup_agreements a JOIN users u ON a.user_id=u.id WHERE u.username_key='newuser'").Scan(&terms, &privacy); err != nil || terms != "T1" || privacy != "P1" {
+			t.Fatal(terms, privacy, err)
 		}
 	})
 }

@@ -60,49 +60,11 @@ func RequestSetupEmail(ctx context.Context, st *storage.Store, key []byte, token
 }
 
 func (p SetupProof) verify(ctx context.Context, st *storage.Store, token, addressKey string, now int64) ([32]byte, error) {
-	hash := sha256.Sum256([]byte(p.Challenge))
 	k, err := setupKey(p.Key, token)
 	if err != nil {
-		return hash, err
+		return [32]byte{}, err
 	}
 	return verifyAddressCode(ctx, st, k, p.Challenge, p.Code, addressKey, now)
-}
-
-func verifyAddressCode(ctx context.Context, st *storage.Store, k []byte, handle, code, addressKey string, now int64) ([32]byte, error) {
-	hash := digestKey(handle)
-	if !validCodeFormat(code) {
-		return hash, ErrInvalidCode
-	}
-	ch, err := loadRegistrationChallenge(ctx, st, hash)
-	if err != nil {
-		return hash, err
-	}
-	if ch.consumedAt != nil || ch.expiresAt <= now || ch.failedAttempts >= EmailChallengeMaxFailures || addressKey != ch.addressKey {
-		return hash, ErrInvalidCode
-	}
-	expected := emailCodeMAC(k, hash, "register", ch.address, code)
-	if !hmac.Equal(expected[:], ch.codeMAC[:]) || ch.placeholder {
-		if err := recordChallengeFailure(ctx, st, hash, now); err != nil {
-			return hash, err
-		}
-		return hash, ErrInvalidCode
-	}
-	return hash, nil
-}
-
-func consumeEmailProof(ctx context.Context, tx *storage.Store, hash [32]byte, now int64) error {
-	res, err := tx.Exec(ctx, `UPDATE email_challenges SET consumed_at=? WHERE challenge_hash=? AND purpose='register' AND consumed_at IS NULL AND expires_at>? AND failed_attempts<? AND placeholder=0`, now, hash[:], now, EmailChallengeMaxFailures)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrInvalidCode
-	}
-	return nil
 }
 
 // ReissueBootstrap 仅供本地运维补发待设置管理员票据。禁止替换已激活管理员的身份。

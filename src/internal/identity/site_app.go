@@ -3,7 +3,6 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"slices"
 	"time"
@@ -102,10 +101,6 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 	if err != nil {
 		return "", err
 	}
-	var subject [16]byte
-	if _, err := rand.Read(subject[:]); err != nil {
-		return "", err
-	}
 	secret := NewBrowserToken()
 	digest := digestKey(secret)
 	err = st.WithTx(ctx, func(tx *storage.Store) error {
@@ -131,14 +126,11 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 		if err = requireOne(res.RowsAffected()); err != nil {
 			return err
 		}
-		ins, err := tx.Exec(ctx, "INSERT INTO users(subject,username,username_key,status,created_at) VALUES(?,?,?,'active',?)", subject[:], name, name, now)
+		u, err := insertAccount(ctx, tx, nil, name, StatusActive, now)
 		if err != nil {
 			return err
 		}
-		id, err := ins.LastInsertId()
-		if err != nil {
-			return err
-		}
+		id := u.ID
 		if err := insertPassword(ctx, tx, id, encoded, now); err != nil {
 			return err
 		}
@@ -151,7 +143,7 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 		if err := auditManagement(ctx, tx, actor, a.ID, "site_approve", reason, now); err != nil {
 			return err
 		}
-		return auditManagement(ctx, tx, actor, base64.RawURLEncoding.EncodeToString(subject[:]), "site_shared", "本地创建仅允许指定应用的共享演示账号", now)
+		return auditManagement(ctx, tx, actor, u.Subject, "site_shared", "本地创建仅允许指定应用的共享演示账号", now)
 	})
 	if err != nil {
 		return "", err

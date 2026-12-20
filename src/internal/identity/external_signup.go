@@ -118,16 +118,6 @@ func (s *ExternalSignup) SendCode(ctx context.Context, browser, handle, email, s
 	return requireOne(res.RowsAffected())
 }
 
-// SignupInput 仅接收用户的本地注册信息，平台身份和协议版本从服务端上下文获得。
-type SignupInput struct {
-	Email, Username                string
-	Password, Code                 string `json:"-"`
-	AcceptedTerms, AcceptedPrivacy bool
-}
-
-func (SignupInput) String() string   { return "<redacted>" }
-func (SignupInput) GoString() string { return "<redacted>" }
-
 // Confirm 同一事务核销邮箱和父流程，创建本地账号、平台绑定和协议记录。
 func (s *ExternalSignup) Confirm(ctx context.Context, browser, handle string, in SignupInput) (User, error) {
 	if !in.AcceptedTerms || !in.AcceptedPrivacy {
@@ -140,13 +130,9 @@ func (s *ExternalSignup) Confirm(ctx context.Context, browser, handle string, in
 	if len(f.email) != 32 {
 		return User{}, ErrInvalidCode
 	}
-	addr, _, err := model.NormalizeEmail(in.Email)
-	if err != nil {
-		return User{}, ErrInvalidInput
-	}
 	e := s.provider
 	hash := [32]byte(f.email)
-	return confirmRegistration(ctx, e.st, e.hasher, s.emailKey(f), hash, lowerASCII(addr), in.Code, in.Username, in.Password, e.now, func(tx *storage.Store, id, now int64) error {
+	return confirmRegistration(ctx, e.st, e.hasher, s.emailKey(f), hash, s.terms, s.privacy, in, e.now, func(tx *storage.Store, id, now int64) error {
 		res, err := tx.Exec(ctx, `DELETE FROM external_flows WHERE scope_hash=? AND handle_hash=? AND stage='signup'
  AND email_hash=? AND upstream_id=? AND expires_at>?`, f.scope[:], f.handle[:], hash[:], f.upstream, now)
 		if err != nil {
@@ -159,10 +145,6 @@ func (s *ExternalSignup) Confirm(ctx context.Context, browser, handle string, in
 		if errors.Is(err, storage.ErrConflict) {
 			return ErrForbidden
 		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO signup_agreements(user_id,terms_version,privacy_version,accepted_at) VALUES(?,?,?,?)`, id, s.terms, s.privacy, now)
 		return err
 	})
 }

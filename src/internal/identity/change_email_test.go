@@ -62,7 +62,7 @@ func TestEmailChangeRace(t *testing.T) {
 		}
 		go func() {
 			<-start
-			_, err := ConfirmRegistration(ctx, st, h, testCodeKey(), reg.Challenge, reg.Code, "thirduser", pw, now)
+			_, err := confirmTestSignup(ctx, st, h, target, reg.Challenge, reg.Code, "thirduser", pw, now)
 			done <- err
 		}()
 		close(start)

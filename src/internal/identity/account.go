@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"io"
 	"strconv"
 
@@ -221,13 +220,6 @@ func BootstrapAdmin(ctx context.Context, st *storage.Store, r io.Reader, rawUser
 	if r == nil {
 		r = rand.Reader
 	}
-	var admins int
-	if err := st.QueryRow(ctx, `SELECT COUNT(*) FROM user_roles WHERE role = 'admin'`).Scan(&admins); err != nil {
-		return "", 0, storage.Classify(err)
-	}
-	if admins > 0 {
-		return "", 0, ErrAdminExists
-	}
 	rawToken := make([]byte, 32)
 	if _, err := io.ReadFull(r, rawToken); err != nil {
 		return "", 0, err
@@ -236,62 +228,37 @@ func BootstrapAdmin(ctx context.Context, st *storage.Store, r io.Reader, rawUser
 	tokenHash := sha256.Sum256([]byte(token))
 	expiresAt = now + BootstrapTokenTTL
 
-	for attempt := 0; attempt < maxSubjectAttempts; attempt++ {
-		subject, err := NewSubject(r)
-		if err != nil {
-			return "", 0, err
-		}
-		raw, err := DecodeSubject(subject)
-		if err != nil {
-			return "", 0, err
-		}
-		err = st.WithTx(ctx, func(tx *storage.Store) error {
-			if err := tx.LockAdministration(ctx); err != nil {
-				return err
-			}
-			// 在管理状态行的锁内复核，不能仅依赖普通 COUNT 查询。
-			var count int
-			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_roles WHERE role = 'admin'`).Scan(&count); err != nil {
-				return storage.Classify(err)
-			}
-			if count > 0 {
-				return ErrAdminExists
-			}
-			res, err := tx.Exec(ctx, `INSERT INTO users(subject, username, username_key, status, created_at) VALUES(?, ?, ?, 'pending', ?)`,
-				raw[:], username, username, now)
-			if err != nil {
-				return err
-			}
-			userID, err := res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, NULL)`, userID, now); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO account_policies(user_id, require_mfa, updated_at) VALUES(?, 0, ?)`, userID, now); err != nil {
-				return err
-			}
-			_, err = tx.Exec(ctx, `INSERT INTO bootstrap_tokens(token_hash, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)`,
-				tokenHash[:], userID, now, expiresAt)
+	err = st.WithTx(ctx, func(tx *storage.Store) error {
+		if err := tx.LockAdministration(ctx); err != nil {
 			return err
-		})
-		if err == nil {
-			return token, expiresAt, nil
 		}
-		if !errors.Is(err, storage.ErrConflict) {
-			return "", 0, err
+		// 只在管理锁内检查管理员是否存在，待设置的角色同样阻止重复引导。
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles WHERE role='admin')`).Scan(&exists); err != nil {
+			return storage.Classify(err)
 		}
-		var subjectExists bool
-		if qerr := st.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE subject = ?)`, raw[:]).Scan(&subjectExists); qerr != nil {
-			return "", 0, storage.Classify(qerr)
+		if exists {
+			return ErrAdminExists
 		}
-		if subjectExists {
-			continue
+		u, err := insertAccount(ctx, tx, r, username, StatusPending, now)
+		if err != nil {
+			return err
 		}
-		return "", 0, ErrUsernameTaken
+		userID := u.ID
+		if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, NULL)`, userID, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO account_policies(user_id, require_mfa, updated_at) VALUES(?, 0, ?)`, userID, now); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO bootstrap_tokens(token_hash, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)`,
+			tokenHash[:], userID, now, expiresAt)
+		return err
+	})
+	if err != nil {
+		return "", 0, err
 	}
-	return "", 0, ErrSubjectCollision
+	return token, expiresAt, nil
 }
 
 func decodeToken32(raw string) ([32]byte, bool) {

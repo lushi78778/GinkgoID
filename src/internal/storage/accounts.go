@@ -2,9 +2,12 @@ package storage
 
 import "context"
 
-// InsertPending 原子写入待设置主体，唯一键区分重名与随机标识冲突。
-func (s *Store) InsertPending(ctx context.Context, subject [16]byte, username string, now int64) (int64, error) {
-	res, err := s.Exec(ctx, "INSERT INTO users(subject,username,username_key,status,created_at) VALUES(?,?,?,'pending',?)", subject[:], username, username, now)
+// InsertAccount 写入账号基础行，角色、策略和凭据由调用方在同一事务内写入。
+func (s *Store) InsertAccount(ctx context.Context, subject [16]byte, username, status string, now int64) (int64, error) {
+	if s.tx == nil || s.readOnly || status != "pending" && status != "active" {
+		return 0, ErrConstraint
+	}
+	res, err := s.Exec(ctx, "INSERT INTO users(subject,username,username_key,status,created_at) VALUES(?,?,?,?,?)", subject[:], username, username, status, now)
 	if err != nil {
 		return 0, err
 	}

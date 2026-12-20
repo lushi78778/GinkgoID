@@ -34,7 +34,7 @@ func registerUser(t *testing.T, st *storage.Store, hasher *Hasher, username, ema
 	if err != nil {
 		t.Fatalf("请求注册验证码失败: %v", err)
 	}
-	user, err := ConfirmRegistration(ctx, st, hasher, testCodeKey(), req.Challenge, req.Code, username, "user-password-123", now)
+	user, err := confirmTestSignup(ctx, st, hasher, email, req.Challenge, req.Code, username, "user-password-123", now)
 	if err != nil {
 		t.Fatalf("确认注册失败: %v", err)
 	}
@@ -319,8 +319,13 @@ func TestPasswordChangeAndSecurityVersion(t *testing.T) {
 		if err := change("new-password-456", "another-password-789"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
-		pending, err := CreateUser(ctx, st, nil, "bob", now)
-		if err != nil {
+		// 构造尚未设置凭据的待激活行，验证管理操作不能跳过设置。
+		var pending User
+		if err := st.WithTx(ctx, func(tx *storage.Store) error {
+			var err error
+			pending, err = insertAccount(ctx, tx, nil, "bob", StatusPending, now)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := actor.ManageUser(ctx, st, pending.Subject, securityVersion(t, st, pending.ID), "disable", "测试停用", ""); !errors.Is(err, ErrInvalidState) {

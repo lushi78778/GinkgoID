@@ -732,7 +732,7 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			return nil
 		}
 		p.Screen = "confirm"
-		_, err := identity.ConfirmWebRegistration(ctx, a.st, a.h, key, read(r, signupCookie), a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion, identity.SignupInput{Email: p.Email, Username: f("username"), Password: f("password"), Code: f("code"), AcceptedTerms: f("terms") == "on", AcceptedPrivacy: f("privacy") == "on"})
+		_, err := identity.ConfirmWebRegistration(ctx, a.st, a.h, key, read(r, signupCookie), a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion, identity.SignupInput{Email: p.Email, Username: f("username"), Password: f("password"), Code: f("code"), AcceptedTerms: f("terms") == "on", AcceptedPrivacy: f("privacy") == "on"}, currentUnix)
 		if err != nil {
 			return err
 		}
