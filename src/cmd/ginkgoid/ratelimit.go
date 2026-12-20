@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/authweb"
 	"github.com/lushi78778/GinkgoID/src/internal/config"
 )
 
@@ -84,8 +85,7 @@ func classifyIngress(method, path string) (ingressClass, float64, float64) {
 	if strings.HasPrefix(path, "/static/") {
 		return classStatic, 30, 90
 	}
-	switch path {
-	case "/token", "/userinfo", "/introspect", "/revoke", "/jwks.json", "/.well-known/openid-configuration":
+	if authweb.IsMachinePath(path) {
 		return classMachine, 30, 60
 	}
 	if method == http.MethodGet || method == http.MethodHead {
@@ -150,9 +150,7 @@ func (l *ingressLimiter) allow(method, path, principal string, now time.Time) bo
 func prefersJSON429(r *http.Request) bool {
 	path := r.URL.Path
 	switch {
-	case path == "/.well-known/openid-configuration",
-		path == "/jwks.json",
-		path == "/token", path == "/userinfo", path == "/revoke", path == "/introspect",
+	case authweb.IsMachinePath(path),
 		path == "/passkey" || strings.HasPrefix(path, "/passkey/"),
 		strings.HasPrefix(path, "/admin/api/"):
 		return true

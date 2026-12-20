@@ -86,3 +86,46 @@ func TestBootstrapSubjectCollisionRetries(t *testing.T) {
 		}
 	})
 }
+
+func testSite(t *testing.T, st *storage.Store) Site {
+	t.Helper()
+	site, err := LoadSite(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return site
+}
+
+// 非默认端口属于浏览器来源和回调地址，但不能进入 WebAuthn 的 RP ID。
+func TestAuthenticationSite(t *testing.T) {
+	const origin = "https://id.example.org:8443"
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		st := storagetest.Open(t, d)
+		if err := storage.Init(t.Context(), st, origin, fixedNow()); err != nil {
+			t.Fatal(err)
+		}
+		site := testSite(t, st)
+		keys, err := site.NewPasskeys()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := keys.rp.Config
+		if site.Host() != "id.example.org:8443" || site.Origin() != origin || cfg.RPID != "id.example.org" || len(cfg.RPOrigins) != 1 || cfg.RPOrigins[0] != origin {
+			t.Fatal("通行密钥与实例来源不一致")
+		}
+		h := testHasher(t)
+		for _, name := range []string{"github", "gitee"} {
+			e, err := site.NewExternal(h, name, "client", "secret")
+			if err != nil || e.callback != origin+"/auth/"+name+"/callback" {
+				t.Errorf("%s 回调与实例来源不一致", name)
+			}
+		}
+		// 模拟站点元数据损坏。重新装配必须失败，不能改用传入请求的 Host。
+		if _, err := st.Exec(t.Context(), "UPDATE instance_meta SET issuer=? WHERE id=1", origin+"/path"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadSite(t.Context(), st); err == nil {
+			t.Fatal("接受了包含路径的站点地址")
+		}
+	})
+}

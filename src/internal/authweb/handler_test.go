@@ -25,11 +25,6 @@ import (
 
 func testApp(t *testing.T, driver storage.Driver, origin string, send func(context.Context, mailer.Message) error) http.Handler {
 	t.Helper()
-	st := storagetest.Open(t, driver)
-	ctx := context.Background()
-	if err := storage.Init(ctx, st, origin, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	cfg, err := config.CoreBrowserConfig(func(name string) (string, bool) {
 		if name == "GINKGOID_ALLOW_REGISTRATION" {
 			return "true", true
@@ -37,6 +32,16 @@ func testApp(t *testing.T, driver storage.Driver, origin string, send func(conte
 		return "", false
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	return configuredApp(t, driver, origin, cfg, send)
+}
+
+func configuredApp(t *testing.T, driver storage.Driver, origin string, cfg config.Config, send identity.SendMail) http.Handler {
+	t.Helper()
+	st := storagetest.Open(t, driver)
+	ctx := context.Background()
+	if err := storage.Init(ctx, st, origin, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	h, err := New(ctx, st, cfg, bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32), send)
@@ -387,12 +392,11 @@ func TestExternalBrowser(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		const origin = "https://id.example.org"
 		var code string
-		app := testApp(t, d, origin, func(_ context.Context, msg mailer.Message) error {
+		send := func(_ context.Context, msg mailer.Message) error {
 			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
 			return nil
-		})
-		a := app.(*handler)
-		env := map[string]string{"GINKGOID_GITHUB_CLIENT_ID": "demo"}
+		}
+		env := map[string]string{"GINKGOID_GITHUB_CLIENT_ID": "demo", "GINKGOID_ALLOW_REGISTRATION": "true"}
 		lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
 		if _, err := config.CoreBrowserConfig(lookup); err == nil {
 			t.Fatal("接受了不完整的应用凭据")
@@ -402,10 +406,7 @@ func TestExternalBrowser(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.cfg.External = cfg.External
-		if err := a.initProviders(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		app := configuredApp(t, d, origin, cfg, send)
 		_, get, post, _ := browserRequests(t, app, origin)
 		authorize := func(mode, html string) string {
 			t.Helper()

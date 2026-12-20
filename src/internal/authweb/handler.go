@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -99,15 +98,11 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 		return nil, errors.New("请配置独立密钥和注册邮件通道")
 	}
 	a := &handler{limits: new(protocolLimits), lookupTXT: net.DefaultResolver.LookupTXT, st: st, cfg: cfg, key: append([]byte(nil), emailKey...), send: send}
-	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&a.origin); err != nil {
+	site, err := identity.LoadSite(ctx, st)
+	if err != nil {
 		return nil, err
 	}
-	if err := config.ValidateIssuer(a.origin); err != nil {
-		return nil, err
-	}
-	u, _ := url.Parse(a.origin)
-	a.host = u.Host
-	var err error
+	a.origin, a.host = site.Origin(), site.Host()
 	if len(cfg.SigningKeyPEM) > 0 {
 		a.signing, err = oidc.NewKeySet(cfg.SigningKeyPEM, cfg.JWKSExtraPEMs)
 		if err != nil {
@@ -117,13 +112,13 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if a.m, err = identity.NewMFA(mfaKey); err != nil {
 		return nil, err
 	}
-	if a.keys, err = identity.NewPasskeys(ctx, st); err != nil {
+	if a.keys, err = site.NewPasskeys(); err != nil {
 		return nil, err
 	}
 	if a.h, err = identity.NewHasher(identity.DefaultPasswordParams, 2, nil); err != nil {
 		return nil, err
 	}
-	if err = a.initProviders(ctx); err != nil {
+	if err = a.initProviders(site); err != nil {
 		return nil, err
 	}
 	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html", "templates/core_public.html"); err != nil {
@@ -172,27 +167,27 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
 	callback := r.Method == "GET" && (r.URL.Path == "/auth/github/callback" || r.URL.Path == "/auth/gitee/callback")
-	opQuery := false
-	if a.signing != nil && r.Host == a.host && r.URL.RawPath == "" {
-		switch r.URL.Path {
-		case "/token", "/userinfo", "/introspect", "/revoke", "/jwks.json", "/.well-known/openid-configuration":
-			a.machine(w, r)
-			return
-		case "/authorize", "/end-session":
-			opQuery = r.Method == "GET"
-		}
-	}
-	if opQuery {
-		hdr.Set("Referrer-Policy", "strict-origin")
-	}
+	path := r.URL.Path
 	if callback {
 		hdr.Set("Referrer-Policy", "no-referrer")
 	}
-	if r.Host != a.host || (!callback && !opQuery && r.URL.RawQuery != "") || r.URL.RawPath != "" {
-		http.Error(w, "请求地址无效", 400)
+	if r.Host != a.host || r.URL.RawPath != "" {
+		http.Error(w, "请求地址无效", http.StatusBadRequest)
 		return
 	}
-	path := r.URL.Path
+	// 机器端点自行校验参数并返回协议错误，不能创建浏览器 Cookie 或要求表单 CSRF。
+	if a.signing != nil && IsMachinePath(path) {
+		a.machine(w, r)
+		return
+	}
+	opQuery := a.signing != nil && r.Method == http.MethodGet && (path == "/authorize" || path == "/end-session")
+	if opQuery {
+		hdr.Set("Referrer-Policy", "strict-origin")
+	}
+	if !callback && !opQuery && r.URL.RawQuery != "" {
+		http.Error(w, "请求地址无效", http.StatusBadRequest)
+		return
+	}
 	if r.Method == "GET" && (path == "/static/core.css" || path == "/static/core.js" || path == "/static/app.css" || path == "/static/logo.png" || path == "/static/passkeys.js" || path == "/static/core_portal.js" || path == "/static/core_portal.css") {
 		http.ServeFileFS(w, r, web.FS, path[1:])
 		return

@@ -1,7 +1,6 @@
 package authweb
 
 import (
-	"context"
 	"crypto/hmac"
 	"encoding/base64"
 	"net/http"
@@ -23,10 +22,10 @@ type upstreamProvider struct {
 	signup *identity.ExternalSignup
 }
 
-func (a *handler) initProviders(ctx context.Context) error {
+func (a *handler) initProviders(site identity.Site) error {
 	a.providers = make(map[string]upstreamProvider)
 	for name, c := range a.cfg.External {
-		client, err := identity.NewExternal(ctx, a.st, a.h, name, c.ID, c.Secret)
+		client, err := site.NewExternal(a.h, name, c.ID, c.Secret)
 		if err != nil {
 			return err
 		}

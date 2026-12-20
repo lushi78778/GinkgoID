@@ -1,6 +1,7 @@
 package architecture
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -47,9 +48,17 @@ func TestLayerImports(t *testing.T) {
 			t.Errorf("请为新包 %s 声明依赖边界", layer)
 			return nil
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		files := token.NewFileSet()
+		mode := parser.ImportsOnly
+		if layer == "authweb" {
+			mode = 0
+		}
+		file, err := parser.ParseFile(files, path, nil, mode)
 		if err != nil {
 			return err
+		}
+		if layer == "authweb" {
+			checkWebCalls(t, files, file)
 		}
 		for _, spec := range file.Imports {
 			name, err := strconv.Unquote(spec.Path.Value)
@@ -79,4 +88,25 @@ func TestLayerImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// checkWebCalls 补充 import 无法发现的直接数据库操作。检查调用形式，不扫描
+// 字符串和注释。URL.Query() 不带参数，不能把正常的协议参数解析当成数据库查询。
+func checkWebCalls(t *testing.T, files *token.FileSet, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "QueryRow", "Query", "Exec", "WithTx", "WithReadTx", "RetryTx":
+			t.Errorf("%s：HTTP 层不应直接调用 %s，请使用领域入口", files.Position(sel.Pos()), sel.Sel.Name)
+		}
+		return true
+	})
 }

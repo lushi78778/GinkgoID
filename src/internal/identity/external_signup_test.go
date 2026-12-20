@@ -19,7 +19,7 @@ func TestExternalSignup(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := context.Background()
 		st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
-		e, err := NewExternal(ctx, st, h, "github", "client", "secret")
+		e, err := testSite(t, st).NewExternal(h, "github", "client", "secret")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,6 +18,18 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/config"
 )
 
+// InstanceIssuer 返回初始化时登记的 HTTPS 来源。装配认证服务只接受已校验的实例记录。
+func (s *Store) InstanceIssuer(ctx context.Context) (string, error) {
+	meta, err := readInstanceMeta(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	if err := config.ValidateIssuer(meta.issuer); err != nil {
+		return "", err
+	}
+	return meta.issuer, nil
+}
+
 // Driver 表示部署选择的数据库引擎。
 type Driver string
 

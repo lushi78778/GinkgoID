@@ -13,6 +13,21 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/provider"
 )
 
+// IsMetadataPath 只包含公开发现文档和验签公钥。仅这两个协议端点可在不查库时响应。
+func IsMetadataPath(path string) bool {
+	return path == "/jwks.json" || path == "/.well-known/openid-configuration"
+}
+
+// IsMachinePath 供 HTTP 分派、入口限流和 429 响应共用。实际开放仍要求启用 OIDC。
+// 路径必须完整匹配，授权和退出确认始终遵守浏览器请求规则。
+func IsMachinePath(path string) bool {
+	switch path {
+	case "/token", "/userinfo", "/introspect", "/revoke":
+		return true
+	}
+	return IsMetadataPath(path)
+}
+
 func respond(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -48,7 +63,7 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		protocolError(w, 400, "invalid_request")
 		return
 	}
-	if path == "/jwks.json" || path == "/.well-known/openid-configuration" {
+	if IsMetadataPath(path) {
 		if r.Method != "GET" {
 			protocolError(w, 405, "invalid_request")
 			return

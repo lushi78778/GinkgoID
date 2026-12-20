@@ -27,7 +27,7 @@ func TestExternalIdentity(t *testing.T) {
 				ctx := context.Background()
 				st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
 				u := registerUser(t, st, h, "visitor", "visitor@example.org", "source", now)
-				e, err := NewExternal(ctx, st, h, name, "client", "secret")
+				e, err := testSite(t, st).NewExternal(h, name, "client", "secret")
 				if err != nil {
 					t.Fatal(err)
 				}

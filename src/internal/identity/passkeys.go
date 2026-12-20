@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"net/url"
 	"strings"
 	"time"
 
@@ -22,21 +21,16 @@ type Passkeys struct {
 }
 
 // NewPasskeys 从初始化时写入的 issuer 构建 WebAuthn 配置。
-func NewPasskeys(ctx context.Context, st *storage.Store) (*Passkeys, error) {
-	var origin string
-	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&origin); err != nil {
-		return nil, storage.Classify(err)
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host {
+func (s Site) NewPasskeys() (*Passkeys, error) {
+	if s.st == nil {
 		return nil, ErrInvalidInput
 	}
-	rp, err := webauthn.New(&webauthn.Config{RPID: u.Hostname(), RPDisplayName: "GinkgoID", RPOrigins: []string{origin},
+	rp, err := webauthn.New(&webauthn.Config{RPID: s.rpID, RPDisplayName: "GinkgoID", RPOrigins: []string{s.origin},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired}})
 	if err != nil {
 		return nil, err
 	}
-	return &Passkeys{st: st, rp: rp}, nil
+	return &Passkeys{st: s.st, rp: rp}, nil
 }
 
 type keyUser struct {

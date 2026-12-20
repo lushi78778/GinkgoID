@@ -29,15 +29,11 @@ func (*External) String() string   { return "<redacted>" }
 func (*External) GoString() string { return "<redacted>" }
 
 // NewExternal 禁止由请求指定远端地址。
-func NewExternal(ctx context.Context, st *storage.Store, h *Hasher, provider, id, secret string) (*External, error) {
-	if _, _, ok := upstream.Authorization(provider); !ok || id == "" || secret == "" || h == nil {
+func (s Site) NewExternal(h *Hasher, provider, id, secret string) (*External, error) {
+	if _, _, ok := upstream.Authorization(provider); !ok || id == "" || secret == "" || h == nil || s.st == nil {
 		return nil, ErrInvalidInput
 	}
-	var issuer string
-	if err := st.QueryRow(ctx, "SELECT issuer FROM instance_meta WHERE id=1").Scan(&issuer); err != nil {
-		return nil, storage.Classify(err)
-	}
-	return &External{st: st, hasher: h, provider: provider, id: id, secret: secret, callback: issuer + "/auth/" + provider + "/callback", now: func() int64 { return time.Now().Unix() }}, nil
+	return &External{st: s.st, hasher: h, provider: provider, id: id, secret: secret, callback: s.origin + "/auth/" + provider + "/callback", now: func() int64 { return time.Now().Unix() }}, nil
 }
 
 // ExternalContext 登录时 BindingSession 为空；绑定时必须携带发起时的正式会话。

@@ -55,7 +55,7 @@ func TestPasskeyLifecycle(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := context.Background()
 		st, h, now := newTestStore(t, d), testHasher(t), fixedNow().Unix()
-		k, err := NewPasskeys(ctx, st)
+		k, err := testSite(t, st).NewPasskeys()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +217,7 @@ func TestKeepLastPasskey(t *testing.T) {
 		browser := NewBrowserToken()
 		id := []byte("synthetic-key")
 		hash := sha256.Sum256(id)
-		keys, err := NewPasskeys(ctx, st)
+		keys, err := testSite(t, st).NewPasskeys()
 		if err != nil {
 			t.Fatal(err)
 		}

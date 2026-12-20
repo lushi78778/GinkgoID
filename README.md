@@ -683,6 +683,10 @@ flowchart LR
 
 业务入口 `authweb` 负责请求地址、方法、来源、CSRF、Cookie、表单与协议响应；`identity` 管理账号域；`provider` 管理 OP 授权及令牌域；`storage` 负责关系库访问、事务及结构契约。通过 `oidc`、`mailer`、`upstream` 共用具体协议原语、SMTP 和上游 OAuth 适配器。
 
+启动时，`identity.LoadSite` 从实例记录读取并校验一次 issuer。HTTP Host、同源检查、OIDC 发现文档、通行密钥和第三方回调都由同一站点地址派生。例如 `https://id.example.org:8443` 的 WebAuthn RP ID 是 `id.example.org`，浏览器来源和第三方回调仍保留端口。
+
+`authweb.IsMachinePath` 用于协议分派、入口限流分类和 429 响应选择。`IsMetadataPath` 只匹配发现文档和 JWKS。这两个端点无需访问业务数据，授权、换码和用户资料仍经过实例锁检查。离线恢复复核使用独立的最小路径白名单，新增网页不会自动开放给复核进程。
+
 ### 9.3 存储引擎选择
 
 | 项目 | SQLite | MySQL 8 |
@@ -724,7 +728,7 @@ GinkgoID/
 │   ├── internal/docgen/     # 文档生成器
 │   └── generated/           # 随程序内嵌的生成 HTML
 ├── test/
-│   ├── architecture/        # 依赖方向与路由约束
+│   ├── architecture/        # 依赖方向与 HTTP 层数据库调用约束
 │   ├── browser/             # Chromium / Playwright 脚本
 │   └── ops/                 # Linux 部署、慢盘和 SQLite 回退
 ├── .github/                 # CI 与贡献模板

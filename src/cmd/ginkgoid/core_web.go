@@ -97,7 +97,7 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 		return nil, err
 	}
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/static/") && r.URL.Path != "/jwks.json" && r.URL.Path != "/.well-known/openid-configuration" {
+		if !strings.HasPrefix(r.URL.Path, "/static/") && !authweb.IsMetadataPath(r.URL.Path) {
 			checkCtx, cancel := context.WithTimeout(r.Context(), time.Second)
 			err := rt.lock.CheckFresh(checkCtx, 500*time.Millisecond)
 			cancel()
