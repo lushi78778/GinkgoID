@@ -10,6 +10,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
+// ManagedUser 是管理页的账号快照，写请求按主体和安全版本定位目标。
 type ManagedUser struct {
 	Subject, Name, Email, Status    string
 	Version                         int64
@@ -89,7 +90,10 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 	return o.write(ctx, s, true, true, func(tx *storage.Store, p factorProof, now int64) error {
 		var id int64
 		if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE subject=?", sub[:]).Scan(&id); err != nil {
-			return ErrNotFound
+			if storage.IsNoRows(err) {
+				return ErrNotFound
+			}
+			return storage.Classify(err)
 		}
 		if id == p.id {
 			return ErrForbidden
@@ -99,15 +103,14 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 		}
 		var status Status
 		var rev int64
-		if err := tx.QueryRow(ctx, "SELECT status,security_version FROM users WHERE id=?", id).Scan(&status, &rev); err != nil {
+		var admin bool
+		if err := tx.QueryRow(ctx, `SELECT status,security_version,
+ EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin')
+ FROM users u WHERE u.id=?`, id).Scan(&status, &rev, &admin); err != nil {
 			return err
 		}
 		if rev != version || status != StatusActive && !(status == StatusDisabled && op == "enable") {
 			return ErrInvalidState
-		}
-		admin, err := HasRole(ctx, tx, id, RoleAdmin)
-		if err != nil {
-			return err
 		}
 		policy, err := PolicyOf(ctx, tx, id)
 		if err != nil {
@@ -133,78 +136,18 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 		case "revoke":
 			err = bumpSecurityVersion(ctx, tx, id)
 		case "restrict", "shared", "standard":
-			// 共享密码可能已公开。只允许共享账号重选 RP，含邮箱的历史共享账号同样隔离。
-			if admin || (op == "shared") != (policy.ClientMode == ClientModeAllowlist) {
+			if admin {
 				return ErrForbidden
 			}
-			if op != "shared" {
-				var hasEmail bool
-				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_emails WHERE user_id=?)", id).Scan(&hasEmail); err != nil {
-					return err
-				}
-				if !hasEmail {
-					return FieldError("无个人邮箱的共享演示账号仅支持指定应用")
-				}
-			}
-			if op == "shared" {
-				var blocked bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('rejected','deleted','withdrawn') AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id)) OR EXISTS(SELECT 1 FROM external_links WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_totp WHERE user_id=?)`, id, id, id, id).Scan(&blocked); err != nil {
-					return err
-				}
-				if blocked || policy.RequireMFA {
-					return ErrForbidden
-				}
-			}
-			if _, err := tx.Exec(ctx, "DELETE FROM account_allowed_clients WHERE user_id=?", id); err != nil {
-				return err
-			}
-			policy.CanEditIdentity = op == "standard"
-			policy.CanBindExternal = policy.CanEditIdentity
-			policy.CanCloseAccount = policy.CanEditIdentity
-			policy.CanExportData = policy.CanEditIdentity
-			policy.ClientMode = ClientModeAll
-			policy.UpdatedAt = now
-			if op == "shared" {
-				policy.ClientMode = ClientModeAllowlist
-				var actual string
-				if err := tx.QueryRow(ctx, "SELECT c.client_id FROM clients c JOIN op_clients o ON o.client_id=c.client_id WHERE c.client_id=? AND c.status='active'", client).Scan(&actual); err != nil && !storage.IsNoRows(err) {
-					return err
-				} else if actual == "" || actual != client {
-					return FieldError("请输入活动客户端的完整编号")
-				}
-				if _, err := tx.Exec(ctx, "INSERT INTO account_allowed_clients(user_id,client_id,created_at) VALUES(?,?,?)", id, client, now); err != nil {
-					return err
-				}
-			}
-			if err := writePolicy(ctx, tx, id, policy); err != nil {
-				return err
-			}
-			err = bumpSecurityVersion(ctx, tx, id)
+			err = updateManagedPolicy(ctx, tx, id, policy, op, client, now)
 		case "promote", "demote":
-			if op == "promote" {
-				if admin || !policy.CanEditIdentity || policy.ClientMode != ClientModeAll {
-					return ErrForbidden
-				}
-				var ready bool
-				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminFactors+verifiedAdminSession+" AND u.id=?)", now, now, id).Scan(&ready); err != nil {
-					return err
-				}
-				if !ready {
-					return FieldError("请接任者先完成身份恢复并登录，保持本地验证会话有效")
-				}
-				err = grantAdminRole(ctx, tx, p.id, id, now)
-			} else {
-				if !admin {
-					return ErrInvalidState
-				}
-				if _, err := tx.Exec(ctx, "DELETE FROM user_roles WHERE user_id=? AND role='admin'", id); err != nil {
-					return err
-				}
-				err = bumpSecurityVersion(ctx, tx, id)
+			if op == "promote" && (admin || !policy.CanEditIdentity || policy.ClientMode != ClientModeAll) {
+				return ErrForbidden
 			}
-			if err == nil {
-				err = roleChanges(ctx, tx, p.id, id, now)
+			if op == "demote" && !admin {
+				return ErrInvalidState
 			}
+			err = changeAdminRole(ctx, tx, p.id, id, op == "promote", now)
 		default:
 			return ErrInvalidInput
 		}
@@ -215,8 +158,80 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 	})
 }
 
-// 双方通知与角色变更在同一事务入队，幂等重放不重复通知。
-func roleChanges(ctx context.Context, tx *storage.Store, from, to, now int64) error {
+// 调用方已按管理锁、操作者、目标账号的顺序持锁，并核对了目标安全版本。
+func updateManagedPolicy(ctx context.Context, tx *storage.Store, id int64, policy Policy, op, client string, now int64) error {
+	// 共享密码可能已公开。只允许共享账号重选 RP，含邮箱的历史共享账号同样隔离。
+	if (op == "shared") != (policy.ClientMode == ClientModeAllowlist) {
+		return ErrForbidden
+	}
+	if op != "shared" {
+		var hasEmail bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_emails WHERE user_id=?)", id).Scan(&hasEmail); err != nil {
+			return err
+		}
+		if !hasEmail {
+			return FieldError("个人账号需要已验证的邮箱")
+		}
+	} else {
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('rejected','deleted','withdrawn') AND NOT EXISTS(SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id)) OR EXISTS(SELECT 1 FROM external_links WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_passkeys WHERE user_id=?) OR EXISTS(SELECT 1 FROM login_totp WHERE user_id=?)`, id, id, id, id).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked || policy.RequireMFA {
+			return ErrForbidden
+		}
+		var actual string
+		if err := tx.QueryRow(ctx, "SELECT c.client_id FROM clients c JOIN op_clients o ON o.client_id=c.client_id WHERE c.client_id=? AND c.status='active'", client).Scan(&actual); err != nil && !storage.IsNoRows(err) {
+			return err
+		} else if actual == "" || actual != client {
+			return FieldError("请输入活动客户端的完整编号")
+		}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM account_allowed_clients WHERE user_id=?", id); err != nil {
+		return err
+	}
+	policy.CanEditIdentity = op == "standard"
+	policy.CanBindExternal = policy.CanEditIdentity
+	policy.CanCloseAccount = policy.CanEditIdentity
+	policy.CanExportData = policy.CanEditIdentity
+	policy.UpdatedAt = now
+	if op == "shared" {
+		if _, err := tx.Exec(ctx, "INSERT INTO account_allowed_clients(user_id,client_id,created_at) VALUES(?,?,?)", id, client, now); err != nil {
+			return err
+		}
+	}
+	if err := writePolicy(ctx, tx, id, policy); err != nil {
+		return err
+	}
+	return bumpSecurityVersion(ctx, tx, id)
+}
+
+// 管理员不能操作自身。降级时操作者仍具备管理资格，晋升则额外要求接任者已经登录。
+// 角色、安全版本及双方通知与外层管理审计一同提交，旧页面重复提交会被版本检查拒绝。
+func changeAdminRole(ctx context.Context, tx *storage.Store, from, to int64, promote bool, now int64) error {
+	if promote {
+		var ready bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminFactors+verifiedAdminSession+" AND u.id=?)", now, now, to).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return FieldError("请接任者先完成身份恢复并登录，保持本地验证会话有效")
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO user_roles(user_id, role, granted_at, granted_by) VALUES(?, 'admin', ?, ?)`, to, now, from); err != nil {
+			return err
+		}
+	} else {
+		res, err := tx.Exec(ctx, "DELETE FROM user_roles WHERE user_id=? AND role='admin'", to)
+		if err != nil {
+			return err
+		}
+		if err := requireOne(res.RowsAffected()); err != nil {
+			return err
+		}
+	}
+	if err := bumpSecurityVersion(ctx, tx, to); err != nil {
+		return err
+	}
 	for _, id := range []int64{from, to} {
 		if err := queueSecurityNotice(ctx, tx, id, "role", now); err != nil {
 			return err

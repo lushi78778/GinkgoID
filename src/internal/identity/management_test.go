@@ -18,23 +18,14 @@ func TestManagementHandover(t *testing.T) {
 				s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
 				owner, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 				next := registerUser(t, s, h, "successor", "next@example.org", "source", now)
-				login := func(u User, password string) Operator {
-					t.Helper()
-					b := NewBrowserToken()
-					r, err := LoginPassword(ctx, s, h, u.Username, password, "source", b, now)
-					if err != nil || r.FirstOnly {
-						t.Fatal(err)
-					}
-					return Operator{r.Token, b}
-				}
-				a := login(owner, "admin-password-123")
+				a := loginOperator(t, s, h, owner, "admin-password-123")
 				promote := func() error {
 					return a.ManageUser(ctx, s, next.Subject, securityVersion(t, s, next.ID), "promote", "交接", "")
 				}
 				if promote() == nil {
 					t.Fatal("接任者还未登录")
 				}
-				before := login(next, "user-password-123")
+				before := loginOperator(t, s, h, next, "user-password-123")
 				if err := promote(); err != nil {
 					t.Fatal(err)
 				}
@@ -48,7 +39,7 @@ func TestManagementHandover(t *testing.T) {
 				if err := closeOwner(); !errors.Is(err, ErrLastAdmin) {
 					t.Fatal("接任者未重新验证前原管理员可以注销", err)
 				}
-				b := login(next, "user-password-123")
+				b := loginOperator(t, s, h, next, "user-password-123")
 				av, bv := securityVersion(t, s, owner.ID), securityVersion(t, s, next.ID)
 				start, done := make(chan struct{}), make(chan error, 2)
 				go func() {
@@ -90,13 +81,9 @@ func TestEnableDuringAdminRecovery(t *testing.T) {
 		ctx, s, h, now := t.Context(), newTestStore(t, d), testHasher(t), time.Now().Unix()
 		owner, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 		next := registerUser(t, s, h, "successor", "next@example.org", "source", now)
-		b := NewBrowserToken()
-		r, err := LoginPassword(ctx, s, h, owner.Username, "admin-password-123", "source", b, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		actor := Operator{r.Token, b}
-		if err := GrantAdmin(ctx, s, owner.ID, next.ID, now); err != nil {
+		actor := loginOperator(t, s, h, owner, "admin-password-123")
+		loginOperator(t, s, h, next, "user-password-123")
+		if err := actor.ManageUser(ctx, s, next.Subject, securityVersion(t, s, next.ID), "promote", "测试恢复", ""); err != nil {
 			t.Fatal(err)
 		}
 		e := enrollTestFactor(t, s, h, next.Username, "user-password-123", now)
@@ -126,6 +113,72 @@ func TestEnableDuringAdminRecovery(t *testing.T) {
 		}
 		if _, err := m.Recover(ctx, s, first.Token, browser, e.Codes[2], atUnix(now)); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// 管理入口用完整密码登录拿到浏览器绑定的正式会话，避免直接插入凭据跳过登录策略。
+func loginOperator(t *testing.T, s *storage.Store, h *Hasher, u User, password string) Operator {
+	t.Helper()
+	b := NewBrowserToken()
+	r, err := LoginPassword(t.Context(), s, h, u.Username, password, "management", b, time.Now().Unix())
+	if err != nil || r.FirstOnly {
+		t.Fatalf("未获得正式会话: first=%v err=%v", r.FirstOnly, err)
+	}
+	return Operator{r.Token, b}
+}
+
+// 同一版管理表单只能提交一次，失败请求不得重复写审计或角色通知。
+func TestManagementPromotionReplay(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx, s, h, now := t.Context(), newTestStore(t, d), testHasher(t), time.Now().Unix()
+		owner, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
+		next := registerUser(t, s, h, "successor", "next@example.org", "source", now)
+		a := loginOperator(t, s, h, owner, "admin-password-123")
+		b := loginOperator(t, s, h, next, "user-password-123")
+		for _, op := range []string{"disable", "demote", "restrict", "revoke"} {
+			if err := a.ManageUser(ctx, s, owner.Subject, securityVersion(t, s, owner.ID), op, "本人", ""); !errors.Is(err, ErrForbidden) {
+				t.Fatal(op, err)
+			}
+		}
+		if err := b.ManageUser(ctx, s, owner.Subject, securityVersion(t, s, owner.ID), "demote", "越权", ""); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+		v := securityVersion(t, s, next.ID)
+		promote := func(actor Operator) error { return actor.ManageUser(ctx, s, next.Subject, v, "promote", "交接", "") }
+		if err := promote(Operator{a.Token, NewBrowserToken()}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal(err)
+		}
+		stale := loginOperator(t, s, h, owner, "admin-password-123")
+		hash := digestKey(stale.Token)
+		if _, err := s.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE token_hash=?", now-300, hash[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err := promote(stale); !errors.Is(err, ErrForbidden) {
+			t.Fatal("过期认证可提升", err)
+		}
+		start, done := make(chan struct{}), make(chan error, 2)
+		for range 2 {
+			go func() { <-start; done <- promote(a) }()
+		}
+		close(start)
+		first, second := <-done, <-done
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil || !errors.Is(second, ErrInvalidState) || securityVersion(t, s, next.ID) != v+1 {
+			t.Fatal(first, second)
+		}
+		if _, err := b.Users(ctx, s, 0); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("旧会话仍有效", err)
+		}
+		var notices, recipients int
+		if err := s.QueryRow(ctx, "SELECT COUNT(*),COUNT(DISTINCT address) FROM security_notices WHERE kind='role'").Scan(&notices, &recipients); err != nil || notices != 2 || recipients != 2 {
+			t.Fatal(notices, recipients, err)
+		}
+		events, err := a.ManagementEvents(ctx, s)
+		if err != nil || len(events) != 1 || events[0].Target != next.Subject || events[0].Operation != "promote" {
+			t.Fatal("交接审计不一致", err)
 		}
 	})
 }

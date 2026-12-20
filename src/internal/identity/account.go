@@ -43,11 +43,6 @@ func (s Status) CanTransitionTo(next Status) bool {
 	return allowedTransitions[s][next]
 }
 
-// CanAuthenticate 判断该状态是否允许认证进入正式会话。只有 active 允许。
-func (s Status) CanAuthenticate() bool {
-	return s == StatusActive
-}
-
 // UserByID 读取账号的最小身份视图。
 func UserByID(ctx context.Context, st *storage.Store, userID int64) (User, error) {
 	var u User
@@ -287,58 +282,6 @@ func CheckPassword(ctx context.Context, st *storage.Store, hasher *Hasher, userI
 		return false, storage.Classify(err)
 	}
 	return hasher.Verify(ctx, encoded, password)
-}
-
-// DisableUser 由可用管理员停用账号并抬高安全版本。不得停用最后一名可用管理员；重复停用幂等。
-func DisableUser(ctx context.Context, st *storage.Store, actorID, targetID int64) error {
-	return st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := requireUsableAdmin(ctx, tx, actorID); err != nil {
-			return err
-		}
-		status, err := loadStatus(ctx, tx, targetID)
-		if err != nil {
-			return err
-		}
-		if status == StatusDisabled {
-			return nil
-		}
-		if status == StatusDeleted {
-			return ErrInvalidState
-		}
-		if status == StatusActive {
-			usable, err := IsUsableAdmin(ctx, tx, targetID)
-			if err != nil {
-				return err
-			}
-			if usable {
-				count, err := CountUsableAdmins(ctx, tx)
-				if err != nil {
-					return err
-				}
-				if count <= 1 {
-					return ErrLastAdmin
-				}
-			}
-		}
-		return setStatus(ctx, tx, targetID, status, StatusDisabled)
-	})
-}
-
-// EnableUser 重新启用已停用账号。安全版本随状态迁移抬高，旧会话与旧令牌不会恢复。
-func EnableUser(ctx context.Context, st *storage.Store, actorID, targetID int64) error {
-	return st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := requireUsableAdmin(ctx, tx, actorID); err != nil {
-			return err
-		}
-		status, err := loadStatus(ctx, tx, targetID)
-		if err != nil {
-			return err
-		}
-		if status != StatusDisabled {
-			return ErrInvalidState
-		}
-		return setStatus(ctx, tx, targetID, status, StatusActive)
-	})
 }
 
 // BootstrapTokenTTL 是一次性管理员设置令牌的有效期。

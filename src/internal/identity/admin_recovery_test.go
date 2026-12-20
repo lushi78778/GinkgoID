@@ -86,8 +86,8 @@ func TestAdminRecovery(t *testing.T) {
 		if _, err := m.VerifyTOTP(ctx, st, password(), browser, enrollmentCode(t, next, now+30), atUnix(now+30)); err != nil {
 			t.Fatalf("新验证器应可正常登录: %v", err)
 		}
-		if err := RevokeAdmin(ctx, st, admin.ID, admin.ID); !errors.Is(err, ErrLastAdmin) {
-			t.Fatal(err)
+		if n, err := CountUsableAdmins(ctx, st); err != nil || n != 1 {
+			t.Fatal("恢复后管理资格未恢复", n, err)
 		}
 	})
 }

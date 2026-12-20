@@ -90,7 +90,9 @@ func TestRegistrationFlow(t *testing.T) {
 			t.Fatalf("注册后密码应可校验: ok=%v err=%v", ok, err)
 		}
 		policy, err := PolicyOf(ctx, st, user.ID)
-		if err != nil || !policiesEqual(policy, DefaultPolicy()) {
+		expected := DefaultPolicy()
+		expected.UpdatedAt = policy.UpdatedAt
+		if err != nil || policy != expected {
 			t.Fatalf("注册应写入默认策略: %+v err=%v", policy, err)
 		}
 		if allowed, reason, err := CheckAccountAction(ctx, st, user.ID, ActionAuthenticate); err != nil || !allowed || reason != "" {

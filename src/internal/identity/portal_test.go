@@ -14,27 +14,11 @@ func TestPortalManagement(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := t.Context()
 		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
-		root, _ := bootstrapUsableAdmin(t, s, h, "owner", "owner@example.org", now)
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 		dev := registerUser(t, s, h, "developer", "dev@example.org", "src", now)
 		demo := registerUser(t, s, h, "sample", "sample@example.org", "src", now)
-		operator := func(u User, admin bool) Operator {
-			b := NewBrowserToken()
-			var r LoginResult
-			err := s.WithTx(ctx, func(tx *storage.Store) error {
-				p := factorProof{id: u.ID, browser: digestKey(b), admin: admin}
-				if err := tx.QueryRow(ctx, "SELECT security_version FROM users WHERE id=?", u.ID).Scan(&p.version); err != nil {
-					return err
-				}
-				var err error
-				r, err = issueVerifiedSession(ctx, tx, p, now)
-				return err
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return Operator{r.Token, b}
-		}
-		owner, admin := operator(dev, false), operator(root, true)
+		owner := loginOperator(t, s, h, dev, "user-password-123")
+		admin := loginOperator(t, s, h, root, "admin-password-123")
 		draft := Application{Title: "示例", Domain: "app.example.org", Privacy: "https://app.example.org/privacy", Redirect: "https://app.example.org/cb", Logout: "https://app.example.org/logout"}
 		id, err := owner.Apply(ctx, s, draft, "save", nil)
 		if err != nil {
@@ -129,24 +113,22 @@ func TestPortalManagement(t *testing.T) {
 		if err := manage("shared"); err != nil {
 			t.Fatal(err)
 		}
-		shared := operator(demo, false)
+		shared := loginOperator(t, s, h, demo, "user-password-123")
 		if _, err := shared.Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
 		}
 		if err := manage("promote"); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
 		}
-		if err := GrantAdmin(ctx, s, root.ID, demo.ID, now); err == nil {
-			t.Fatal("共享账号提升")
-		}
 		for _, op := range []string{"standard", "restrict"} {
 			if err := manage(op); !errors.Is(err, ErrForbidden) {
 				t.Fatal("共享密码获得个人权限", op, err)
 			}
 		}
-		if ids, err := AllowedClients(ctx, s, demo.ID); err != nil || len(ids) != 1 || ids[0] != id {
-			t.Fatal(ids, err)
+		if err := admin.ManageUser(ctx, s, demo.Subject, securityVersion(t, s, demo.ID), "shared", "测试无效客户端", "missing"); err == nil {
+			t.Fatal("接受无效客户端")
 		}
+		assertOnlyAllowedClient(t, s, demo.ID, id)
 		for _, op := range []string{"disable", "enable", "revoke"} {
 			if err := manage(op); err != nil {
 				t.Fatal(op, err)

@@ -52,23 +52,6 @@ func (p Policy) Validate() error {
 	}
 }
 
-// AllowsClient 按客户端模式判断是否允许访问指定客户端。白名单模式下空名单拒绝全部。
-func (p Policy) AllowsClient(clientID string, allowlist []string) bool {
-	switch p.ClientMode {
-	case ClientModeAll:
-		return true
-	case ClientModeAllowlist:
-		for _, id := range allowlist {
-			if id == clientID {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
 // CanWithdrawClientConsent 允许个人账号管理自己的授权。共享账号仅能退出当前浏览器。
 func (p Policy) CanWithdrawClientConsent() bool { return p.ClientMode == ClientModeAll }
 
@@ -166,52 +149,6 @@ func PolicyOf(ctx context.Context, st *storage.Store, userID int64) (Policy, err
 	return p, nil
 }
 
-// SetPolicy 由可用管理员更新目标账号策略。策略变化时抬高目标安全版本，使旧会话与令牌失效。
-func SetPolicy(ctx context.Context, st *storage.Store, actorID, targetID int64, policy Policy, now int64) error {
-	policy.UpdatedAt = now
-	if err := policy.Validate(); err != nil {
-		return err
-	}
-	return st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := requireUsableAdmin(ctx, tx, actorID); err != nil {
-			return err
-		}
-		if err := ensureUserExists(ctx, tx, targetID); err != nil {
-			return err
-		}
-		admin, err := HasRole(ctx, tx, targetID, RoleAdmin)
-		if err != nil {
-			return err
-		}
-		if admin && (!policy.CanEditIdentity || policy.ClientMode != ClientModeAll) {
-			return ErrPolicyInvalid
-		}
-		existing, err := PolicyOf(ctx, tx, targetID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if err == nil && (existing.ClientMode != policy.ClientMode || existing.ClientMode == ClientModeAllowlist && (policy.CanEditIdentity || policy.CanBindExternal || policy.CanCloseAccount || policy.CanExportData || policy.RequireMFA)) {
-			return ErrForbidden
-		}
-		if err == nil && policiesEqual(existing, policy) {
-			return nil
-		}
-		if err := writePolicy(ctx, tx, targetID, policy); err != nil {
-			return err
-		}
-		return bumpSecurityVersion(ctx, tx, targetID)
-	})
-}
-
-func policiesEqual(a, b Policy) bool {
-	return a.CanEditIdentity == b.CanEditIdentity &&
-		a.CanBindExternal == b.CanBindExternal &&
-		a.CanCloseAccount == b.CanCloseAccount &&
-		a.CanExportData == b.CanExportData &&
-		a.ClientMode == b.ClientMode &&
-		a.RequireMFA == b.RequireMFA
-}
-
 // writePolicy 写入或替换账号策略。先更新后插入，避免依赖引擎专有 upsert 语法。
 func writePolicy(ctx context.Context, tx *storage.Store, userID int64, policy Policy) error {
 	args := []any{
@@ -247,89 +184,6 @@ func writePolicy(ctx context.Context, tx *storage.Store, userID int64, policy Po
 		boolInt(policy.CanCloseAccount), boolInt(policy.CanExportData),
 		string(policy.ClientMode), boolInt(policy.RequireMFA), policy.UpdatedAt)
 	return err
-}
-
-// AllowedClients 返回账号在 allowlist 模式下允许访问的客户端列表。
-func AllowedClients(ctx context.Context, st *storage.Store, userID int64) ([]string, error) {
-	rows, err := st.Query(ctx, `SELECT client_id FROM account_allowed_clients WHERE user_id = ? ORDER BY client_id`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, storage.Classify(err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, storage.Classify(rows.Err())
-}
-
-// SetAllowedClients 由可用管理员替换账号的客户端白名单。目标客户端必须存在，变化时抬高安全版本。
-func SetAllowedClients(ctx context.Context, st *storage.Store, actorID, targetID int64, clientIDs []string, now int64) error {
-	seen := make(map[string]struct{}, len(clientIDs))
-	clean := make([]string, 0, len(clientIDs))
-	for _, id := range clientIDs {
-		if id == "" {
-			return ErrInvalidInput
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		clean = append(clean, id)
-	}
-	return st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := requireUsableAdmin(ctx, tx, actorID); err != nil {
-			return err
-		}
-		if err := ensureUserExists(ctx, tx, targetID); err != nil {
-			return err
-		}
-		for _, id := range clean {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM clients WHERE client_id = ? AND status <> 'deleted')`, id).Scan(&exists); err != nil {
-				return storage.Classify(err)
-			}
-			if !exists {
-				return ErrInvalidInput
-			}
-		}
-		existing, err := AllowedClients(ctx, tx, targetID)
-		if err != nil {
-			return err
-		}
-		if sameStringSet(existing, clean) {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM account_allowed_clients WHERE user_id = ?`, targetID); err != nil {
-			return err
-		}
-		for _, id := range clean {
-			if _, err := tx.Exec(ctx, `INSERT INTO account_allowed_clients(user_id, client_id, created_at) VALUES(?, ?, ?)`, targetID, id, now); err != nil {
-				return err
-			}
-		}
-		return bumpSecurityVersion(ctx, tx, targetID)
-	})
-}
-
-func sameStringSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	set := make(map[string]struct{}, len(a))
-	for _, v := range a {
-		set[v] = struct{}{}
-	}
-	for _, v := range b {
-		if _, ok := set[v]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func boolInt(v bool) int {

@@ -15,7 +15,7 @@ func TestSiteAppProvisioning(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := t.Context()
 		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
-		root, _ := bootstrapUsableAdmin(t, s, h, "owner", "owner@example.org", now)
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 		a, err := PrepareSiteApp(ctx, s, root.Username, Application{Title: "Demo", Domain: "demo.example.org", Privacy: "https://demo.example.org/terms", Redirect: "https://demo.example.org/callback", Logout: "https://demo.example.org/"}, now)
 		if err != nil || a.Stage != "dns" || a.Owner != root.ID || a.Proof == "" {
 			t.Fatal(a, err)
@@ -51,9 +51,9 @@ func TestSiteAppProvisioning(t *testing.T) {
 			t.Fatal("共享账号写入虚假的邮箱验证记录", err)
 		}
 		policy, err := PolicyOf(ctx, s, id)
-		allowed, err2 := AllowedClients(ctx, s, id)
-		if err != nil || err2 != nil || len(allowed) != 1 || !policy.AllowsClient(a.ID, allowed) || policy.AllowsClient("other", allowed) || policy.CanEditIdentity || policy.CanCloseAccount || policy.CanBindExternal || policy.CanExportData {
-			t.Fatal(policy, allowed, err, err2)
+		assertOnlyAllowedClient(t, s, id, a.ID)
+		if err != nil || policy.ClientMode != ClientModeAllowlist || policy.CanEditIdentity || policy.CanCloseAccount || policy.CanBindExternal || policy.CanExportData {
+			t.Fatal(policy, err)
 		}
 		for i := range 11 {
 			if _, err := LoginPassword(ctx, s, h, "demo", "public-password-123", "visitor-"+strconv.Itoa(i), NewBrowserToken(), now); err != nil {
@@ -77,18 +77,7 @@ func TestSiteAppProvisioning(t *testing.T) {
 		if _, err := (Operator{login.Token, browser}).Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
 			t.Fatal("共享账号进入开发者门户", err)
 		}
-		var adminSession LoginResult
-		adminBrowser := NewBrowserToken()
-		adminVersion := securityVersion(t, s, root.ID)
-		if err := s.WithTx(ctx, func(tx *storage.Store) error {
-			p := factorProof{id: root.ID, version: adminVersion, browser: digestKey(adminBrowser), admin: true}
-			var e error
-			adminSession, e = issueVerifiedSession(ctx, tx, p, now)
-			return e
-		}); err != nil {
-			t.Fatal(err)
-		}
-		admin := Operator{adminSession.Token, adminBrowser}
+		admin := loginOperator(t, s, h, root, "admin-password-123")
 		users, err := admin.Users(ctx, s, 0)
 		if err != nil || len(users) != 2 || users[1].Name != "demo" || users[1].Email != "" {
 			t.Fatal(users, err)
@@ -141,7 +130,7 @@ func TestSiteAppDomainReservation(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := t.Context()
 		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
-		root, _ := bootstrapUsableAdmin(t, s, h, "owner", "owner@example.org", now)
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 		dev := registerUser(t, s, h, "developer", "dev@example.org", "source", now)
 		browser := NewBrowserToken()
 		login, err := LoginPassword(ctx, s, h, dev.Username, "user-password-123", "source", browser, now)
@@ -183,25 +172,9 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		ctx := t.Context()
 		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
-		root, _ := bootstrapUsableAdmin(t, s, h, "owner", "owner@example.org", now)
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
 		next := registerUser(t, s, h, "successor", "successor@example.org", "source", now)
-		enrollTestFactor(t, s, h, next.Username, "user-password-123", now)
-
-		operator := func(u User, admin bool) Operator {
-			t.Helper()
-			browser := NewBrowserToken()
-			p := factorProof{id: u.ID, version: securityVersion(t, s, u.ID), browser: digestKey(browser), admin: admin}
-			var r LoginResult
-			if err := s.WithTx(ctx, func(tx *storage.Store) error {
-				var err error
-				r, err = issueVerifiedSession(ctx, tx, p, now)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			return Operator{r.Token, browser}
-		}
-		old, _ := operator(root, true), operator(next, false)
+		old := loginOperator(t, s, h, root, "admin-password-123")
 		draft := Application{Title: "Site Demo", Domain: "demo.example.org", Privacy: "https://demo.example.org/terms", Redirect: "https://demo.example.org/callback", Logout: "https://demo.example.org/"}
 		a, err := PrepareSiteApp(ctx, s, root.Username, draft, now)
 		if err != nil || !a.SiteOwned {
@@ -224,13 +197,18 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 			t.Fatal("普通申请不能走离线直通", err)
 		}
 
-		if err := TransferAdmin(ctx, s, AdminTransfer{Token: old.Token, Browser: old.Browser, Action: NewBrowserToken(), Subject: next.Subject}); err != nil {
+		loginOperator(t, s, h, next, "user-password-123")
+		if err := old.ManageUser(ctx, s, next.Subject, securityVersion(t, s, next.ID), "promote", "接任", ""); err != nil {
+			t.Fatal(err)
+		}
+		admin := loginOperator(t, s, h, next, "user-password-123")
+		if err := admin.ManageUser(ctx, s, root.Subject, securityVersion(t, s, root.ID), "demote", "交接完成", ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := old.Apps(ctx, s, true); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal("交接后原管理员会话仍有效", err)
 		}
-		former := operator(root, false)
+		former := loginOperator(t, s, h, root, "admin-password-123")
 		apps, err := former.Apps(ctx, s, false)
 		if err != nil || len(apps) != 1 || apps[0].ID != ordinaryID {
 			t.Fatal("交接后原管理员应只看到自己的普通申请", apps, err)
@@ -245,7 +223,7 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 		if secret, err := former.ManageClient(ctx, s, current, "rotate", false); !errors.Is(err, ErrForbidden) || secret != "" {
 			t.Fatal("原登记人仍能轮换站点应用", err)
 		}
-		admin := operator(next, true)
+
 		if secret, err := admin.ManageClient(ctx, s, current, "rotate", true); err != nil || len(secret) != 43 {
 			t.Fatal("接任管理员没有接管应用密钥", err)
 		}
@@ -277,4 +255,13 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 			t.Fatal("原登记人注销影响仍在使用的站点应用", kept, err)
 		}
 	})
+}
+
+func assertOnlyAllowedClient(t *testing.T, s *storage.Store, id int64, want string) {
+	t.Helper()
+	var n int
+	var client string
+	if err := s.QueryRow(t.Context(), "SELECT COUNT(*),COALESCE(MIN(client_id),'') FROM account_allowed_clients WHERE user_id=?", id).Scan(&n, &client); err != nil || n != 1 || client != want {
+		t.Fatal("共享账号绑定范围异常", n, client, err)
+	}
 }
