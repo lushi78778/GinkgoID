@@ -787,13 +787,15 @@ GinkgoID/
 | MFA / 会话 | `identity/mfa.go`、`passkeys.go`、`account.go` | 首验凭据与正式会话区分，浏览器、安全版本及因素重放约束。 |
 | 账号与隐私页 | `authweb/account.go`、`privacy.go` → `identity/overview.go` | 每次请求在一个只读快照内校验正式会话、账号策略并读取所需资料。授权清单由 `provider.Applications` 在同一事务读取。受限个人账号仍能撤回授权，共享账号不查询个人授权。 |
 | 授权 | `authweb/portal.go → provider/grants.go/decision.go/consents.go` | 有效确认页由单条只读查询生成。用户提交或失效待办需要结束时，先锁账号、再锁客户端，重查绑定、策略、修订与期限。 |
-| 令牌兑换 | `authweb/machine.go → provider/tokens.go` | 账号与客户端锁顺序一致，已消费码/刷新令牌重放终止授权族。 |
+| 令牌兑换 | `authweb/machine.go → provider/tokens.go` | 账号与客户端锁顺序一致，已消费码/刷新令牌重放终止授权族。仅首次换码在提交后按该授权族的受众、主体、认证时间和 nonce 签发 ID Token。 |
 | 注册与初始化 | `identity/registration.go`、`external_signup.go`、`account.go`、`users.go` | 网页注册在同一事务核销邮箱证明、建号并记录两份协议版本，第三方注册还需绑定上游身份。管理员引导、个人注册与站点共享账号共用主体分配，只有主体冲突才重试。 |
 | 应用与账号管理 | `authweb/management.go` → `identity/operator.go`、`portal.go`、`management.go`、`roles.go` | 开发者应用、管理员应用、用户和审计列表分别在单个只读快照内鉴权和取数。写操作按管理锁、操作者账号锁的顺序复核会话、角色和操作条件。 |
 | 注销与通知 | `identity/governance.go`、`maintenance.go`、`core_jobs.go` | 冻结账号、处置事实、通知待办共用事务，SMTP 网络调用在事务外。 |
 | 迁移与恢复 | `cmd/ginkgoid/storage.go`、`offline.go`、`storage/migrate.go` | 唯一实例、迁移校验和、结构契约和恢复隔离。 |
 
 账号页、隐私页和管理列表按请求读取快照。若管理员在读取期间修改策略，本次展示只反映快照建立时的状态。后续请求重新校验安全版本，旧会话失效。快照结束后才渲染模板，页面展示不授予后续操作权限。注销提交仍在管理锁内复核接任资格及应用处置条件。
+
+`identity.Operator` 只传递浏览器与会话凭据。授权开始时由 `Operator.Session` 一次读取正式会话的账号编号和认证时间，`provider.Start` 判断是否需要重认证。进入写事务后按当前时间复核会话、策略、修订和正数 `max_age`。对于 `prompt=login` 和 `max_age=0`，浏览器必须提交不同的新凭据才能恢复流程。`prompt=none` 缺少合格会话时返回 `login_required`，不会打开登录页。
 
 打开授权确认页时，查询按一次性句柄定位待办，并检查浏览器、会话和登记回调。正常查看不持有写锁，不签码、不记同意。若锁外发现待办失效，进入写事务重新判断，仍需拒绝时只结束一次。回调地址含大小写在内必须逐字相同，不能依赖数据库排序规则。撤回请求先用只读查询定位本人，再在账号锁内复核正式会话和撤权资格。
 

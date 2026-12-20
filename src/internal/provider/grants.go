@@ -84,16 +84,28 @@ func Authenticate(ctx context.Context, s *storage.Store, id, secret string) (Cli
 	return c, nil
 }
 
+// Request 只携带经入口解析的授权参数。MinAuthTime 仅由签名的恢复流程设置。
 type Request struct {
+	ForceLogin                                       bool `json:"-"`
 	Client, Redirect, Scope, Nonce, State, Challenge string
 	MaxAge                                           *int64 `json:"max_age,omitempty"`
 	MinAuthTime                                      int64  `json:"min_auth_time,omitempty"`
 	ForceConsent, Silent                             bool
 }
 
-// RequiresReauth 用于授权入口。到期秒不再接受，零值要求重新认证一次。
-func (r Request) RequiresReauth(issued, now int64) bool {
-	return r.MaxAge != nil && (*r.MaxAge == 0 || now-issued >= *r.MaxAge)
+// prompt=login 和 max_age=0 只要求重新登录一次。恢复时还须由浏览器层
+// 验证登录凭据确已更换。正数 max_age 在恢复和等待写锁后仍按到期秒判断。
+func (r Request) requiresReauth(issued, now int64) bool {
+	if issued < r.MinAuthTime || r.MinAuthTime == 0 && r.ForceLogin {
+		return true
+	}
+	if r.MaxAge == nil {
+		return false
+	}
+	if *r.MaxAge == 0 {
+		return r.MinAuthTime == 0
+	}
+	return now-issued >= *r.MaxAge
 }
 
 // 授权时间均为 Unix 秒。精确到达截止时间即失效，复用同意和手动同意共用同一码期限。
@@ -101,11 +113,6 @@ const (
 	consentLifetime = 10 * 60
 	codeLifetime    = 60
 )
-
-type Session struct{ Token, Browser string }
-
-func (Session) String() string   { return "<redacted>" }
-func (Session) GoString() string { return "<redacted>" }
 
 type Consent struct {
 	Request
@@ -130,15 +137,20 @@ const sessionBinding = `s.token_hash=g.session_hash AND s.browser_hash=g.browser
 const live = `EXISTS(SELECT 1 FROM login_credentials s WHERE ` + sessionBinding + ` AND s.expires_at>?)`
 
 // Start 在同一事务内复核会话、当前客户端和已保存的同意。成功时只写一条待确认流程或直接签发新码。
-func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authorization, error) {
+func Start(ctx context.Context, s *storage.Store, r Request, b identity.Operator) (Authorization, error) {
 	var out Authorization
-	ctxUser, err := identity.SessionUser(ctx, s, b.Token, b.Browser, time.Now().Unix())
+	now := time.Now().Unix()
+	pre, err := b.Session(ctx, s, now)
 	if errors.Is(err, identity.ErrInvalidCredentials) {
 		return out, ErrLogin
 	}
 	if err != nil {
 		return out, err
 	}
+	if r.requiresReauth(pre.IssuedAt, now) {
+		return out, ErrLogin
+	}
+	ctxUser := pre.UserID
 	scopes, err := model.ParseScopeList(r.Scope)
 	if err != nil || !oidc.ValidateCodeChallenge(r.Challenge) {
 		return out, ErrGrant
@@ -178,14 +190,11 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 			return err
 		}
 		deadline := min(now+consentLifetime, session.expires)
-		if r.MinAuthTime > 0 && session.issued < r.MinAuthTime {
+		if r.requiresReauth(session.issued, now) {
 			return ErrLogin
 		}
 		if r.MaxAge != nil && *r.MaxAge > 0 {
 			deadline = min(deadline, session.issued+*r.MaxAge)
-			if deadline <= now {
-				return ErrLogin
-			}
 		}
 		offline := slices.Contains(scopes, "offline_access")
 		if !authorized || offline && (session.shared || !canEdit) {
@@ -236,7 +245,7 @@ func one(n int64, err error) error {
 }
 
 // Withdraw 主动撤回只影响本人指定客户端，待确认页面保留一次返回拒绝的机会。
-func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) error {
+func Withdraw(ctx context.Context, s *storage.Store, b identity.Operator, client string) error {
 	// 无效会话不占用 SQLite 写连接。预检只定位账号，持锁后按当前时间重新认证。
 	id, err := identity.SessionUser(ctx, s, b.Token, b.Browser, time.Now().Unix())
 	if err != nil {
@@ -272,18 +281,6 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 		_, err = tx.Exec(ctx, "UPDATE op_grants SET phase=CASE WHEN phase='pending' THEN 'denied' ELSE 'revoked' END WHERE "+owner+" AND phase IN ('pending','code','issued')", id, client, client)
 		return err
 	})
-}
-
-// AuthTime 返回正式登录时间，供 prompt 和 max_age 判断是否重新验证。
-func AuthTime(ctx context.Context, s *storage.Store, b Session, now int64) (int64, error) {
-	var issued int64
-	err := s.QueryRow(ctx, `SELECT c.issued_at FROM login_credentials c JOIN users u ON u.id=c.user_id
- WHERE c.token_hash=? AND c.browser_hash=? AND c.security_version=u.security_version AND u.status='active'
- AND c.purpose='session' AND c.issued_at<=? AND c.expires_at>?`, hash(b.Token), hash(b.Browser), now, now).Scan(&issued)
-	if storage.IsNoRows(err) {
-		return 0, ErrLogin
-	}
-	return issued, err
 }
 
 // Applications 同时列出可复用的在线同意和仍有效的授权族，供用户按应用撤回。

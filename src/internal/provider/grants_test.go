@@ -20,7 +20,7 @@ func TestGrantLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		rand := identity.NewBrowserToken
-		b := Session{rand(), rand()}
+		b := identity.Operator{Token: rand(), Browser: rand()}
 		secret, verifier := rand(), rand()
 		storagetest.Synthetic(t, s, b.Token, b.Browser, secret)
 		client := func(id string) Client {
@@ -166,12 +166,33 @@ func TestGrantLifecycle(t *testing.T) {
 		if _, err := s.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE token_hash=?", now-120, hash(b.Token)); err != nil {
 			t.Fatal(err)
 		}
+		// 受限个人/共享账号可以正常证明会话，访问哪个应用仍由授权事务判定。
+		if info, err := b.Session(ctx, s, now); err != nil || info.UserID != 1 || info.IssuedAt != now-120 {
+			t.Fatal("正式会话摘要错误", err)
+		}
+		checkLogin := func(actor identity.Operator) {
+			t.Helper()
+			out, err := Start(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Silent: true, Challenge: oidc.ComputeS256Challenge(verifier)}, actor)
+			if !errors.Is(err, ErrLogin) || out != (Authorization{}) {
+				t.Fatal("非正式会话进入静默授权", err)
+			}
+		}
+		checkLogin(identity.Operator{Token: b.Token, Browser: rand()})
+		checkLogin(identity.Operator{Token: "bad", Browser: b.Browser})
+		// 单独改变用途模拟尚未完成二次验证，验证用户和浏览器相同也不能替代正式会话。
+		if _, err := s.Exec(ctx, "UPDATE login_credentials SET purpose='first' WHERE token_hash=?", hash(b.Token)); err != nil {
+			t.Fatal(err)
+		}
+		checkLogin(b)
+		if _, err := s.Exec(ctx, "UPDATE login_credentials SET purpose='session' WHERE token_hash=?", hash(b.Token)); err != nil {
+			t.Fatal(err)
+		}
 		shortAge := int64(30)
 		if _, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &shortAge}, b); !errors.Is(err, ErrLogin) {
 			t.Fatalf("超过 max_age 应返回 ErrLogin，实际 %v", err)
 		}
 		exactAge := int64(120)
-		if r := (Request{MaxAge: &exactAge}); !r.RequiresReauth(now-120, now) || r.RequiresReauth(now-119, now) {
+		if r := (Request{MaxAge: &exactAge}); !r.requiresReauth(now-120, now) || r.requiresReauth(now-119, now) {
 			t.Fatal("授权入口与数据库必须使用相同的到期边界")
 		}
 		if _, err := startInteractive(ctx, s, Request{Client: other.ID, Redirect: other.Redirect, Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier), MaxAge: &exactAge}, b); !errors.Is(err, ErrLogin) {
@@ -198,7 +219,7 @@ func TestGrantLifecycle(t *testing.T) {
 }
 
 // 令牌族测试每次显式发起新的同意，避免复用掩盖一次性授权挑战。
-func startInteractive(ctx context.Context, s *storage.Store, r Request, b Session) (string, error) {
+func startInteractive(ctx context.Context, s *storage.Store, r Request, b identity.Operator) (string, error) {
 	r.ForceConsent = true
 	result, err := Start(ctx, s, r, b)
 	return result.Handle, err

@@ -21,7 +21,7 @@ func TestTokenFamilyBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		rand := identity.NewBrowserToken
-		b := Session{rand(), rand()}
+		b := identity.Operator{Token: rand(), Browser: rand()}
 		secret, verifier := rand(), rand()
 		storagetest.Synthetic(t, s, b.Token, b.Browser, secret)
 		c, err := Authenticate(ctx, s, "alpha", secret+"alpha")
@@ -131,7 +131,8 @@ func TestTokenFamilyBoundaries(t *testing.T) {
 		}
 		online, background := issue("openid"), issue(offline)
 		expired := issue(offline)
-		hint := oidc.IDClaims{SID: expired.SID, Subject: expired.Subject, Audience: []string{c.ID}, Expires: time.Now().Unix() + 300}
+		hint := expired.claims
+		hint.Expires = time.Now().Unix() + 300
 		if err := EndSession(ctx, s, b, hint, c.Logout, false); err != nil {
 			t.Fatal(err)
 		}

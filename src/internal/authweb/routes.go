@@ -33,22 +33,21 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, acto
 		return a.management(w, r, p, actor)
 	}
 	if a.signing != nil {
-		b := provider.Session{Token: actor.Token, Browser: actor.Browser}
 		switch path {
 		case "/authorize", "/resume":
 			if r.Method != http.MethodGet {
 				return identity.ErrInvalidInput
 			}
-			return a.authorize(w, r, b)
+			return a.authorize(w, r, actor)
 		case "/consent":
-			return a.consent(w, r, p, b)
+			return a.consent(w, r, p, actor)
 		case "/end-session":
-			return a.endSession(w, r, p, b)
+			return a.endSession(w, r, p, actor)
 		case "/account/withdraw":
 			if r.Method != http.MethodPost || r.PostForm.Get("confirm") != "on" {
 				return identity.ErrInvalidInput
 			}
-			if err := provider.Withdraw(ctx, a.st, b, r.PostForm.Get("client_id")); err != nil {
+			if err := provider.Withdraw(ctx, a.st, actor, r.PostForm.Get("client_id")); err != nil {
 				return err
 			}
 			redirect(w, r, "/account")

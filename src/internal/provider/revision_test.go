@@ -17,7 +17,7 @@ func TestAuthorizationRevisionLifecycle(t *testing.T) {
 		if err := storage.Init(ctx, s, "https://id.example.org", time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		b := Session{identity.NewBrowserToken(), identity.NewBrowserToken()}
+		b := identity.Operator{Token: identity.NewBrowserToken(), Browser: identity.NewBrowserToken()}
 		secret, verifier := identity.NewBrowserToken(), identity.NewBrowserToken()
 		storagetest.Synthetic(t, s, b.Token, b.Browser, secret)
 		request := func(id, scope string) (Client, Request) {

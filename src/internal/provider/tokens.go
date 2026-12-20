@@ -21,18 +21,35 @@ const (
 
 // Tokens 的主体、认证时间和会话标识仅用于签发 ID Token。
 type Tokens struct {
-	Access              string `json:"access_token"`
-	Refresh             string `json:"refresh_token,omitempty"`
-	Type                string `json:"token_type"`
-	Expires             int64  `json:"expires_in"`
-	Scope               string `json:"scope"`
-	ID                  string `json:"id_token,omitempty"`
-	Subject, Nonce, SID string `json:"-"`
-	AuthTime            int64  `json:"-"`
+	Access  string `json:"access_token"`
+	Refresh string `json:"refresh_token,omitempty"`
+	Type    string `json:"token_type"`
+	Expires int64  `json:"expires_in"`
+	Scope   string `json:"scope"`
+	ID      string `json:"id_token,omitempty"`
+	claims  oidc.IDClaims
 }
 
 func (Tokens) String() string   { return "<redacted>" }
 func (Tokens) GoString() string { return "<redacted>" }
+
+// SignIDToken 只使用首次换码时从已核验授权族取得的声明。签名在事务提交后进行，
+// 刷新结果不携带受众，不能借用刷新响应再签发一次 ID Token。
+func (t *Tokens) SignIDToken(keys *oidc.KeySet, issuer string) error {
+	if keys == nil || issuer == "" || len(t.claims.Audience) != 1 || t.ID != "" {
+		return ErrGrant
+	}
+	claims := t.claims
+	claims.Issuer = issuer
+	claims.Issued = time.Now().Unix()
+	claims.Expires = claims.Issued + 300
+	token, err := keys.Sign(claims)
+	if err != nil {
+		return err
+	}
+	t.ID = token
+	return nil
+}
 
 // 授权确认、换码、刷新和 RP 退出采用同一锁序。锁账号保护安全版本，锁客户端保护密钥与回调，
 // 锁授权族使只更新子令牌的刷新也与主动撤销串行。预检后记录被清理时按失效处理。
@@ -97,7 +114,7 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		err := tx.QueryRow(ctx, `SELECT u.subject,c.secret_digest,g.redirect_uri,g.challenge,g.phase,g.scope,
  g.nonce,g.auth_time,g.expires_at,(`+active+`),(`+used+`),`+live+`
  FROM op_grants g`+joins+selector+" AND g.grant_hash=? AND g.user_id=?", now, key, c.ID, family, uid).Scan(
-			&sub, &digest, &redirect, &challenge, &status, &out.Scope, &out.Nonce, &out.AuthTime, &end, &valid, &consumed, &online)
+			&sub, &digest, &redirect, &challenge, &status, &out.Scope, &out.claims.Nonce, &out.claims.AuthTime, &end, &valid, &consumed, &online)
 		if storage.IsNoRows(err) {
 			return ErrGrant
 		}
@@ -140,7 +157,10 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 				return err
 			}
 		}
-		out.Subject, out.SID = encode(sub), encode(family)
+		if !refresh {
+			out.claims.Subject, out.claims.SID = encode(sub), encode(family)
+			out.claims.Audience = []string{c.ID}
+		}
 		out.Type = "Bearer"
 		out.Expires = min(end-now, accessLifetime)
 		add := func(kind string, ttl int64) (string, error) {

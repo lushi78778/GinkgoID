@@ -35,7 +35,7 @@ func TestCapacity(t *testing.T) {
 		}
 		must(storage.Init(ctx, s, "https://id.example.org", time.Now()))
 		random := identity.NewBrowserToken
-		b := Session{random(), random()}
+		b := identity.Operator{Token: random(), Browser: random()}
 		secret, verifier := random(), random()
 		storagetest.Synthetic(t, s, b.Token, b.Browser, secret)
 		client, err := Authenticate(ctx, s, "alpha", secret+"alpha")

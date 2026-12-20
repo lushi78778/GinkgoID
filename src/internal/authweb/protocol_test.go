@@ -17,7 +17,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
-	"github.com/lushi78778/GinkgoID/src/internal/provider"
+
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
 )
@@ -244,7 +244,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatal(err)
 		}
 		claims, err := a.signing.VerifyHint(hint, origin, time.Now().Unix())
-		if err != nil || claims.Nonce != "sample" {
+		if err != nil || claims.Nonce != "sample" || claims.Expires-claims.Issued != 300 || claims.Audience[0] != "alpha" || claims.AuthTime <= 0 || claims.AuthTime > claims.Issued {
 			t.Fatal("轮换后旧签名失效", err)
 		}
 		if _, err := a.signing.VerifyHint(hint, origin, claims.Expires); err == nil {
@@ -254,6 +254,14 @@ func TestProtocol(t *testing.T) {
 			t.Fatal("篡改提示")
 		}
 		rotated := machine("/token", "alpha", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {issued["refresh_token"].(string)}}, 200)
+		if _, ok := rotated["id_token"]; ok {
+			t.Fatal("刷新不得签发 ID Token")
+		}
+		for _, field := range []string{"claims", "auth_time", "sub", "nonce", "sid"} {
+			if _, ok := issued[field]; ok {
+				t.Fatal("内部签名参数被序列化到令牌响应", field)
+			}
+		}
 		access = rotated["access_token"].(string)
 		end := url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"https://unregistered.example.org/"}, "state": {"bye"}}
 		path := func() string { return "/end-session?" + end.Encode() }
@@ -296,7 +304,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatal("退出失败")
 		}
 		machine("/userinfo", access, nil, 401)
-		if _, err := provider.AuthTime(ctx, a.st, provider.Session{Token: token, Browser: browser}, time.Now().Unix()); err == nil {
+		if _, err := identity.SessionUser(ctx, a.st, token, browser, time.Now().Unix()); err == nil {
 			t.Fatal("本站会话残留")
 		}
 	})

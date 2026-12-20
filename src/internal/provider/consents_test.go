@@ -19,8 +19,8 @@ func TestOnlineConsentLifecycle(t *testing.T) {
 		if err := storage.Init(ctx, s, "https://id.example.org", time.Unix(now, 0)); err != nil {
 			t.Fatal(err)
 		}
-		b := Session{identity.NewBrowserToken(), identity.NewBrowserToken()}
-		peer := Session{identity.NewBrowserToken(), identity.NewBrowserToken()}
+		b := identity.Operator{Token: identity.NewBrowserToken(), Browser: identity.NewBrowserToken()}
+		peer := identity.Operator{Token: identity.NewBrowserToken(), Browser: identity.NewBrowserToken()}
 		secret, verifier := identity.NewBrowserToken(), identity.NewBrowserToken()
 		storagetest.Synthetic(t, s, b.Token, b.Browser, secret)
 		exec := func(q string, args ...any) {
@@ -44,14 +44,14 @@ func TestOnlineConsentLifecycle(t *testing.T) {
 		if err := s.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM op_grants WHERE grant_hash=? AND consent_at IS NOT NULL)", hash(initial.Handle)).Scan(&loggedConsent); err != nil || loggedConsent {
 			t.Fatal("拒绝不应登记 consent_at", err)
 		}
-		wantConsent := func(req Request, session Session) {
+		wantConsent := func(req Request, session identity.Operator) {
 			t.Helper()
 			req.Silent = true
 			if out, err := Start(ctx, s, req, session); !errors.Is(err, ErrConsentRequired) || out != (Authorization{}) {
 				t.Fatal("静默请求应返回 consent_required", err)
 			}
 		}
-		allow := func(req Request, session Session, version string) string {
+		allow := func(req Request, session identity.Operator, version string) string {
 			t.Helper()
 			req.ForceConsent, req.Silent = true, false
 			out, err := Start(ctx, s, req, session)
@@ -76,7 +76,7 @@ func TestOnlineConsentLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		tok, err := Exchange(ctx, s, c, out.Code, r.Redirect, verifier)
-		if err != nil || tok.Nonce != r.Nonce || tok.Scope != r.Scope || tok.Refresh != "" {
+		if err != nil || tok.claims.Nonce != r.Nonce || tok.Scope != r.Scope || tok.Refresh != "" {
 			t.Fatal("复用后的新授权码应绑定本次请求", err)
 		}
 		exec("UPDATE op_grants SET expires_at=? WHERE user_id=1", now-1)

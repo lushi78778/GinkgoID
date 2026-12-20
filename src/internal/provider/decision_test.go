@@ -23,7 +23,7 @@ func TestConsentReadWhileLocked(t *testing.T) {
 			t.Fatal(err)
 		}
 		rand := identity.NewBrowserToken
-		b := Session{rand(), rand()}
+		b := identity.Operator{Token: rand(), Browser: rand()}
 		storagetest.Synthetic(t, s, b.Token, b.Browser, rand())
 		r := Request{Client: "alpha", Redirect: "https://alpha.example.org/cb", Scope: "openid profile", State: "saved", Challenge: oidc.ComputeS256Challenge(rand())}
 		begin := func() string {
@@ -42,7 +42,7 @@ func TestConsentReadWhileLocked(t *testing.T) {
 			d == storage.DriverMySQL && strings.Contains(plan, "table=g type=ALL") {
 			t.Error("授权待办未按唯一句柄定位")
 		}
-		for _, wrong := range []Session{{rand(), b.Browser}, {b.Token, rand()}} {
+		for _, wrong := range []identity.Operator{{Token: rand(), Browser: b.Browser}, {Token: b.Token, Browser: rand()}} {
 			if _, err := Decide(ctx, s, wrong, handle, "", "policy"); !errors.Is(err, ErrGrant) {
 				t.Fatal("错配会话读取待办", err)
 			}
@@ -57,7 +57,7 @@ func TestConsentReadWhileLocked(t *testing.T) {
 			// 故意通过根 Store 模拟另一条请求，读取必须能在写事务结束前完成。
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			if err := Withdraw(probe, s, Session{rand(), b.Browser}, r.Client); !errors.Is(err, identity.ErrInvalidCredentials) {
+			if err := Withdraw(probe, s, identity.Operator{Token: rand(), Browser: b.Browser}, r.Client); !errors.Is(err, identity.ErrInvalidCredentials) {
 				return errors.New("无效会话撤回应在申请写锁之前返回")
 			}
 			start := time.Now()

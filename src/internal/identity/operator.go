@@ -22,6 +22,31 @@ func (o Operator) valid() bool {
 	return ok
 }
 
+// SessionInfo 只包含已核验的账号编号和认证时间，不包含凭据或管理权限。
+type SessionInfo struct {
+	UserID, IssuedAt int64
+}
+
+// Session 校验浏览器、正式会话、时间窗、账号状态和安全版本。
+// 返回值可用于定位账号和判断是否重新登录，不能替代业务写事务内的复核。
+func (o Operator) Session(ctx context.Context, st *storage.Store, now int64) (SessionInfo, error) {
+	if !o.valid() {
+		return SessionInfo{}, ErrInvalidCredentials
+	}
+	th, bh := digestKey(o.Token), digestKey(o.Browser)
+	var info SessionInfo
+	err := st.QueryRow(ctx, `SELECT u.id,c.issued_at FROM login_credentials c JOIN users u ON u.id=c.user_id
+ WHERE c.token_hash=? AND c.browser_hash=? AND c.purpose='session' AND c.issued_at<=? AND c.expires_at>?
+ AND u.status='active' AND u.security_version=c.security_version`, th[:], bh[:], now, now).Scan(&info.UserID, &info.IssuedAt)
+	if storage.IsNoRows(err) {
+		return SessionInfo{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return SessionInfo{}, storage.Classify(err)
+	}
+	return info, nil
+}
+
 func (o Operator) actor(ctx context.Context, s *storage.Store, admin, strong bool) (factorProof, error) {
 	now := time.Now().Unix()
 	p, err := proof(ctx, s, o.Token, o.Browser, now)

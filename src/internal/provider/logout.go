@@ -12,7 +12,7 @@ import (
 
 // EndSession 只接收已验签的退出提示。展示时只读，确认时在同一事务中
 // 复核提示归属、当前登记地址与授权状态，再清理该浏览器下的所有会话。
-func EndSession(ctx context.Context, s *storage.Store, b Session, hint oidc.IDClaims, uri string, confirm bool) error {
+func EndSession(ctx context.Context, s *storage.Store, b identity.Operator, hint oidc.IDClaims, uri string, confirm bool) error {
 	sid, err := base64.RawURLEncoding.Strict().DecodeString(hint.SID)
 	if err != nil || len(sid) != 32 || len(hint.Audience) != 1 {
 		return ErrGrant

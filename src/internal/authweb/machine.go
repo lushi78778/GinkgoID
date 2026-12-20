@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
-	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/provider"
 )
 
@@ -205,8 +203,7 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			now := time.Now().Unix()
-			t.ID, err = a.signing.Sign(oidc.IDClaims{Issuer: a.origin, Subject: t.Subject, Audience: []string{c.ID}, Issued: now, AuthTime: t.AuthTime, Expires: now + 300, Nonce: t.Nonce, SID: t.SID})
+			err = t.SignIDToken(a.signing, a.origin)
 		}
 	case "refresh_token":
 		if !fields(f, "grant_type", "refresh_token") || f.Get("refresh_token") == "" {

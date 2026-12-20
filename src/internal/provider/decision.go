@@ -29,7 +29,7 @@ type pendingConsent struct {
 	allowed        bool
 }
 
-func readPending(ctx context.Context, s *storage.Store, b Session, key []byte, now int64) (pendingConsent, error) {
+func readPending(ctx context.Context, s *storage.Store, b identity.Operator, key []byte, now int64) (pendingConsent, error) {
 	var p pendingConsent
 	v, c, session := &p.view, &p.client, &p.session
 	err := s.QueryRow(ctx, pendingConsentSQL, now, key, hash(b.Browser), hash(b.Token), now).Scan(
@@ -57,7 +57,7 @@ func readPending(ctx context.Context, s *storage.Store, b Session, key []byte, n
 
 // Decide 空决定只查看。有效待办由一次只读查询完成，提交或结束失效流程
 // 才获取写锁。锁外结果仅用于定位，持锁后重新取时并核对当前绑定和修订。
-func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, policyVersion string) (Consent, error) {
+func Decide(ctx context.Context, s *storage.Store, b identity.Operator, handle, decision, policyVersion string) (Consent, error) {
 	if decision != "" && decision != "allow" && decision != "deny" {
 		return Consent{}, ErrGrant
 	}

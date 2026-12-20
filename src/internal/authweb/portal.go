@@ -48,7 +48,7 @@ func (a *handler) authorizationResponse(w http.ResponseWriter, r *http.Request, 
 }
 
 // 未登录时仅保留已校验的授权参数，签名绑定当前浏览器。重认证必须签发不同凭据。
-func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.Session) error {
+func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b identity.Operator) error {
 	if err := a.admitPage(r); err != nil {
 		return err
 	}
@@ -107,34 +107,28 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			maxAge := int64(n)
 			request.MaxAge = &maxAge
 		}
-		issued, err := provider.AuthTime(r.Context(), a.st, b, now)
-		if err != nil && !errors.Is(err, provider.ErrLogin) {
-			return err
-		}
-		need := err != nil || request.RequiresReauth(issued, now) || strings.Contains(prompt, "login")
+		request.ForceLogin = strings.Contains(prompt, "login")
 		request.ForceConsent = strings.Contains(prompt, "consent")
 		request.Silent = prompt == "none"
-		if request.Silent && need {
-			return reject("login_required")
-		}
 		if !request.Silent {
 			put(w, resumeOP, "", -1)
 			put(w, flowOP, "", -1)
 		}
-		if need {
-			request.MinAuthTime = now
-			data, _ := json.Marshal(pendingOP{request, now + 600, a.resumeTag(b.Browser, b.Token)})
-			raw := base64.RawURLEncoding.EncodeToString(data)
-			if len(raw) > 3600 {
-				return reject("invalid_request")
-			}
-			put(w, resumeOP, raw+"."+a.resumeTag(b.Browser, raw), 600)
-			// 授权 GET 不撤销原登录。强制重新认证使用独立入口，恢复时拒绝原凭据。
-			redirect(w, r, "/reauth")
-			return nil
-		}
 	}
 	result, err := provider.Start(r.Context(), a.st, request, b)
+	// 仅首次交互请求可跳转重新登录。静默请求和恢复失败都按协议返回错误，避免重定向循环。
+	if errors.Is(err, provider.ErrLogin) && !request.Silent && r.URL.Path == "/authorize" {
+		request.MinAuthTime = now
+		data, _ := json.Marshal(pendingOP{request, now + 600, a.resumeTag(b.Browser, b.Token)})
+		raw := base64.RawURLEncoding.EncodeToString(data)
+		if len(raw) > 3600 {
+			a.authorizationResponse(w, r, request.Redirect, request.State, "error", "invalid_request")
+			return nil
+		}
+		put(w, resumeOP, raw+"."+a.resumeTag(b.Browser, raw), 600)
+		redirect(w, r, "/reauth")
+		return nil
+	}
 	var denied string
 	switch {
 	case errors.Is(err, provider.ErrLogin):
@@ -172,7 +166,7 @@ func (a *handler) resumeTag(browser, raw string) string {
 	return base64.RawURLEncoding.EncodeToString(a.mac("op-resume", browser, raw))
 }
 
-func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b provider.Session) error {
+func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b identity.Operator) error {
 	decision := ""
 	if r.Method == "POST" {
 		decision = r.PostForm.Get("decision")
@@ -203,7 +197,7 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b pro
 }
 
 // 退出确认提交时重新校验签名、会话归属和独立白名单，拒绝跨浏览器复用。
-func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b provider.Session) error {
+func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b identity.Operator) error {
 	if err := a.admitPage(r); err != nil {
 		return err
 	}

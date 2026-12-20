@@ -165,26 +165,10 @@ func checkSharedClient(ctx context.Context, tx *storage.Store, id int64) error {
 	return nil
 }
 
-// SessionUser 只接受正式会话。写操作仍需在业务事务内复核当前权限。
+// SessionUser 供只需要主体编号的账号入口使用，与授权预检共用正式会话判定。
 func SessionUser(ctx context.Context, st *storage.Store, token, browser string, now int64) (int64, error) {
-	if _, ok := decodeToken32(token); !ok {
-		return 0, ErrInvalidCredentials
-	}
-	if _, ok := decodeToken32(browser); !ok {
-		return 0, ErrInvalidCredentials
-	}
-	th, bh := digestKey(token), digestKey(browser)
-	var id int64
-	err := st.QueryRow(ctx, `SELECT u.id FROM login_credentials c JOIN users u ON u.id=c.user_id
- WHERE c.token_hash=? AND c.browser_hash=? AND c.purpose='session' AND c.issued_at<=? AND c.expires_at>?
- AND u.status='active' AND u.security_version=c.security_version`, th[:], bh[:], now, now).Scan(&id)
-	if storage.IsNoRows(err) {
-		return 0, ErrInvalidCredentials
-	}
-	if err != nil {
-		return 0, storage.Classify(err)
-	}
-	return id, nil
+	session, err := (Operator{Token: token, Browser: browser}).Session(ctx, st, now)
+	return session.UserID, err
 }
 
 // LogoutBrowser 一次清除当前浏览器历次登录及未完成首验，保留其他浏览器。
