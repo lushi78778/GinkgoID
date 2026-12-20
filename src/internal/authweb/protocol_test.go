@@ -191,6 +191,25 @@ func TestProtocol(t *testing.T) {
 		data := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirectURI}, "code": {u.Query().Get("code")}, "code_verifier": {verifier}}
 		machine("/token", "", data, 401)
 		machine("/token", "beta", data, 400)
+		// 请求格式错误与已认证客户端提交失效凭据的错误不同。
+		for _, bad := range []url.Values{
+			{}, {"grant_type": {"refresh_token", "authorization_code"}},
+			{"grant_type": {"authorization_code"}, "redirect_uri": {redirectURI}, "code_verifier": {verifier}},
+			{"grant_type": {"refresh_token"}, "refresh_token": {""}},
+		} {
+			if machine("/token", "alpha", bad, 400)["error"] != "invalid_request" {
+				t.Error("必填字段缺失、空值或重复时应返回 invalid_request")
+			}
+		}
+		if machine("/token", "alpha", url.Values{"grant_type": {"password"}}, 400)["error"] != "unsupported_grant_type" {
+			t.Fatal("未声明的授权类型错误响应不正确")
+		}
+		// 首次提交缺少 verifier 时不消费授权码。后续补齐仍可正常换码。
+		data.Del("code_verifier")
+		if machine("/token", "alpha", data, 400)["error"] != "invalid_request" {
+			t.Fatal("漏传 verifier 的错误响应")
+		}
+		data.Set("code_verifier", verifier)
 		issued := machine("/token", "alpha", data, 200)
 		access := issued["access_token"].(string)
 		hint := issued["id_token"].(string)
@@ -205,6 +224,21 @@ func TestProtocol(t *testing.T) {
 		if machine("/introspect", "alpha", values, 200)["active"] != true {
 			t.Fatal("跨应用撤销")
 		}
+		// 另取一个授权族。重放缺少 verifier 的已用码也必须撤销该族，不能影响第一个授权族。
+		extra := post(consent(), "/consent", url.Values{"decision": {"allow"}}, 303)
+		extraURI, err := url.Parse(extra.Header().Get("Location"))
+		if err != nil || extraURI.Query().Get("code") == "" {
+			t.Fatal("独立授权失败")
+		}
+		data.Set("code", extraURI.Query().Get("code"))
+		second := machine("/token", "alpha", data, 200)
+		data.Del("code_verifier")
+		if machine("/token", "alpha", data, 400)["error"] != "invalid_request" {
+			t.Fatal("重放请求格式错误")
+		}
+		machine("/userinfo", second["access_token"].(string), nil, 401)
+		machine("/userinfo", access, nil, 200)
+
 		a.signing, err = oidc.NewKeySet(next, [][]byte{pub})
 		if err != nil {
 			t.Fatal(err)
@@ -231,6 +265,32 @@ func TestProtocol(t *testing.T) {
 		page := get(path(), 200)
 		machine("/userinfo", access, nil, 200)
 		end.Set("confirm", "yes")
+		// 两个标签页的退出确认不能串用。改动参数不应清理会话或返回重定向。
+		end.Set("id_token_hint", second["id_token"].(string))
+		post(page, "/end-session", end, 403)
+		end.Set("id_token_hint", hint)
+		end.Set("state", "other")
+		if stale := post(page, "/end-session", end, 403); stale.Header().Get("Location") != "" || jar[sessionCookie] == nil {
+			t.Fatal("退出确认必须绑定已展示的表单")
+		}
+		end.Set("state", "bye")
+		end.Del("post_logout_redirect_uri")
+		post(page, "/end-session", end, 403)
+		end.Set("post_logout_redirect_uri", "https://alpha.example.org/logout")
+		machine("/userinfo", access, nil, 200)
+		// 模拟管理员在确认页停留期间调整退出地址。即使旧表单仍可验签也不能回跳。
+		setReturn := func(uri string) {
+			t.Helper()
+			if _, err := a.st.Exec(ctx, "UPDATE op_clients SET logout_uri=? WHERE client_id='alpha'", uri); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setReturn("https://alpha.example.org/other")
+		if stale := post(page, "/end-session", end, 400); stale.Header().Get("Location") != "" || jar[sessionCookie] == nil {
+			t.Fatal("旧退出地址不能消费会话")
+		}
+		machine("/userinfo", access, nil, 200)
+		setReturn("https://alpha.example.org/logout")
 		w = post(page, "/end-session", end, 303)
 		if w.Header().Get("Location") != "https://alpha.example.org/logout?state=bye" || len(jar) != 0 {
 			t.Fatal("退出失败")

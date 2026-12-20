@@ -34,6 +34,22 @@ type Tokens struct {
 func (Tokens) String() string   { return "<redacted>" }
 func (Tokens) GoString() string { return "<redacted>" }
 
+// 授权确认、换码、刷新和 RP 退出采用同一锁序。锁账号保护安全版本，锁客户端保护密钥与回调，
+// 锁授权族使只更新子令牌的刷新也与主动撤销串行。预检后记录被清理时按失效处理。
+func lockFamily(ctx context.Context, tx *storage.Store, uid int64, client string, family []byte) error {
+	err := tx.LockUser(ctx, uid)
+	if err == nil {
+		err = tx.LockClient(ctx, client)
+	}
+	if err == nil {
+		err = tx.LockGrant(ctx, family)
+	}
+	if errors.Is(err, storage.ErrNotFound) {
+		return ErrGrant
+	}
+	return err
+}
+
 // Exchange 和 Refresh 共用锁顺序。先确认归属，再处理重放，最后校验首次兑换的绑定。
 func Exchange(ctx context.Context, s *storage.Store, c Client, code, uri, verifier string) (Tokens, error) {
 	return issue(ctx, s, c, code, uri, verifier, false)
@@ -70,18 +86,7 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 	}
 	replay := false
 	err = s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := tx.LockUser(ctx, uid); err != nil {
-			return err
-		}
-		// 轮换、暂停和发布修订共用客户端行锁。旧批准不能跨越客户端变更兑换。
-		if err := tx.LockClient(ctx, c.ID); err != nil {
-			return err
-		}
-		// 刷新只写子令牌。若在读取族状态之后才遇到并发撤销，会错误返回已无效的后继。
-		if err := tx.LockGrant(ctx, family); err != nil {
-			if errors.Is(err, storage.ErrNotFound) {
-				return ErrGrant
-			}
+		if err := lockFamily(ctx, tx, uid, c.ID, family); err != nil {
 			return err
 		}
 		now := time.Now().Unix()

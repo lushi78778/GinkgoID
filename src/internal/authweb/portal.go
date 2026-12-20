@@ -91,13 +91,8 @@ func (a *handler) authorize(w http.ResponseWriter, r *http.Request, b provider.S
 			return reject("invalid_request")
 		}
 		scopes, err := model.ParseScopeList(q.Get("scope"))
-		if err != nil || !model.HasScope(q.Get("scope"), "openid") {
+		if err != nil || !c.AllowsScopes(scopes) {
 			return reject("invalid_scope")
-		}
-		for _, scope := range scopes {
-			if scope != "openid" && scope != "profile" && !(scope == "offline_access" && c.Offline) {
-				return reject("invalid_scope")
-			}
 		}
 		request = provider.Request{Client: c.ID, Redirect: c.Redirect, Scope: strings.Join(scopes, " "), State: state, Nonce: q.Get("nonce"), Challenge: q.Get("code_challenge")}
 		prompt := q.Get("prompt")
@@ -227,21 +222,20 @@ func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b 
 	if err != nil || len(state) > 512 || !safeOP(state) {
 		return identity.ErrInvalidInput
 	}
-	c, err := provider.Lookup(r.Context(), a.st, claims.Audience[0])
-	if err != nil || uri != "" && uri != c.Logout || q.Has("client_id") && q.Get("client_id") != c.ID {
+	client := claims.Audience[0]
+	if q.Has("client_id") && q.Get("client_id") != client {
 		return identity.ErrInvalidInput
 	}
-	if err := provider.CheckHint(r.Context(), a.st, b, claims); err != nil {
+	confirm := r.Method == http.MethodPost
+	if err := provider.EndSession(r.Context(), a.st, b, claims, uri, confirm); err != nil {
 		return err
 	}
-	if r.Method == "GET" {
+	if !confirm {
 		allowCallback(w, uri)
-		p.Screen, p.Provider, p.Hint, p.ReturnURI, p.State = "end", c.ID, hint, uri, state
+		p.Screen, p.Provider, p.Hint, p.ReturnURI, p.State = "end", client, hint, uri, state
 		return nil
 	}
-	if err := a.logout(w, r, b.Browser); err != nil {
-		return err
-	}
+	clearBrowserCookies(w)
 	if uri == "" {
 		redirect(w, r, "/login")
 	} else {
@@ -254,10 +248,15 @@ func (a *handler) logout(w http.ResponseWriter, r *http.Request, browser string)
 	if err := identity.LogoutBrowser(r.Context(), a.st, browser); err != nil {
 		return err
 	}
+	clearBrowserCookies(w)
+	return nil
+}
+
+// 两个退出入口都在数据库提交成功后清理同一组 Cookie。
+func clearBrowserCookies(w http.ResponseWriter) {
 	for _, name := range []string{browserCookie, sessionCookie, signupCookie, resetCookie, setupCookie, emailCookie, stateCookie, flowCookie, flowOP, resumeOP} {
 		put(w, name, "", -1)
 	}
-	return nil
 }
 
 // 浏览器可能对表单提交后的 303 继续执行 form-action。只加入已登记的 HTTPS 源。

@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.4">v2.2.4</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.5">v2.2.5</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -80,8 +80,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | 版本信息 | 本次文档草案核对结果 |
 | --- | --- |
 | 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
-| 当前标签 | [v2.2.4](https://github.com/lushi78778/GinkgoID/tree/v2.2.4) |
-| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.4`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
+| 当前标签 | [v2.2.5](https://github.com/lushi78778/GinkgoID/tree/v2.2.5) |
+| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.5`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
 | 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
 | Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
 
@@ -498,7 +498,7 @@ sequenceDiagram
 
 ### 7.5 RP 退出
 
-RP 先销毁本站会话。需要联动 OP 时，导航至 Discovery 的 `end_session_endpoint`，带当前 OP 会话对应且仍有效的 `id_token_hint`、精确登记的 `post_logout_redirect_uri` 和由 RP 保存的一次性退出 `state`。用户确认后，OP 撤销当前浏览器相关会话与派生授权，RP 核对退出 state。其他浏览器以及其他网站的本地会话仍按各自生命周期管理。
+RP 先销毁本站会话。需要联动 OP 时，导航至 Discovery 的 `end_session_endpoint`，带当前 OP 会话对应且仍有效的 `id_token_hint`、精确登记的 `post_logout_redirect_uri` 和由 RP 保存的一次性退出 `state`。确认表单绑定本页提示、退出地址和 `state`。用户提交后，OP 在同一事务中核对当前登记地址、会话及授权族状态，撤销当前浏览器相关会话与派生授权，RP 核对退出 state。其他浏览器以及其他网站的本地会话仍按各自生命周期管理。
 
 <a id="protocol-endpoints"></a>
 ### 7.6 协议端点与兼容性
@@ -576,6 +576,7 @@ OP 可作为两家平台的 OAuth 客户端。每家分别在平台创建应用�
 | 授权请求 400 | 客户端状态、完整回调、S256、必需参数、重复及不支持的参数 |
 | `login_required` / `consent_required` | `prompt=none` 的前置条件，视情况重新发起交互流程 |
 | `invalid_client` | 后端 Basic 认证、轮换后密钥及所用环境 |
+| `invalid_request` | 核对令牌表单的必填项、重复字段、内容类型及参数位置。换码结果不明时勿重试旧码。 |
 | `invalid_grant` | 授权码时间、是否已消费、回调与 verifier、刷新重放 |
 | ID Token 验签失败 | 正确 issuer 和算法、JWKS 缓存及 `kid` |
 | 429 / 503 | 遵守 `Retry-After`，核对限流及 OP 就绪状态 |
@@ -757,7 +758,7 @@ GinkgoID/
 | [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
 | [authweb](src/internal/authweb) | `handler.go` 装配和入口分流，`browser.go` 浏览器请求校验，`routes.go` 路径分派，`render.go` 响应与模板。账号、登录、协议和门户的具体入口见下表。 |
 | [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`management.go`/`portal.go` 管理，`governance.go` 注销。 |
-| [provider](src/internal/provider) | `grants.go` 授权状态，`decision.go` 确认与签码，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订。 |
+| [provider](src/internal/provider) | `grants.go` 授权状态，`decision.go` 确认与签码，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订，`logout.go` 退出确认与会话清理。 |
 | [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
 | [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
 | [docs](docs) | 文档源码、公开内容生成器和生成 HTML。 |
@@ -1252,10 +1253,10 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
   -run 'Test(Chromium|CrossSite|SharedSiteBrowser)' ./src/internal/authweb
 ~~~
 
-测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、退出、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
+测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、离线刷新与整族撤销、退出隔离、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.2.4
+node test/browser/public-browser.cjs https://id.example.org v2.2.5
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
@@ -1411,6 +1412,7 @@ GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网�
 | 2.2.2 | 管理写操作统一走网页实际调用的业务入口，统一凭据变更后的会话续签、本地与第三方注册建号事务。 |
 | 2.2.3 | 集中站点来源和协议分流，账号页与隐私页按请求使用只读快照，拆分浏览器校验、路由和渲染。 |
 | 2.2.4 | 授权确认页只读查询，清理过期安全预算时按联合主键批量删除，补充双库执行计划与持锁测试。 |
+| 2.2.5 | MySQL 8.4 LTS 为最低支持系列。统一 OIDC 授权、撤销、退出确认与令牌端点错误处理，覆盖两库精确匹配和并发刷新。 |
 
 ### 17.2 后续维护方向（讨论项）
 

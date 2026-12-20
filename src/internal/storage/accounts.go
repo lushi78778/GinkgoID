@@ -1,6 +1,9 @@
 package storage
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // InsertAccount 写入账号基础行，角色、策略和凭据由调用方在同一事务内写入。
 func (s *Store) InsertAccount(ctx context.Context, subject [16]byte, username, status string, now int64) (int64, error) {
@@ -54,7 +57,12 @@ func (s *Store) lockRow(ctx context.Context, q string, id any) error {
 		q += " FOR UPDATE"
 	}
 	var got int64
-	return Classify(s.QueryRow(ctx, q, id).Scan(&got))
+	err := s.QueryRow(ctx, q, id).Scan(&got)
+	// 预检后目标可能已被清理。保留底层未命中语义，同时让业务按锁对象映射失效原因。
+	if IsNoRows(err) {
+		return errors.Join(ErrNotFound, err)
+	}
+	return Classify(err)
 }
 
 // ReplacePassword 只接受刚刚完成验证的那一版摘要。并发改密后旧证明不能覆盖新密码。

@@ -188,6 +188,7 @@ func SessionUser(ctx context.Context, st *storage.Store, token, browser string, 
 }
 
 // LogoutBrowser 一次清除当前浏览器历次登录及未完成首验，保留其他浏览器。
+// 普通退出自主开启事务。RP 退出传入已锁定授权族的事务，使复核和撤销一起提交。
 func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error {
 	if _, ok := decodeToken32(browser); !ok {
 		return ErrInvalidInput
@@ -195,7 +196,7 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 	bh := digestKey(browser)
 	// 登记挑战绑定到会话，随会话失效。独立登录挑战需要显式取消。
 	scope := keyScope(browser, "")
-	return st.RetryTx(ctx, func(tx *storage.Store) error {
+	clearBrowser := func(tx *storage.Store) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM op_consents WHERE session_key IN (SELECT token_hash FROM login_credentials WHERE browser_hash=?)", bh[:]); err != nil {
 			return err
 		}
@@ -211,7 +212,11 @@ func LogoutBrowser(ctx context.Context, st *storage.Store, browser string) error
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM login_credentials WHERE browser_hash=?", bh[:])
 		return err
-	})
+	}
+	if st.InTx() {
+		return clearBrowser(st)
+	}
+	return st.RetryTx(ctx, clearBrowser)
 }
 
 // 动态码和经过设备用户验证的通行密钥共用会话期限，调用前须锁定用户并复核身份。

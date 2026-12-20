@@ -37,6 +37,11 @@ func protocolError(w http.ResponseWriter, status int, code string) {
 	respond(w, status, map[string]string{"error": code})
 }
 
+func invalidClient(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="oidc"`)
+	protocolError(w, http.StatusUnauthorized, "invalid_client")
+}
+
 func fields(v url.Values, allowed ...string) bool {
 	for k, items := range v {
 		if len(items) != 1 || len(items[0]) > 8192 {
@@ -119,7 +124,7 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/x-www-form-urlencoded" {
+	if err != nil || len(r.Header.Values("Content-Type")) != 1 || media != "application/x-www-form-urlencoded" {
 		protocolError(w, 415, "invalid_request")
 		return
 	}
@@ -141,8 +146,7 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := provider.Authenticate(ctx, a.st, id, secret)
 	if errors.Is(err, provider.ErrClient) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="oidc"`)
-		protocolError(w, 401, "invalid_client")
+		invalidClient(w)
 		return
 	}
 	if err != nil {
@@ -182,20 +186,30 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]any{"active": true, "sub": i.Subject, "scope": i.Scope, "exp": i.Expires, "client_id": c.ID})
 		return
 	}
+	if len(f["grant_type"]) != 1 || f.Get("grant_type") == "" {
+		protocolError(w, 400, "invalid_request")
+		return
+	}
 	var t provider.Tokens
 	switch f.Get("grant_type") {
 	case "authorization_code":
-		if !fields(f, "grant_type", "code", "redirect_uri", "code_verifier") {
+		if !fields(f, "grant_type", "code", "redirect_uri", "code_verifier") || f.Get("code") == "" {
 			protocolError(w, 400, "invalid_request")
 			return
 		}
-		t, err = provider.Exchange(ctx, a.st, c, f.Get("code"), f.Get("redirect_uri"), f.Get("code_verifier"))
+		// 已消费码即使缺少回调或 verifier 也要先检查重放，不能提前跳过整族撤销。
+		uri, verifier := f.Get("redirect_uri"), f.Get("code_verifier")
+		t, err = provider.Exchange(ctx, a.st, c, f.Get("code"), uri, verifier)
+		if errors.Is(err, provider.ErrGrant) && (uri == "" || verifier == "") {
+			protocolError(w, 400, "invalid_request")
+			return
+		}
 		if err == nil {
 			now := time.Now().Unix()
 			t.ID, err = a.signing.Sign(oidc.IDClaims{Issuer: a.origin, Subject: t.Subject, Audience: []string{c.ID}, Issued: now, AuthTime: t.AuthTime, Expires: now + 300, Nonce: t.Nonce, SID: t.SID})
 		}
 	case "refresh_token":
-		if !fields(f, "grant_type", "refresh_token") {
+		if !fields(f, "grant_type", "refresh_token") || f.Get("refresh_token") == "" {
 			protocolError(w, 400, "invalid_request")
 			return
 		}
@@ -204,7 +218,12 @@ func (a *handler) machine(w http.ResponseWriter, r *http.Request) {
 		protocolError(w, 400, "unsupported_grant_type")
 		return
 	}
-	if errors.Is(err, provider.ErrGrant) || errors.Is(err, provider.ErrClient) {
+	if errors.Is(err, provider.ErrClient) {
+		// 入口认证至持锁复核之间可能发生客户端换密。
+		invalidClient(w)
+		return
+	}
+	if errors.Is(err, provider.ErrGrant) {
 		protocolError(w, 400, "invalid_grant")
 		return
 	}

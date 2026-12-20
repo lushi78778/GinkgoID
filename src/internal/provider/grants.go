@@ -59,6 +59,19 @@ func (c Client) validFor(id string) bool {
 	return id != "" && c.ID == id && model.ValidateRedirectURI(c.Redirect) == nil && model.ValidateRedirectURI(c.Logout) == nil
 }
 
+// AllowsScopes 由授权入口与持锁后的客户端复核共用。调用前先解析 scope 语法。
+func (c Client) AllowsScopes(scopes []string) bool {
+	if !slices.Contains(scopes, "openid") {
+		return false
+	}
+	for _, v := range scopes {
+		if v != "openid" && v != "profile" && !(v == "offline_access" && c.Offline) {
+			return false
+		}
+	}
+	return true
+}
+
 // Authenticate 仅接受高熵客户端秘密，明文不存库。
 func Authenticate(ctx context.Context, s *storage.Store, id, secret string) (Client, error) {
 	c, err := Lookup(ctx, s, id)
@@ -127,11 +140,14 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 		return out, err
 	}
 	scopes, err := model.ParseScopeList(r.Scope)
-	if err != nil || !oidc.ValidateCodeChallenge(r.Challenge) || !slices.Contains(scopes, "openid") {
+	if err != nil || !oidc.ValidateCodeChallenge(r.Challenge) {
 		return out, ErrGrant
 	}
 	err = s.WithTx(ctx, func(tx *storage.Store) error {
 		if err := tx.LockUser(ctx, ctxUser); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return ErrLogin
+			}
 			return err
 		}
 		if err := tx.LockClient(ctx, r.Client); err != nil {
@@ -144,13 +160,8 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 		if err != nil {
 			return err
 		}
-		if c.Redirect != r.Redirect {
+		if c.Redirect != r.Redirect || !c.AllowsScopes(scopes) {
 			return ErrGrant
-		}
-		for _, v := range scopes {
-			if v != "openid" && v != "profile" && !(v == "offline_access" && c.Offline) {
-				return ErrGrant
-			}
 		}
 		now := time.Now().Unix()
 		var session consentSession
@@ -233,6 +244,9 @@ func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) e
 	}
 	return s.WithTx(ctx, func(tx *storage.Store) error {
 		if err := tx.LockUser(ctx, id); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return identity.ErrInvalidCredentials
+			}
 			return err
 		}
 		current, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix())
@@ -270,27 +284,6 @@ func AuthTime(ctx context.Context, s *storage.Store, b Session, now int64) (int6
 		return 0, ErrLogin
 	}
 	return issued, err
-}
-
-// CheckHint 仅接受当前登录凭据实际派生的 ID Token。
-func CheckHint(ctx context.Context, s *storage.Store, b Session, c oidc.IDClaims) error {
-	sid, err := base64.RawURLEncoding.Strict().DecodeString(c.SID)
-	if err != nil || len(sid) != 32 || len(c.Audience) != 1 {
-		return ErrGrant
-	}
-	var sub []byte
-	now := time.Now().Unix()
-	err = s.QueryRow(ctx, `SELECT u.subject FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.client_id=? AND g.session_hash=? AND g.browser_hash=? AND g.phase='issued' AND g.expires_at>? AND `+active+" AND "+live, sid, c.Audience[0], hash(b.Token), hash(b.Browser), now, now).Scan(&sub)
-	if storage.IsNoRows(err) {
-		return ErrGrant
-	}
-	if err != nil {
-		return err
-	}
-	if encode(sub) != c.Subject {
-		return ErrGrant
-	}
-	return nil
 }
 
 // Applications 同时列出可复用的在线同意和仍有效的授权族，供用户按应用撤回。

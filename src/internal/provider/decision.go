@@ -84,10 +84,7 @@ func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, 
 	}
 	var out Consent
 	err := s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := tx.LockUser(ctx, id); err != nil {
-			return err
-		}
-		if err := tx.LockClient(ctx, client); err != nil {
+		if err := lockFamily(ctx, tx, id, client, key); err != nil {
 			return err
 		}
 		now := time.Now().Unix()

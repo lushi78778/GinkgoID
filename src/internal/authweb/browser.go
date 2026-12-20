@@ -67,7 +67,12 @@ func (a *handler) browserPage(r *http.Request, actor identity.Operator) *page {
 		if route == "/login" {
 			route += ":" + p.Name
 		}
-		return base64.RawURLEncoding.EncodeToString(a.mac("form", actor.Browser, actor.Token, route, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion))
+		parts := []string{"form", actor.Browser, actor.Token, route, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion}
+		// 同一浏览器可能同时打开多个 RP 退出页。确认只对这一页展示的参数有效。
+		if route == "/end-session" {
+			parts = append(parts, p.Hint, p.ReturnURI, p.State)
+		}
+		return base64.RawURLEncoding.EncodeToString(a.mac(parts...))
 	}
 
 	return &p
@@ -103,6 +108,9 @@ func (a *handler) acceptForm(w http.ResponseWriter, r *http.Request, p *page, br
 	}
 	if path == "/login" {
 		p.Name = r.PostForm.Get("username")
+	}
+	if path == "/end-session" {
+		p.Hint, p.ReturnURI, p.State = r.PostForm.Get("id_token_hint"), r.PostForm.Get("post_logout_redirect_uri"), r.PostForm.Get("state")
 	}
 	if !hmac.Equal([]byte(p.CSRF(path)), []byte(r.PostForm.Get("csrf"))) {
 		http.Error(w, "页面已过期，请重新打开", 403)

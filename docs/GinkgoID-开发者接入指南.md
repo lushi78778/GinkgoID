@@ -111,8 +111,8 @@ grant_type=authorization_code&code=<授权码>&redirect_uri=<表单编码后的�
 | 功能 | 调用与生命周期 |
 | --- | --- |
 | 刷新 | 获准离线刷新且用户同意 `offline_access` 后，使用 Basic 认证 POST `grant_type=refresh_token` 与 `refresh_token`（省略 `scope`）；响应不包含 ID Token。 |
-| 轮换 | 每次刷新均轮换 Refresh Token，单枚最长 30 天，整族最长 90 天。RP 须串行刷新并原子持久化新令牌；旧令牌重用将导致整族被撤销。 |
-| 撤销 | 使用 Basic 认证 POST `token`（及可选 `token_type_hint`）至 `/revoke`。撤销所属授权族中的有效令牌将使整族失效；对未知或已失效令牌亦可能返回 HTTP 200。 |
+| 轮换 | 每次刷新均轮换 Refresh Token，单枚最长 30 天，整族自首次换码起最长 90 天。临近族到期时，访问令牌和刷新令牌均受剩余期限限制，按响应的 `expires_in` 使用访问令牌。RP 须串行刷新并原子持久化新令牌；旧令牌重用将导致整族被撤销。 |
+| 撤销 | 使用 Basic 认证 POST `token`（及可选 `token_type_hint`）至 `/revoke`。撤销所属授权族中的有效令牌将使整族失效；对未知或其他客户端的令牌同样返回 HTTP 200。该操作保留其他授权族和在线同意。 |
 | 内省 | 获批 RP 使用 Basic 认证 POST `token`（及可选 `token_type_hint`）至 `/introspect`，仅可查询本客户端签发的 Access Token；无效或他方令牌返回 `active: false`。 |
 
 离线授权在 OP 浏览器会话到期后仍可继续使用，但账号处置、主动退出、同意撤回、密码重置或客户端风控均可能令 OP 凭据提前失效。RP 应自行设置合理的本地会话期限，并在收到 `invalid_token` 或 `invalid_grant` 时立即清理失效凭据、引导用户重新授权。
@@ -138,6 +138,8 @@ sequenceDiagram
     B->>R: 核对退出 state，展示已退出页面
 ```
 
+OP 将确认表单绑定到本次退出提示、回调和 `state`。请保留每个标签页自己的退出状态。OP 在确认时会重新检查当前授权、会话和登记地址，回调地址变更或凭据已失效时不会重定向到旧地址。详见 [RP 发起退出规范](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout)。
+
 用户在 OP 确认后，仅结束当前浏览器配置的 OP 会话及派生凭据；其他设备的 OP 会话及其他 RP 的本地会话不受影响。若 `id_token_hint` 过期、无有效 OP 会话或用户取消退出，RP 应保持本站已退出状态。
 
 ## 8. 联调验收与常见排障
@@ -149,6 +151,7 @@ sequenceDiagram
 | 审核或领密失败 | 账号权限角色，以及是否需要通过 `/reauth` 刷新 5 分钟强认证窗口。 |
 | 授权请求返回 400 | 应用是否处于已启用状态、回调地址逐字符匹配、PKCE `S256` 参数、重复或未支持参数。 |
 | `invalid_client` | `client_id` 与 `client_secret` 是否匹配当前环境、Basic 编码是否正确、密钥轮换后 RP 是否已重载配置。 |
+| `invalid_request` | 对照 [OAuth 2.0 令牌错误响应](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2) 检查必填、空值和重复字段。已消费码的重放即使漏传 verifier 仍会撤销对应授权族。 |
 | `invalid_grant` | 授权码是否已消费或超时、`code_verifier` / `redirect_uri` 是否一致、Refresh Token 是否重用或已被撤销。 |
 | 429 或 503 | OP 内置入口限流或上游/网络波动所致；请展示可恢复提示并遵循 `Retry-After`，切勿在结果未知时盲目重放换码或刷新。 |
 

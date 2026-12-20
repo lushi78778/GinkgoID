@@ -28,6 +28,11 @@ func TestTokenFamilyBoundaries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// 模拟 HTTP 入口验证后客户端已不存在。锁未命中也应返回领域错误。
+		missing := Request{Client: "gone", Redirect: "https://gone.example.org/cb", Scope: "openid", Challenge: oidc.ComputeS256Challenge(verifier)}
+		if _, err := Start(ctx, s, missing, b); !errors.Is(err, ErrClient) {
+			t.Errorf("获取客户端锁时记录已被清理，应返回 ErrClient，实际为 %v", err)
+		}
 		code := func(scope string) string {
 			t.Helper()
 			req := Request{Client: c.ID, Redirect: c.Redirect, Scope: scope, Challenge: oidc.ComputeS256Challenge(verifier)}
@@ -127,13 +132,17 @@ func TestTokenFamilyBoundaries(t *testing.T) {
 		online, background := issue("openid"), issue(offline)
 		expired := issue(offline)
 		hint := oidc.IDClaims{SID: expired.SID, Subject: expired.Subject, Audience: []string{c.ID}, Expires: time.Now().Unix() + 300}
-		if err := CheckHint(ctx, s, b, hint); err != nil {
+		if err := EndSession(ctx, s, b, hint, c.Logout, false); err != nil {
 			t.Fatal(err)
 		}
 		exec("UPDATE op_grants SET expires_at=? WHERE grant_hash=(SELECT grant_hash FROM op_tokens WHERE token_hash=?)", time.Now().Unix(), hash(expired.Access))
-		if err := CheckHint(ctx, s, b, hint); !errors.Is(err, ErrGrant) {
+		if err := EndSession(ctx, s, b, hint, c.Logout, false); !errors.Is(err, ErrGrant) {
 			t.Error("到期授权仍接受退出提示", err)
 		}
+		if err := EndSession(ctx, s, b, hint, c.Logout, true); !errors.Is(err, ErrGrant) {
+			t.Fatal("过期退出提示不得清除当前会话", err)
+		}
+		check(online.Access, true)
 		check(expired.Access, false)
 		if _, err := Refresh(ctx, s, c, expired.Refresh); !errors.Is(err, ErrGrant) {
 			t.Error("授权族到期后仍可刷新", err)
