@@ -1,7 +1,7 @@
 package storage
 
 // 验证双引擎连接、事务、错误分类与实例锁。
-// SQLite 用例始终运行；MySQL 用例在提供 GINKGOID_TEST_MYSQL_DSN 时针对真实 MySQL 8 运行。
+// SQLite 用例始终运行；MySQL 用例在提供 GINKGOID_TEST_MYSQL_DSN 时针对真实 MySQL 8.4 运行。
 
 import (
 	"context"
@@ -97,12 +97,12 @@ func TestOpen_MySQLRejectsInsecureDSN(t *testing.T) {
 }
 
 func TestCheckMySQLVersion(t *testing.T) {
-	for _, ok := range []string{"8.0.16", "8.0.36-0ubuntu0.22.04.1", "8.4.0", "8.4.11"} {
+	for _, ok := range []string{"8.4.0", "8.4.13", "8.4.11-0ubuntu0.24.04.1", "8.4.1-commercial"} {
 		if err := checkMySQLVersion(ok); err != nil {
 			t.Errorf("版本 %s 应被接受: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"8.0.15", "5.7.44", "8.1.0", "8.2.1", "9.0.0", "MariaDB", ""} {
+	for _, bad := range []string{"5.7.44", "8.0.16", "8.0.36-0ubuntu0.22.04.1", "8.3.99", "8.4", "8.4.0invalid", "8.4.1-MariaDB", "8.4.1.2", "9.0.0", "MariaDB", ""} {
 		if err := checkMySQLVersion(bad); err == nil {
 			t.Errorf("版本 %q 应被拒绝", bad)
 		}

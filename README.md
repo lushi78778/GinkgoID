@@ -37,7 +37,7 @@ GinkgoID 是一个基于 Go 语言开发的 SSO（Single Sign-On，单点登录�
 ### 1.2 项目定位与设计理念
 
 - **统一身份入口**。身份验证、邮箱验证、认证因素、授权及凭据失效由 OP 统一管理；各应用负责自己的会话、资料、角色和业务权限。
-- **自托管与简单部署**。以单 Go 进程、关系型数据库和 HTTPS 反向代理为部署基础。站点可根据规模选择 SQLite 或 MySQL 8。
+- **自托管与简单部署**。以单 Go 进程、关系型数据库和 HTTPS 反向代理为部署基础。站点可根据规模选择 SQLite 或 MySQL 8.4。
 - **明确的业务边界**。以稳定主体标识关联账号，以精确回调、客户端身份、授权范围和修订版本约束协议，以事务保护账号和授权状态。
 - **最小化数据出站**。RP 获得必要的主体标识及经同意的资料。个人邮箱、密码、认证器与第三方身份关联由 OP 管理。
 - **可维护与可恢复**。结构迁移、密钥轮换、数据导出、延迟注销、故障诊断和隔离恢复是系统的组成部分。关键路径需要双数据库及并发一致性验证。
@@ -69,7 +69,7 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | OIDC | Authorization Code、S256 PKCE、RS256 ID Token、UserInfo、离线刷新、撤销、受控内省、RP 发起退出。 |
 | 账号治理 | 账号状态与策略、共享演示范围、近期强认证、安全版本、授权复用和撤回、数据导出与注销匿名化。 |
 | 应用治理 | 开发者申请、DNS 验证、审批、启停、回调维护、授权说明修订、常规及泄露密钥轮换。 |
-| 运维 | SQLite / MySQL 8、实例锁、编号迁移、健康探针、内置入口限流、回环指标、备份及隔离恢复。 |
+| 运维 | SQLite / MySQL 8.4、实例锁、编号迁移、健康探针、内置入口限流、回环指标、备份及隔离恢复。 |
 
 完整能力和限制见[功能能力](#features)及[协议接入](#oidc)。
 
@@ -133,8 +133,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 
 | 运行方式 | 前置条件 | 数据库 |
 | --- | --- | --- |
-| Docker Compose（推荐） | 支持 Compose 的 Docker、持久卷、HTTPS 反代 | SQLite 或外部 MySQL 8 |
-| Go 源码 | [go.mod](go.mod) 指定的 Go 工具链、Linux/macOS、可信 HTTPS 入口 | SQLite 或 MySQL 8 |
+| Docker Compose（推荐） | 支持 Compose 的 Docker、持久卷、HTTPS 反代 | SQLite 或外部 MySQL 8.4 |
+| Go 源码 | [go.mod](go.mod) 指定的 Go 工具链、Linux/macOS、可信 HTTPS 入口 | SQLite 或 MySQL 8.4 |
 | 开发测试 | Go；界面构建另需 Node.js/npm；浏览器测试另需 Playwright 和 Chromium | 默认测试 SQLite，按配置测试真实 MySQL |
 
 初次运行使用独立检出目录、独立 Compose 项目名和空数据卷。已有数据库应使用[升级流程](#upgrade)。
@@ -228,9 +228,9 @@ export GINKGOID_CONFIG_FILE="$dev_dir/config.env"
 
 应用使用 `GINKGOID_CONFIG_FILE` 指定的文件。未指定则读取工作目录的 `.env`。所有子命令使用同一配置来识别站点和数据库。
 
-### 3.4 使用 MySQL 8
+### 3.4 使用 MySQL 8.4
 
-支持 MySQL 8.0.16+ 与 8.4 LTS。准备专用的 `utf8mb4` 空库及应用账号，初始化和迁移所需的 DDL 权限应按实际库授予。实例必须可通过 TCP 访问，TLS 证书链与连接主机名必须匹配。
+从 v2.2.5 起最低要求为 MySQL 8.4，当前支持 8.4.x LTS 系列。其他主版本和 MariaDB 未纳入支持范围。准备专用的 `utf8mb4` 空库及应用账号，初始化和迁移所需的 DDL 权限应按实际库授予。实例必须可通过 TCP 访问，TLS 证书链与连接主机名必须匹配。
 
 ~~~dotenv
 GINKGOID_DB_DRIVER=mysql
@@ -672,7 +672,7 @@ flowchart LR
       J --> I
     end
     E --> C
-    S --> D[("SQLite / MySQL 8")]
+    S --> D[("SQLite / MySQL 8.4")]
     I --> M["SMTP / DNS / GitHub / Gitee"]
     C --> Metrics["回环指标"]
 ~~~
@@ -689,7 +689,7 @@ flowchart LR
 
 ### 9.3 存储引擎选择
 
-| 项目 | SQLite | MySQL 8 |
+| 项目 | SQLite | MySQL 8.4 |
 | --- | --- | --- |
 | 典型部署 | 本地持久卷，单机自托管 | 独立数据库，可在私有网络部署 |
 | 驱动 | `modernc.org/sqlite`，纯 Go | `go-sql-driver/mysql` |
@@ -1103,6 +1103,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
 | `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.2.4` → `v2.2.5` | 结构仍为 16。**MySQL 8.0 不再通过启动检查**。先备份，在隔离环境验证升级到 8.4 LTS，使用原程序核对 `doctor` 和登录后再换程序。可在 8.4 上回退到 v2.2.4，勿用旧数据库进程直接打开升级后的数据目录。SQLite 无此步骤。 |
 | `v2.2.3` → `v2.2.4` | 继续使用结构版本 16，按同结构流程换版。核对授权确认、撤回和清理任务，尤其是回调路径大小写与登记值一致。 |
 | `v2.2.2` → `v2.2.3` | 数据库结构仍为 16。没有新增配置、迁移或公开入口变更。按同结构流程换版，重点检查站点地址、账号页、授权撤回和第三方回调。 |
 | `v2.2.1` → `v2.2.2` | 结构仍为 16。网页、CLI、配置和 OIDC 端点沿用现有入口，按同结构升级与回退。历史交接和恢复表保留在存储契约中，注销清理仍处理历史记录。 |
@@ -1183,7 +1184,7 @@ ginkgoid mfa-rotate apply
 
 - Go 版本以 [go.mod](go.mod) 为准（当前 1.26.12），仓库构建入口为 `./src/cmd/ginkgoid`。
 - 使用 Go 原生包级测试与 IDE/gopls 调试。SQLite 测试使用临时文件，不需要额外数据库服务。
-- 真实 MySQL 测试需要专用 8.0 和 8.4 TLS 实例；前端构建安装 Node.js/npm；真实浏览器演练另装 Playwright 和 Chromium。
+- 真实 MySQL 测试需要专用 8.4 LTS 实例并验证 TLS；前端构建安装 Node.js/npm；真实浏览器演练另装 Playwright 和 Chromium。
 - 使用独立临时数据与合成账号，提交中不包含开发机和线上站点的私有配置。
 
 ### 14.2 测试组织
@@ -1215,7 +1216,7 @@ go tool cover -func=coverage.out
 
 ### 14.4 真实 MySQL 双引擎测试
 
-参考 [CI 工作流](.github/workflows/op-tests.yml) 创建两台隔离的 MySQL 8.0/8.4 测试实例，启用可验证 TLS，测试账号对以 `gidtest` 开头的临时数据库具备建删权限。每条领域测试可以通过 `storage/storagetest.EachDriver` 对同一行为分别运行 SQLite 与 MySQL。
+参考 [CI 工作流](.github/workflows/op-tests.yml) 创建隔离的 MySQL 8.4 测试实例，启用可验证 TLS，测试账号对以 `gidtest` 开头的临时数据库具备建删权限。每条领域测试可以通过 `storage/storagetest.EachDriver` 对同一行为分别运行 SQLite 与 MySQL。
 
 ~~~sh
 # 以下变量填写隔离测试实例的凭据与 CA 路径。
@@ -1224,7 +1225,7 @@ export GINKGOID_TEST_MYSQL_CA_FILE=/absolute/path/to/test-ca.pem
 make test-race TEST_FLAGS=-json
 ~~~
 
-切换到 MySQL 8.0 实例重复相关包测试。两套 MySQL 工作流均要求 `provider` 包的 `TestGrantLifecycle/mysql` 实际通过。通过 JSON 或详细输出确认有实际通过的 `/mysql` 子用例，未配置真实 MySQL 时会跳过对应子测试。测试账号不使用线上站点用户和凭据。
+CI 要求 `provider` 包的 `TestGrantLifecycle/mysql` 实际通过。通过 JSON 或详细输出确认有实际通过的 `/mysql` 子用例，未配置真实 MySQL 时会跳过对应子测试。测试账号不使用线上站点用户和凭据。
 
 ### 14.5 真实浏览器
 
@@ -1275,7 +1276,7 @@ npm run build:css
 
 | 工作流 | 触发方式 | 当前检查 |
 | --- | --- | --- |
-| [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、go vet、SQLite/MySQL 8.4 竞态测试及 8.0 复测、govulncheck；标签额外核对程序版本常量。 |
+| [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、go vet、SQLite/MySQL 8.4 竞态测试、govulncheck；标签额外核对程序版本常量。 |
 | [Linux 发布验收](.github/workflows/ops-linux.yml) | 手动 workflow_dispatch | Ubuntu 24.04 原生 Linux、双库非 root 容器、断连恢复、SQLite 跨结构回退与 ext4 慢盘。 |
 
 真实 Chromium 和生产账号端到端联调有独立入口，当前两个 GitHub Actions 工作流未默认执行全部浏览器场景。发布候选需要根据具体风险补齐相应验收证据。
@@ -1377,7 +1378,7 @@ GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网�
 
 | 项目 | 适合重点评估的需求 |
 | --- | --- |
-| GinkgoID | Go 单进程、SQLite / MySQL 8、统一个人账号、受控网站 OIDC 接入和治理。 |
+| GinkgoID | Go 单进程、SQLite / MySQL 8.4、统一个人账号、受控网站 OIDC 接入和治理。 |
 | [Keycloak](https://www.keycloak.org/) | 多协议身份管理、LDAP/AD、身份联邦、复杂权限及组织级部署。 |
 | [Dex](https://dexidp.io/docs/) | OIDC 身份联邦、通过连接器接入已有身份源的部署。 |
 | [authentik](https://docs.goauthentik.io/) | 多类应用集成和可定制认证流程、不同身份管理场景。 |

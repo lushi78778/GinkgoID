@@ -1,7 +1,6 @@
 package storage
 
-// MySQL 8 引擎实现：有界连接池、强制证书校验、每连接一致的 UTC 与严格 SQL 模式。
-// 版本下限 8.0.16 是 CHECK 约束开始实际执行的技术下界；仅接受 8.0.x 与 8.4 LTS。
+// MySQL 8.4 LTS 引擎实现：有界连接池、强制证书校验、每连接一致的 UTC 与严格 SQL 模式。
 
 import (
 	"context"
@@ -12,7 +11,6 @@ import (
 	"fmt"
 	"net"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +23,7 @@ const (
 	mysqlStrictMode  = "'STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
 )
 
-var mysqlVersionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+var mysqlVersionPattern = regexp.MustCompile(`^8\.4\.(0|[1-9][0-9]*)([-+][a-zA-Z0-9_.+-]+)?$`)
 
 func openMySQL(ctx context.Context, rawDSN string, ca []byte, readOnly bool) (*Store, error) {
 	cfg, err := mysql.ParseDSN(rawDSN)
@@ -136,17 +134,11 @@ func verifyMySQL(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// checkMySQLVersion 只接受 8.0.16 及以上 8.0 系列与 8.4 LTS；其他版本明确拒绝而非尽力兼容。
+// checkMySQLVersion 仅放行已验收的 MySQL 8.4 LTS 系列及其发行版后缀。
+// 在建表和迁移前拒绝旧实例。其他主版本需单独验收锁、排序规则和 DDL 行为。
 func checkMySQLVersion(raw string) error {
-	m := mysqlVersionPattern.FindStringSubmatch(raw)
-	if m == nil {
-		return fmt.Errorf("无法识别 MySQL 版本 %q", raw)
-	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	patch, _ := strconv.Atoi(m[3])
-	if major != 8 || (minor == 0 && patch < 16) || (minor != 0 && minor != 4) {
-		return fmt.Errorf("MySQL 版本 %d.%d.%d 不在支持范围（8.0.16 及以上 8.0 系列或 8.4 LTS）", major, minor, patch)
+	if !mysqlVersionPattern.MatchString(raw) || strings.Contains(strings.ToLower(raw), "mariadb") {
+		return fmt.Errorf("MySQL 版本 %q 不在支持范围，请先备份并使用 MySQL 8.4 LTS", raw)
 	}
 	return nil
 }
