@@ -206,18 +206,12 @@ func TestBrowserFlow(t *testing.T) {
 		if !strings.Contains(guide, `aria-label="接入指南目录"`) || !strings.Contains(guide, origin+"/token") {
 			t.Fatal("开发者指南应展示目录和当前实例的示例端点")
 		}
-		for path, want := range map[string]string{
-			"/account/login-methods": "/account#account-security",
-			"/account/password":      "/account#account-password",
-			"/account/email":         "/account#account-email",
-			"/account/closure":       "/account/privacy",
-			"/account/apps":          "/developer",
-			"/admin/applications":    "/admin/apps#application-review",
-			"/admin/clients":         "/admin/apps#client-management",
+		// 这些 GET 曾作为旧书签转发。密码与邮箱的正式 POST 在后续用例单独覆盖。
+		for _, path := range []string{
+			"/account/login-methods", "/account/password", "/account/email", "/account/closure",
+			"/account/developer", "/account/apps", "/admin/applications", "/admin/clients",
 		} {
-			if got := request(path, "", "", "", 303).Header().Get("Location"); got != want {
-				t.Errorf("旧入口 %s 跳到 %s，期望 %s", path, got, want)
-			}
+			request(path, "", "", "", 404)
 		}
 		home := get("/login", 200)
 		if !strings.Contains(home, version.Release) {

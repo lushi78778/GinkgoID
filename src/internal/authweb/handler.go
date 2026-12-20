@@ -1,4 +1,4 @@
-// Package authweb 提供 2.0 隔离试用入口，不接入旧版会话和业务库。
+// Package authweb 提供 GinkgoID 的浏览器页面、账号操作和 OIDC HTTP 入口。
 package authweb
 
 import (
@@ -398,25 +398,6 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 	}
 	if r.Method == "GET" {
 		switch path {
-		// 旧界面的书签进入 2.0 的等价页面。只处理 GET，写入仍受原 2.0 路由校验。
-		case "/account/login-methods":
-			redirect(w, r, "/account#account-security")
-		case "/account/password":
-			redirect(w, r, "/account#account-password")
-		case "/account/email":
-			if a.send == nil {
-				redirect(w, r, "/account#account-info")
-			} else {
-				redirect(w, r, "/account#account-email")
-			}
-		case "/account/closure":
-			redirect(w, r, "/account/privacy")
-		case "/account/developer", "/account/apps":
-			redirect(w, r, "/developer")
-		case "/admin/applications":
-			redirect(w, r, "/admin/apps#application-review")
-		case "/admin/clients":
-			redirect(w, r, "/admin/apps#client-management")
 		case "/developers":
 			body, sections, err := docs.RenderDeveloperGuideWithTOC(a.host)
 			if err != nil {
