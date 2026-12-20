@@ -3,13 +3,16 @@ package authweb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
@@ -89,6 +92,13 @@ func TestBrowserPostGate(t *testing.T) {
 	app := testApp(t, storage.DriverSQLite, origin, func(context.Context, mailer.Message) error { return nil })
 	_, get, post, request := browserRequests(t, app, origin)
 	login := get("/login", 200)
+	for _, method := range []string{http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, httptest.NewRequest(method, origin+"/login", nil))
+		if w.Code != http.StatusMethodNotAllowed || len(w.Result().Cookies()) != 0 {
+			t.Errorf("%s 不应进入表单或创建 Cookie", method)
+		}
+	}
 	for _, path := range []string{
 		"/login", "/identify", "/logout", "/verify", "/enroll", "/activate", "/passkey/login", "/passkey/register", "/register", "/register/send", "/setup", "/setup/send", "/recover", "/forgot", "/forgot/send",
 		"/account/email", "/account/email/send", "/account/password", "/account/passkey/remove", "/account/totp/remove", "/account/privacy", "/account/withdraw", "/account/close", "/account/download", "/closure", "/closure/cancel",
@@ -96,10 +106,47 @@ func TestBrowserPostGate(t *testing.T) {
 	} {
 		request(path, "csrf=invalid", origin, "application/x-www-form-urlencoded", 403)
 	}
-	name := post(login, "/identify", map[string][]string{"username": {"alice"}}, 200)
+	name := post(login, "/identify", url.Values{"username": {"alice"}}, 200)
 	// 已签名的账号名不能在第二步替换，跨表单复用和跨源提交也必须拒绝。
-	v := map[string][]string{"username": {"bob"}}
+	v := url.Values{"username": {"bob"}}
 	post(name.Body.String(), "/login", v, 403)
 	request("/logout", "csrf="+v["csrf"][0], origin, "application/x-www-form-urlencoded", 403)
 	request("/login", "username=alice&csrf="+v["csrf"][0], "https://other.example.org", "application/x-www-form-urlencoded", 403)
+}
+
+// 发送失败时保留先前成功送达的挑战。注册和找回密码不能相互覆盖 Cookie。
+// 邮箱使用本地测试地址，失败由邮件适配器返回，经过正式页面生成和表单签名。
+func TestEmailChallengeDelivery(t *testing.T) {
+	const origin = "https://id.example.org"
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		fail := false
+		app := testApp(t, d, origin, func(context.Context, mailer.Message) error {
+			if fail {
+				return errors.New("test-smtp-error")
+			}
+			return nil
+		})
+		jar, get, post, _ := browserRequests(t, app, origin)
+		for _, tc := range []struct{ path, cookie string }{{"/register", signupCookie}, {"/forgot", resetCookie}} {
+			fail = false
+			page := get(tc.path, 200)
+			send := func(status int) *httptest.ResponseRecorder {
+				t.Helper()
+				return post(page, tc.path+"/send", url.Values{"email": {"visitor@example.org"}}, status)
+			}
+			send(200)
+			old := jar[tc.cookie]
+			if old == nil || len(old.Value) != 43 || old.MaxAge != int(identity.EmailChallengeTTL) {
+				t.Fatalf("%s 未返回挑战", tc.path)
+			}
+			fail = true
+			w := send(503)
+			if jar[tc.cookie] != old || len(w.Result().Cookies()) != 0 || strings.Contains(w.Body.String(), "test-smtp-error") {
+				t.Fatalf("%s 发送失败后更新了挑战或透出内部错误", tc.path)
+			}
+		}
+		if jar[signupCookie].Value == jar[resetCookie].Value {
+			t.Fatal("两个用途复用了同一个挑战")
+		}
+	})
 }

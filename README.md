@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.2">v2.2.2</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.3">v2.2.3</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -80,8 +80,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | 版本信息 | 本次文档草案核对结果 |
 | --- | --- |
 | 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
-| 当前标签 | [v2.2.2](https://github.com/lushi78778/GinkgoID/tree/v2.2.2) |
-| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.2`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
+| 当前标签 | [v2.2.3](https://github.com/lushi78778/GinkgoID/tree/v2.2.3) |
+| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.3`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
 | 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
 | Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
 
@@ -745,13 +745,24 @@ GinkgoID/
 | 目录 | 典型职责与阅读起点 |
 | --- | --- |
 | [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
-| [authweb](src/internal/authweb) | `handler.go` 共用 HTTP 保护，`portal.go` OIDC 浏览器交互，`machine.go` 机器端点，`external.go` 上游登录，`management.go`/`privacy.go` 管理和治理。 |
+| [authweb](src/internal/authweb) | `handler.go` 装配和入口分流，`browser.go` 浏览器请求校验，`routes.go` 路径分派，`render.go` 响应与模板。账号、登录、协议和门户的具体入口见下表。 |
 | [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`management.go`/`portal.go` 管理，`governance.go` 注销。 |
 | [provider](src/internal/provider) | `grants.go` 授权状态，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订。 |
 | [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
 | [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
 | [docs](docs) | 文档源码、公开内容生成器和生成 HTML。 |
 | [test](test) | 独立浏览器、架构和运维验收。 |
+
+#### 浏览器与协议请求如何分派
+
+| 要修改的行为 | 先看哪些文件 | 需要保留的约束 |
+| --- | --- | --- |
+| 站点与入口 | `handler.go`、`machine.go` | 先检查 Host 和路径编码，再分流已启用的机器端点。机器端点使用协议响应，不写浏览器 Cookie。 |
+| 浏览器表单 | `browser.go`、`routes.go` | 表单提交统一核对来源、媒体类型、大小、重复字段和 CSRF，通过后才进入各业务处理器。会话与浏览器通过 `identity.Operator` 一起传递，权限在业务层复核。 |
+| 密码、动态码、通行密钥 | `login.go`、`account.go`、`recovery.go` | 首验、正式登录、凭据变更分别处理。正式登录可继续未完成的授权，凭据变更只续签当前浏览器并返回账号页。 |
+| 注册、改绑与上游登录 | `registration.go`、`email.go`、`external.go` | 注册和密码找回使用不同的用途密钥及挑战 Cookie。邮件发送失败时不替换原 Cookie。上游回调另行核对发起意图。 |
+| OIDC 与管理 | `portal.go`、`machine.go`、`management.go`、`privacy.go` | 浏览器授权与机器协议分开处理。管理权限、撤权和注销条件以提交时的业务状态为准。 |
+| 页面与文档 | `render.go`、`documents.go` | 按页面生成错误响应和内容安全策略。重定向、下载或 JSON 已写出后不再渲染模板。 |
 
 ### 9.5 启动入口与版本边界
 
@@ -761,7 +772,7 @@ GinkgoID/
 
 | 链路 | 实现层 | 一致性约束 |
 | --- | --- | --- |
-| 登录 | `authweb/handler.go → identity/login.go → storage` | 来源与账号预算独立提交；密码计算在写锁外；发会话时重查账号、密码版本和共享客户端。 |
+| 登录 | `authweb/login.go → identity/login.go → storage` | 来源与账号预算独立提交；密码计算在写锁外；发会话时重查账号、密码版本和共享客户端。 |
 | MFA / 会话 | `identity/mfa.go`、`passkeys.go`、`account.go` | 首验凭据与正式会话区分，浏览器、安全版本及因素重放约束。 |
 | 账号与隐私页 | `authweb/account.go`、`privacy.go` → `identity/overview.go` | 每次请求在一个只读快照内校验正式会话、账号策略并读取所需资料。授权清单由 `provider.Applications` 在同一事务读取。受限个人账号仍能撤回授权，共享账号不查询个人授权。 |
 | 授权 | `authweb/portal.go → provider/grants.go/consents.go` | 会话、客户端、范围、同意与修订在事务中核对。 |
@@ -1088,6 +1099,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
 | `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.2.2` → `v2.2.3` | 数据库结构仍为 16。没有新增配置、迁移或公开入口变更。按同结构流程换版，重点检查站点地址、账号页、授权撤回和第三方回调。 |
 | `v2.2.1` → `v2.2.2` | 结构仍为 16。网页、CLI、配置和 OIDC 端点沿用现有入口，按同结构升级与回退。历史交接和恢复表保留在存储契约中，注销清理仍处理历史记录。 |
 | `v2.2.0` → `v2.2.1` | 结构仍为 16。核对历史共享账号及 RP 范围。升级或回退后请重新申请密码重置验证码，跨版本签发的重置码不能通用。管理员交接前后接任者各需完成一次本地登录。 |
 | `v2.1.x` → `v2.2.0` | 结构仍为 16。升级前备份并运行 `migrate plan` 核对数据库，明确设置数据库驱动，将旧书签和旧 CLI 运维脚本改用当前入口。 |
@@ -1227,7 +1239,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、退出、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.2.2
+node test/browser/public-browser.cjs https://id.example.org v2.2.3
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
@@ -1372,6 +1384,7 @@ GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网�
 | 2.2.0 | 明确部署驱动和公开契约，清理历史服务、管理命令与书签跳转。 |
 | 2.2.1 | 隔离共享身份，复核管理员接任资格，绑定密码重置凭据并收紧认证时效。 |
 | 2.2.2 | 管理写操作统一走网页实际调用的业务入口，统一凭据变更后的会话续签、本地与第三方注册建号事务。 |
+| 2.2.3 | 集中站点来源和协议分流，账号页与隐私页按请求使用只读快照，拆分浏览器校验、路由和渲染。 |
 
 ### 17.2 后续维护方向（讨论项）
 

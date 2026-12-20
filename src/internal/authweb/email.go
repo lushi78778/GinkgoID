@@ -1,16 +1,16 @@
 package authweb
 
 import (
+	"net/http"
+
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
-	"net/http"
-	"time"
 )
 
 const emailCookie = "__Host-gid2-email"
 
-func (a *handler) changeEmail(w http.ResponseWriter, r *http.Request, p *page, browser, token, source string) error {
+func (a *handler) changeEmail(w http.ResponseWriter, r *http.Request, p *page, actor identity.Operator, source string) error {
 	if a.send == nil {
 		http.NotFound(w, r)
 		return nil
@@ -21,7 +21,7 @@ func (a *handler) changeEmail(w http.ResponseWriter, r *http.Request, p *page, b
 	if err != nil {
 		return identity.ErrInvalidInput
 	}
-	c := identity.EmailChange{Browser: browser, Token: token, Key: a.key}
+	c := identity.EmailChange{Browser: actor.Browser, Token: actor.Token, Key: a.key}
 	p.Email = address
 	if r.URL.Path == "/account/email/send" {
 		req, err := c.Request(r.Context(), a.st, address, source)
@@ -47,8 +47,7 @@ func (a *handler) changeEmail(w http.ResponseWriter, r *http.Request, p *page, b
 		return err
 	}
 	put(w, emailCookie, "", -1)
-	put(w, sessionCookie, result.Token, int(result.ExpiresAt-time.Now().Unix()))
 	p.Screen = ""
-	redirect(w, r, "/account")
+	renewAccount(w, r, result, currentUnix())
 	return nil
 }

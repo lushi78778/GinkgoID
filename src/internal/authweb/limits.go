@@ -1,11 +1,12 @@
 package authweb
 
 import (
-	"github.com/lushi78778/GinkgoID/src/internal/config"
-	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/config"
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 )
 
 type quota struct {
@@ -58,10 +59,19 @@ func (l *protocolLimits) allow(k quotaKey, now time.Time) bool {
 	l.entries[k] = q
 	return accepted
 }
+
+func (a *handler) source(r *http.Request) (string, error) {
+	ip, err := config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), a.cfg.TrustedProxyCIDRs)
+	if err != nil {
+		return "", identity.ErrInvalidInput
+	}
+	return ip, nil
+}
+
 func (a *handler) admit(w http.ResponseWriter, r *http.Request, client string) bool {
 	k := quotaKey{r.URL.Path, client, client != ""}
 	if !k.client {
-		ip, err := config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), a.cfg.TrustedProxyCIDRs)
+		ip, err := a.source(r)
 		if err != nil {
 			protocolError(w, 400, "invalid_request")
 			return false
@@ -77,9 +87,9 @@ func (a *handler) admit(w http.ResponseWriter, r *http.Request, client string) b
 }
 
 func (a *handler) admitPage(r *http.Request) error {
-	ip, err := config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), a.cfg.TrustedProxyCIDRs)
+	ip, err := a.source(r)
 	if err != nil {
-		return identity.ErrInvalidInput
+		return err
 	}
 	if !a.limits.allow(quotaKey{r.URL.Path, ip, false}, time.Now()) {
 		return &identity.BudgetExceededError{Bucket: r.URL.Path, RetryAfter: 1}

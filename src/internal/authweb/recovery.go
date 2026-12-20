@@ -58,9 +58,9 @@ func (a *handler) setup(w http.ResponseWriter, r *http.Request, p *page, browser
 	return nil
 }
 
-func (a *handler) recoverAccount(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
+func (a *handler) recoverAccount(w http.ResponseWriter, r *http.Request, p *page, actor identity.Operator) error {
 	ctx, now := r.Context(), time.Now().Unix()
-	admin, err := identity.RecoveryRole(ctx, a.st, token, browser, now)
+	admin, err := identity.RecoveryRole(ctx, a.st, actor.Token, actor.Browser, now)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func (a *handler) recoverAccount(w http.ResponseWriter, r *http.Request, p *page
 	}
 	code := strings.TrimSpace(f("recovery"))
 	// 管理员与普通账号走同一套恢复流程：立即清除旧设备，随后重新登记。
-	result, err := a.m.Recover(ctx, a.st, token, browser, code, currentUnix)
+	result, err := a.m.Recover(ctx, a.st, actor.Token, actor.Browser, code, currentUnix)
 	if err != nil {
 		return err
 	}

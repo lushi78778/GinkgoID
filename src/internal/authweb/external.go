@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lushi78778/GinkgoID/src/internal/config"
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 )
 
@@ -42,11 +41,11 @@ func (a *handler) initProviders(site identity.Site) error {
 }
 
 // 同一浏览器只保留最近一次发起的意图。回调参数不能选择绑定目标或改变操作类型。
-func (a *handler) intent(browser, token, name, mode, state string) string {
-	return base64.RawURLEncoding.EncodeToString(a.mac("external", browser, token, name, mode, state))
+func (a *handler) intent(actor identity.Operator, name, mode, state string) string {
+	return base64.RawURLEncoding.EncodeToString(a.mac("external", actor.Browser, actor.Token, name, mode, state))
 }
 
-func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamProvider, name, browser, token string) error {
+func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamProvider, name string, actor identity.Operator) error {
 	if len(r.URL.RawQuery) > 8192 {
 		return identity.ErrInvalidInput
 	}
@@ -66,7 +65,7 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 	}
 	state, code := q.Get("state"), q.Get("code")
 	for _, mode := range []string{"login", "bind", "signup"} {
-		if !hmac.Equal([]byte(read(r, stateCookie)), []byte(a.intent(browser, token, name, mode, state))) {
+		if !hmac.Equal([]byte(read(r, stateCookie)), []byte(a.intent(actor, name, mode, state))) {
 			continue
 		}
 		var handle string
@@ -74,14 +73,14 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 			if v.signup == nil {
 				return identity.ErrForbidden
 			}
-			handle, err = v.signup.Callback(r.Context(), browser, state, code)
+			handle, err = v.signup.Callback(r.Context(), actor.Browser, state, code)
 		} else {
-			in := identity.ExternalContext{Browser: browser}
+			in := identity.ExternalContext{Browser: actor.Browser}
 			if mode == "bind" {
-				if token == "" {
+				if actor.Token == "" {
 					return identity.ErrForbidden
 				}
-				in.BindingSession = token
+				in.BindingSession = actor.Token
 			}
 			handle, err = v.client.Callback(r.Context(), in, state, code)
 		}
@@ -90,7 +89,7 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 			return err
 		}
 		if mode == "login" {
-			result, err := v.client.Confirm(r.Context(), identity.ExternalContext{Browser: browser}, handle, "")
+			result, err := v.client.Confirm(r.Context(), identity.ExternalContext{Browser: actor.Browser}, handle, "")
 			clearExternal(w)
 			if err != nil {
 				return err
@@ -98,7 +97,7 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 			finishLogin(w, r, result, time.Now().Unix())
 			return nil
 		}
-		put(w, stateCookie, a.intent(browser, token, name, mode, "confirm:"+handle), 600)
+		put(w, stateCookie, a.intent(actor, name, mode, "confirm:"+handle), 600)
 		put(w, flowCookie, handle, 600)
 		redirect(w, r, "/auth/"+name+"/"+mode+"/confirm")
 		return nil
@@ -106,7 +105,7 @@ func (a *handler) callback(w http.ResponseWriter, r *http.Request, v upstreamPro
 	return identity.ErrInvalidCredentials
 }
 
-func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, browser, token string) error {
+func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, actor identity.Operator) error {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/auth/"), "/")
 	name := parts[0]
 	v, ok := a.providers[name]
@@ -115,20 +114,20 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		return nil
 	}
 	if len(parts) == 2 && parts[1] == "callback" && r.Method == "GET" {
-		return a.callback(w, r, v, name, browser, token)
+		return a.callback(w, r, v, name, actor)
 	}
 	if len(parts) != 3 {
 		http.NotFound(w, r)
 		return nil
 	}
 	mode, op := parts[1], parts[2]
-	in := identity.ExternalContext{Browser: browser}
+	in := identity.ExternalContext{Browser: actor.Browser}
 	switch mode {
 	case "bind", "unbind":
-		if token == "" {
+		if actor.Token == "" {
 			return identity.ErrForbidden
 		}
-		in.BindingSession = token
+		in.BindingSession = actor.Token
 	case "signup":
 		if v.signup == nil {
 			return identity.ErrForbidden
@@ -142,7 +141,7 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 	p.Submit = "/auth/" + name + "/" + mode + "/confirm"
 	p.Resend = p.Submit
 	handle := read(r, flowCookie)
-	if handle != "" && !hmac.Equal([]byte(read(r, stateCookie)), []byte(a.intent(browser, token, name, mode, "confirm:"+handle))) {
+	if handle != "" && !hmac.Equal([]byte(read(r, stateCookie)), []byte(a.intent(actor, name, mode, "confirm:"+handle))) {
 		handle = ""
 	}
 	if r.Method == "GET" {
@@ -152,9 +151,9 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		p.Screen = "external"
 		return nil
 	}
-	source, err := config.ExtractRateLimitKey(r.RemoteAddr, r.Header.Values("X-Real-IP"), a.cfg.TrustedProxyCIDRs)
+	source, err := a.source(r)
 	if err != nil {
-		return identity.ErrInvalidInput
+		return err
 	}
 	f := r.PostForm.Get
 	if mode == "unbind" {
@@ -166,14 +165,13 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 			return err
 		}
 		clearExternal(w)
-		put(w, sessionCookie, result.Token, int(result.ExpiresAt-time.Now().Unix()))
-		redirect(w, r, "/account")
+		renewAccount(w, r, result, currentUnix())
 		return nil
 	}
 	if op == "start" {
 		var next string
 		if mode == "signup" {
-			next, err = v.signup.Begin(ctx, browser, source)
+			next, err = v.signup.Begin(ctx, actor.Browser, source)
 		} else {
 			next, err = v.client.Begin(ctx, in, source)
 		}
@@ -184,7 +182,7 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		if err != nil {
 			return err
 		}
-		put(w, stateCookie, a.intent(browser, token, name, mode, u.Query().Get("state")), 600)
+		put(w, stateCookie, a.intent(actor, name, mode, u.Query().Get("state")), 600)
 		put(w, flowCookie, "", -1)
 		allowCallback(w, next)
 		redirect(w, r, next)
@@ -198,13 +196,13 @@ func (a *handler) external(w http.ResponseWriter, r *http.Request, p *page, brow
 		p.Email = strings.TrimSpace(f("email"))
 		switch op {
 		case "send":
-			if err = v.signup.SendCode(ctx, browser, handle, p.Email, source); err != nil {
+			if err = v.signup.SendCode(ctx, actor.Browser, handle, p.Email, source); err != nil {
 				return err
 			}
 			p.Screen = "confirm"
 			return nil
 		case "confirm":
-			_, err = v.signup.Confirm(ctx, browser, handle, identity.SignupInput{Email: p.Email, Username: f("username"), Password: f("password"), Code: f("code"), AcceptedTerms: f("terms") == "on", AcceptedPrivacy: f("privacy") == "on"})
+			_, err = v.signup.Confirm(ctx, actor.Browser, handle, signupInput(r, p.Email))
 			if err != nil {
 				p.Screen = "confirm"
 				return err
