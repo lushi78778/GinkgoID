@@ -29,6 +29,55 @@ type applicationCard struct {
 	CSRF  func(string) string
 }
 
+// 管理页面只负责分页、分组和展示。列表数据和访问资格由 identity 在同一快照内读取。
+func (a *handler) managementList(r *http.Request, p *page, o identity.Operator) error {
+	ctx := r.Context()
+	switch p.Path {
+	case "/admin/audit":
+		events, err := o.ManagementEvents(ctx, a.st)
+		if err != nil {
+			return err
+		}
+		p.Screen, p.AuditEvents = "audit", events
+	case "/admin/users":
+		offset := 0
+		if r.Method == http.MethodPost {
+			n, err := strconv.Atoi(r.PostForm.Get("offset"))
+			if err != nil || n < 0 || n > 100000000 {
+				return identity.ErrInvalidInput
+			}
+			offset = n
+		}
+		users, err := o.Users(ctx, a.st, offset)
+		if err != nil {
+			return err
+		}
+		p.Users, p.Screen = users, "users"
+		if len(users) == identity.ManagedUsersPageSize {
+			p.NextOffset = offset + len(users)
+		}
+	case "/admin/apps", "/developer":
+		admin := p.Path == "/admin/apps"
+		apps, err := o.Apps(ctx, a.st, admin)
+		if err != nil {
+			return err
+		}
+		for _, app := range apps {
+			card := applicationCard{Application: app, Admin: admin, Path: p.Path, CSRF: p.CSRF}
+			if admin && app.Stage == "review" && !app.SiteOwned {
+				p.ReviewApps = append(p.ReviewApps, card)
+			} else {
+				p.Apps = append(p.Apps, card)
+			}
+		}
+		p.Admin = admin
+		p.Screen = "apps"
+	default:
+		return identity.ErrInvalidInput
+	}
+	return nil
+}
+
 // 管理和开发者路由分别限定动作，不能利用表单字段指定调用者角色。
 func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o identity.Operator) error {
 	path := r.URL.Path
@@ -42,70 +91,19 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 	ctx := r.Context()
 	f := r.PostForm.Get
 	op := f("op")
-	if path == "/admin/audit" {
-		if r.Method != "GET" {
-			w.Header().Set("Allow", "GET")
-			http.Error(w, "不支持此方法", http.StatusMethodNotAllowed)
-			p.Screen = ""
-			return nil
-		}
-		events, err := o.ManagementEvents(ctx, a.st)
-		if errors.Is(err, identity.ErrInvalidCredentials) {
+	if r.Method == http.MethodGet || path == "/admin/users" && op == "page" {
+		err := a.managementList(r, p, o)
+		if r.Method == http.MethodGet && errors.Is(err, identity.ErrInvalidCredentials) {
 			p.Screen = ""
 			redirect(w, r, "/login")
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		p.Screen, p.AuditEvents = "audit", events
-		return nil
+		return err
 	}
-	if r.Method == "GET" || path == "/admin/users" && op == "page" {
-		if path == "/admin/users" {
-			offset := 0
-			if op == "page" {
-				n, err := strconv.Atoi(f("offset"))
-				if err != nil || n < 0 || n > 100000000 {
-					return identity.ErrInvalidInput
-				}
-				offset = n
-			}
-			users, err := o.Users(ctx, a.st, offset)
-			if r.Method == "GET" && errors.Is(err, identity.ErrInvalidCredentials) {
-				p.Screen = ""
-				redirect(w, r, "/login")
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			p.Users = users
-			p.Screen = "users"
-			if len(users) == 50 {
-				p.NextOffset = offset + 50
-			}
-			return nil
-		}
-		apps, err := o.Apps(ctx, a.st, admin)
-		if errors.Is(err, identity.ErrInvalidCredentials) {
-			p.Screen = ""
-			redirect(w, r, "/login")
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, app := range apps {
-			card := applicationCard{Application: app, Admin: admin, Path: path, CSRF: p.CSRF}
-			if admin && app.Stage == "review" && !app.SiteOwned {
-				p.ReviewApps = append(p.ReviewApps, card)
-			} else {
-				p.Apps = append(p.Apps, card)
-			}
-		}
-		p.Admin = admin
-		p.Screen = "apps"
+	if path == "/admin/audit" {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "不支持此方法", http.StatusMethodNotAllowed)
+		p.Screen = ""
 		return nil
 	}
 	rev, err := strconv.ParseInt(f("revision"), 10, 64)

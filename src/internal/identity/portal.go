@@ -16,12 +16,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
-// Operator 仅从浏览器 Cookie 构造，角色与账号编号必须在服务端重新查询。
-type Operator struct{ Token, Browser string }
-
-func (Operator) String() string   { return "<redacted>" }
-func (Operator) GoString() string { return "<redacted>" }
-
+// Application 是接入申请及审批后的应用记录，站点自有应用的管理权随管理员角色交接。
 type Application struct {
 	ID, Title, Domain, Privacy, Redirect, Logout, Stage, Proof, Reason string
 	Owner, Revision, Deadline                                          int64
@@ -30,56 +25,6 @@ type Application struct {
 type FieldError string
 
 func (f FieldError) Error() string { return string(f) }
-
-func (o Operator) actor(ctx context.Context, s *storage.Store, admin, strong bool) (factorProof, error) {
-	now := time.Now().Unix()
-	p, err := proof(ctx, s, o.Token, o.Browser, now)
-	if err != nil {
-		return p, err
-	}
-	if p.first || strong && !p.recentVerified(now) {
-		return p, ErrForbidden
-	}
-	if admin {
-		ok, err := IsUsableAdmin(ctx, s, p.id)
-		if err != nil {
-			return p, err
-		}
-		if !ok {
-			return p, ErrForbidden
-		}
-	}
-	return p, editable(ctx, s, p.id)
-}
-
-// 所有管理写操作先过滤无效会话，再统一按管理锁、账号锁的顺序复核。
-func (o Operator) write(ctx context.Context, s *storage.Store, admin, strong bool, fn func(*storage.Store, factorProof, int64) error) error {
-	pre, err := o.actor(ctx, s, admin, strong)
-	if err != nil {
-		return err
-	}
-	return s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := tx.LockAdministration(ctx); err != nil {
-			return err
-		}
-		if err := tx.LockUser(ctx, pre.id); err != nil {
-			return err
-		}
-		p, err := o.actor(ctx, tx, admin, strong)
-		if err != nil {
-			return err
-		}
-		if p.id != pre.id {
-			return ErrForbidden
-		}
-		return fn(tx, p, time.Now().Unix())
-	})
-}
-func auditManagement(ctx context.Context, tx *storage.Store, id int64, target, op, reason string, now int64) error {
-	event := digestKey(NewBrowserToken())
-	_, err := tx.Exec(ctx, "INSERT INTO management_events(event_id,actor_id,target,operation,reason,happened_at) VALUES(?,?,?,?,?,?)", event[:], id, target, op, reason, now)
-	return err
-}
 
 func (a *Application) validate() error {
 	a.Title = strings.TrimSpace(a.Title)
@@ -121,33 +66,31 @@ func loadApp(ctx context.Context, s *storage.Store, id string) (Application, err
 
 // Apps 普通开发者只读自己的申请，管理列表不包含任何客户端秘密。
 func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]Application, error) {
-	p, err := o.actor(ctx, s, admin, false)
-	if err != nil {
-		return nil, err
-	}
-	q := appSelect
-	var args []any
-	if !admin {
-		q += " WHERE p.owner_id=? AND a.app_id IS NULL"
-		args = append(args, p.id)
-	} else {
-		q += " WHERE a.app_id IS NOT NULL OR p.stage NOT IN ('draft','dns','withdrawn')"
-	}
-	rows, err := s.Query(ctx, q+" ORDER BY p.app_id", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Application
-	for rows.Next() {
-		a, err := scanApp(rows)
+	return managementList(ctx, s, o, admin, func(tx *storage.Store, p factorProof) ([]Application, error) {
+		q := appSelect
+		var args []any
+		if !admin {
+			q += " WHERE p.owner_id=? AND a.app_id IS NULL"
+			args = append(args, p.id)
+		} else {
+			q += " WHERE a.app_id IS NOT NULL OR p.stage NOT IN ('draft','dns','withdrawn')"
+		}
+		rows, err := tx.Query(ctx, q+" ORDER BY p.app_id", args...)
 		if err != nil {
 			return nil, err
 		}
-		a.Own = a.Owner == p.id
-		out = append(out, a)
-	}
-	return out, rows.Err()
+		defer rows.Close()
+		var out []Application
+		for rows.Next() {
+			a, err := scanApp(rows)
+			if err != nil {
+				return nil, err
+			}
+			a.Own = a.Owner == p.id
+			out = append(out, a)
+		}
+		return out, rows.Err()
+	})
 }
 
 type TXTLookup func(context.Context, string) ([]string, error)

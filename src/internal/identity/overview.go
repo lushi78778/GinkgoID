@@ -22,10 +22,7 @@ type AccountOverview struct {
 
 // 正式会话、账号策略和本页内容共享一个只读快照。不能用首验凭据读取个人资料。
 func (o Operator) withAccountSnapshot(ctx context.Context, st *storage.Store, now int64, read func(*storage.Store, factorProof, Policy) error) error {
-	if _, ok := decodeToken32(o.Token); !ok {
-		return ErrInvalidCredentials
-	}
-	if _, ok := decodeToken32(o.Browser); !ok {
+	if !o.valid() {
 		return ErrInvalidCredentials
 	}
 	return st.WithReadTx(ctx, func(tx *storage.Store) error {

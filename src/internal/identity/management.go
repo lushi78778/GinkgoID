@@ -25,59 +25,59 @@ type ManagementEvent struct {
 
 // ManagementEvents 返回最近的操作记录，仅向可用管理员开放。
 func (o Operator) ManagementEvents(ctx context.Context, s *storage.Store) ([]ManagementEvent, error) {
-	if _, err := o.actor(ctx, s, true, false); err != nil {
-		return nil, err
-	}
-	rows, err := s.Query(ctx, `SELECT COALESCE(u.username,''),e.target,e.operation,e.reason,e.happened_at
+	return managementList(ctx, s, o, true, func(tx *storage.Store, _ factorProof) ([]ManagementEvent, error) {
+		rows, err := tx.Query(ctx, `SELECT COALESCE(u.username,''),e.target,e.operation,e.reason,e.happened_at
  FROM management_events e LEFT JOIN users u ON u.id=e.actor_id
  ORDER BY e.happened_at DESC,e.event_id DESC LIMIT 50`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var events []ManagementEvent
-	for rows.Next() {
-		var event ManagementEvent
-		if err := rows.Scan(&event.Actor, &event.Target, &event.Operation, &event.Reason, &event.HappenedAt); err != nil {
+		if err != nil {
 			return nil, err
 		}
-		events = append(events, event)
-	}
-	return events, rows.Err()
+		defer rows.Close()
+		var events []ManagementEvent
+		for rows.Next() {
+			var event ManagementEvent
+			if err := rows.Scan(&event.Actor, &event.Target, &event.Operation, &event.Reason, &event.HappenedAt); err != nil {
+				return nil, err
+			}
+			events = append(events, event)
+		}
+		return events, rows.Err()
+	})
 }
+
+// ManagedUsersPageSize 同时约束用户查询和下一页偏移，避免页面与查询分别维护批量大小。
+const ManagedUsersPageSize = 50
 
 // Users 按稳定主键分页，查询结果仅返回掩码邮箱。
 func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]ManagedUser, error) {
-	actor, err := o.actor(ctx, s, true, false)
-	if err != nil {
-		return nil, err
-	}
-	if offset < 0 {
-		return nil, ErrInvalidInput
-	}
-	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,a.client_mode='allowlist',
+	return managementList(ctx, s, o, true, func(tx *storage.Store, actor factorProof) ([]ManagedUser, error) {
+		if offset < 0 {
+			return nil, ErrInvalidInput
+		}
+		rows, err := tx.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,a.client_mode='allowlist',
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
- FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ManagedUser
-	for rows.Next() {
-		var u ManagedUser
-		var sub []byte
-		var id int64
-		if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Shared, &u.Admin); err != nil {
+ FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT ? OFFSET ?`, ManagedUsersPageSize, offset)
+		if err != nil {
 			return nil, err
 		}
-		u.Subject = base64.RawURLEncoding.EncodeToString(sub)
-		u.Self = id == actor.id
-		if u.Email != "" {
-			u.Email = model.MaskEmail(u.Email)
+		defer rows.Close()
+		var out []ManagedUser
+		for rows.Next() {
+			var u ManagedUser
+			var sub []byte
+			var id int64
+			if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Shared, &u.Admin); err != nil {
+				return nil, err
+			}
+			u.Subject = base64.RawURLEncoding.EncodeToString(sub)
+			u.Self = id == actor.id
+			if u.Email != "" {
+				u.Email = model.MaskEmail(u.Email)
+			}
+			out = append(out, u)
 		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
+		return out, rows.Err()
+	})
 }
 
 // ManageUser 只接受未过期的账号快照。受限账号不可提升，管理端不提供绕过交接的自我降级。

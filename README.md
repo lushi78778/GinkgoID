@@ -757,7 +757,7 @@ GinkgoID/
 | --- | --- |
 | [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
 | [authweb](src/internal/authweb) | `handler.go` 装配和入口分流，`browser.go` 浏览器请求校验，`routes.go` 路径分派，`render.go` 响应与模板。账号、登录、协议和门户的具体入口见下表。 |
-| [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`management.go`/`portal.go` 管理，`governance.go` 注销。 |
+| [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`operator.go` 管理鉴权与事务，`management.go`/`portal.go` 账号和应用，`governance.go` 注销。 |
 | [provider](src/internal/provider) | `grants.go` 授权状态，`decision.go` 确认与签码，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订，`logout.go` 退出确认与会话清理。 |
 | [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
 | [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
@@ -789,11 +789,11 @@ GinkgoID/
 | 授权 | `authweb/portal.go → provider/grants.go/decision.go/consents.go` | 有效确认页由单条只读查询生成。用户提交或失效待办需要结束时，先锁账号、再锁客户端，重查绑定、策略、修订与期限。 |
 | 令牌兑换 | `authweb/machine.go → provider/tokens.go` | 账号与客户端锁顺序一致，已消费码/刷新令牌重放终止授权族。 |
 | 注册与初始化 | `identity/registration.go`、`external_signup.go`、`account.go`、`users.go` | 网页注册在同一事务核销邮箱证明、建号并记录两份协议版本，第三方注册还需绑定上游身份。管理员引导、个人注册与站点共享账号共用主体分配，只有主体冲突才重试。 |
-| 应用与账号管理 | `identity/portal.go`、`management.go`、`roles.go` | 操作者正式会话、角色、近期认证、策略和修订条件在提交时复核。 |
+| 应用与账号管理 | `authweb/management.go` → `identity/operator.go`、`portal.go`、`management.go`、`roles.go` | 开发者应用、管理员应用、用户和审计列表分别在单个只读快照内鉴权和取数。写操作按管理锁、操作者账号锁的顺序复核会话、角色和操作条件。 |
 | 注销与通知 | `identity/governance.go`、`maintenance.go`、`core_jobs.go` | 冻结账号、处置事实、通知待办共用事务，SMTP 网络调用在事务外。 |
 | 迁移与恢复 | `cmd/ginkgoid/storage.go`、`offline.go`、`storage/migrate.go` | 唯一实例、迁移校验和、结构契约和恢复隔离。 |
 
-账号页和隐私页按请求读取快照。若管理员在读取期间修改策略，本次展示只反映快照建立时的状态。后续请求重新校验安全版本，旧会话失效。快照结束后才渲染模板，页面展示不授予后续操作权限。注销提交仍在管理锁内复核接任资格及应用处置条件。
+账号页、隐私页和管理列表按请求读取快照。若管理员在读取期间修改策略，本次展示只反映快照建立时的状态。后续请求重新校验安全版本，旧会话失效。快照结束后才渲染模板，页面展示不授予后续操作权限。注销提交仍在管理锁内复核接任资格及应用处置条件。
 
 打开授权确认页时，查询按一次性句柄定位待办，并检查浏览器、会话和登记回调。正常查看不持有写锁，不签码、不记同意。若锁外发现待办失效，进入写事务重新判断，仍需拒绝时只结束一次。回调地址含大小写在内必须逐字相同，不能依赖数据库排序规则。撤回请求先用只读查询定位本人，再在账号锁内复核正式会话和撤权资格。
 
