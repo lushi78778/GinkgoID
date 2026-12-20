@@ -33,11 +33,11 @@ func (a *handler) privacy(w http.ResponseWriter, r *http.Request, p *page, o ide
 		}
 		lastAdmin := false
 		if admin {
-			count, err := identity.CountUsableAdmins(ctx, a.st)
+			ready, err := identity.HasAdminSuccessor(ctx, a.st, id, time.Now().Unix())
 			if err != nil {
 				return err
 			}
-			lastAdmin = count <= 1
+			lastAdmin = !ready
 		}
 		p.Screen = "privacy"
 		p.Admin = lastAdmin

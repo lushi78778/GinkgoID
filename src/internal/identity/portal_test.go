@@ -114,6 +114,18 @@ func TestPortalManagement(t *testing.T) {
 		manage := func(op string) error {
 			return admin.ManageUser(ctx, s, demo.Subject, securityVersion(t, s, demo.ID), op, "测试", id)
 		}
+		if err := manage("shared"); !errors.Is(err, ErrForbidden) {
+			t.Fatal("不能把个人密码变成共享凭据", err)
+		}
+		for _, op := range []string{"restrict", "standard"} {
+			if err := manage(op); err != nil {
+				t.Fatal(op, err)
+			}
+		}
+		// 模拟升级前有邮箱的共享账号。换 RP 可以继续使用，个人能力不能再开放。
+		if _, err := s.Exec(ctx, "UPDATE account_policies SET client_mode='allowlist', can_edit_identity=0,can_bind_external=0,can_close_account=0,can_export_data=0 WHERE user_id=?", demo.ID); err != nil {
+			t.Fatal(err)
+		}
 		if err := manage("shared"); err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +139,15 @@ func TestPortalManagement(t *testing.T) {
 		if err := GrantAdmin(ctx, s, root.ID, demo.ID, now); err == nil {
 			t.Fatal("共享账号提升")
 		}
-		for _, op := range []string{"standard", "disable", "enable", "revoke"} {
+		for _, op := range []string{"standard", "restrict"} {
+			if err := manage(op); !errors.Is(err, ErrForbidden) {
+				t.Fatal("共享密码获得个人权限", op, err)
+			}
+		}
+		if ids, err := AllowedClients(ctx, s, demo.ID); err != nil || len(ids) != 1 || ids[0] != id {
+			t.Fatal(ids, err)
+		}
+		for _, op := range []string{"disable", "enable", "revoke"} {
 			if err := manage(op); err != nil {
 				t.Fatal(op, err)
 			}

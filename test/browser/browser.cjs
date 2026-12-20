@@ -258,6 +258,7 @@ function otp(secret) {
   console.log('Chromium: application revision, review, prefetch, claim, rotation, pause and account list OK');
   await page.goto(origin+'/admin/users');
   const successorRow=page.locator('section.panel').filter({has:page.getByText(subject,{exact:true})});
+  assert.equal(await successorRow.locator('option[value=shared],input[name=client]').count(),0);
   await successorRow.locator('[name=op]').selectOption('promote');
   await successorRow.locator('[name=reason]').fill('验收接任管理员');
   await act(successorRow,'执行操作');

@@ -190,6 +190,9 @@ func SetPolicy(ctx context.Context, st *storage.Store, actorID, targetID int64, 
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if err == nil && (existing.ClientMode != policy.ClientMode || existing.ClientMode == ClientModeAllowlist && (policy.CanEditIdentity || policy.CanBindExternal || policy.CanCloseAccount || policy.CanExportData || policy.RequireMFA)) {
+			return ErrForbidden
+		}
 		if err == nil && policiesEqual(existing, policy) {
 			return nil
 		}

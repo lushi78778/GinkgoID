@@ -320,7 +320,7 @@ func TestPolicyAndAllowedClients(t *testing.T) {
 
 		restricted := Policy{
 			CanEditIdentity: false, CanBindExternal: false, CanCloseAccount: false, CanExportData: false,
-			ClientMode: ClientModeAllowlist, RequireMFA: true,
+			ClientMode: ClientModeAll, RequireMFA: false,
 		}
 		if err := SetPolicy(ctx, st, user.ID, user.ID, restricted, now); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("非管理员设置策略应被拒绝，实际 %v", err)
@@ -357,7 +357,21 @@ func TestPolicyAndAllowedClients(t *testing.T) {
 			t.Fatalf("受限策略不应阻止认证: allowed=%v reason=%s", allowed, reason)
 		}
 
-		// 客户端白名单。
+		// 已有共享账号的白名单独立维护，普通策略更新不得把个人账号转为共享。
+		restricted.ClientMode = ClientModeAllowlist
+		if err := SetPolicy(ctx, st, admin.ID, user.ID, restricted, now); !errors.Is(err, ErrForbidden) {
+			t.Fatal("策略写入跨越账号类型", err)
+		}
+		if _, err := st.Exec(ctx, "UPDATE account_policies SET client_mode='allowlist' WHERE user_id=?", user.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, err = PolicyOf(ctx, st, user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SetPolicy(ctx, st, admin.ID, user.ID, DefaultPolicy(), now); !errors.Is(err, ErrForbidden) {
+			t.Fatal("共享策略被解除", err)
+		}
 		if err := SetAllowedClients(ctx, st, admin.ID, user.ID, []string{"client-a"}, now); err != nil {
 			t.Fatalf("设置白名单失败: %v", err)
 		}

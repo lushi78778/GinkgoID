@@ -11,9 +11,9 @@ import (
 )
 
 type ManagedUser struct {
-	Subject, Name, Email, Status string
-	Version                      int64
-	Admin, Restricted, Self      bool
+	Subject, Name, Email, Status    string
+	Version                         int64
+	Admin, Restricted, Shared, Self bool
 }
 
 // ManagementEvent 是管理员页面显示的一条已提交操作记录。
@@ -54,7 +54,7 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 	if offset < 0 {
 		return nil, ErrInvalidInput
 	}
-	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,
+	rows, err := s.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,a.client_mode='allowlist',
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
  FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT 50 OFFSET ?`, offset)
 	if err != nil {
@@ -66,7 +66,7 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 		var u ManagedUser
 		var sub []byte
 		var id int64
-		if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Admin); err != nil {
+		if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Shared, &u.Admin); err != nil {
 			return nil, err
 		}
 		u.Subject = base64.RawURLEncoding.EncodeToString(sub)
@@ -122,8 +122,8 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 			}
 			err = setStatus(ctx, tx, id, status, StatusActive)
 			if err == nil && admin {
-				ok, e := IsUsableAdmin(ctx, tx, id)
-				if e != nil {
+				var ok bool
+				if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminAccount+" AND u.id=?)", id).Scan(&ok); e != nil {
 					return e
 				}
 				if !ok {
@@ -133,7 +133,8 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 		case "revoke":
 			err = bumpSecurityVersion(ctx, tx, id)
 		case "restrict", "shared", "standard":
-			if admin {
+			// 共享密码可能已公开。只允许共享账号重选 RP，含邮箱的历史共享账号同样隔离。
+			if admin || (op == "shared") != (policy.ClientMode == ClientModeAllowlist) {
 				return ErrForbidden
 			}
 			if op != "shared" {
@@ -166,7 +167,9 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 			if op == "shared" {
 				policy.ClientMode = ClientModeAllowlist
 				var actual string
-				if err := tx.QueryRow(ctx, "SELECT client_id FROM clients WHERE client_id=? AND status='active'", client).Scan(&actual); err != nil || actual != client {
+				if err := tx.QueryRow(ctx, "SELECT c.client_id FROM clients c JOIN op_clients o ON o.client_id=c.client_id WHERE c.client_id=? AND c.status='active'", client).Scan(&actual); err != nil && !storage.IsNoRows(err) {
+					return err
+				} else if actual == "" || actual != client {
 					return FieldError("请输入活动客户端的完整编号")
 				}
 				if _, err := tx.Exec(ctx, "INSERT INTO account_allowed_clients(user_id,client_id,created_at) VALUES(?,?,?)", id, client, now); err != nil {
@@ -183,11 +186,11 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 					return ErrForbidden
 				}
 				var ready bool
-				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminFactors+" AND u.id=?)", id).Scan(&ready); err != nil {
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+adminFactors+verifiedAdminSession+" AND u.id=?)", now, now, id).Scan(&ready); err != nil {
 					return err
 				}
 				if !ready {
-					return ErrInvalidState
+					return FieldError("请接任者先完成身份恢复并登录，保持本地验证会话有效")
 				}
 				err = grantAdminRole(ctx, tx, p.id, id, now)
 			} else {

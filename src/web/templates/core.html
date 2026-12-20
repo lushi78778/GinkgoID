@@ -87,7 +87,7 @@
 <p>请私下保存撤销票据，持有者可撤销申请。请勿发送给他人。</p><textarea readonly aria-label="撤销票据" data-sensitive>{{.Receipt}}</textarea>
 <form action="/account/close" method="post"><input type="hidden" name="csrf" value="{{call .CSRF "/account/close"}}">
 <label><input type="checkbox" name="confirm" required> 已保存票据，确认申请注销</label><button class="btn btn-secondary">进入注销冷静期</button></form></details>
-{{else if .Admin}}<p>作为最后一名管理员，请先在账号管理中授予其他账号管理员权限后再注销。</p>{{end}}
+{{else if .Admin}}<p>注销前请确认另一名管理员已完成交接，并保持其本地验证会话有效。</p>{{end}}
 <a href="/account">返回账号</a>
 {{else if eq .Screen "closure"}}
 <h1 class="page-title">注销进度</h1>

@@ -73,6 +73,9 @@ func TestAdminRecovery(t *testing.T) {
 		if _, err := SessionUser(ctx, st, session.Token, browser, now); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal("恢复后旧会话应立即失效")
 		}
+		if n, err := CountUsableAdmins(ctx, st); err != nil || n != 0 {
+			t.Fatal("恢复期间不能接管站点", n, err)
+		}
 		next, err := m.BeginEnrollment(ctx, st, rec.Token, browser, now)
 		if err != nil {
 			t.Fatal(err)

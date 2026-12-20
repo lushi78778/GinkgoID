@@ -33,7 +33,7 @@
 {{range .Users}}
 <section class="panel space-y-4">
 <h2>{{.Name}} {{if .Admin}}· 管理员{{end}}</h2>
-<p>{{if .Email}}{{.Email}}{{else}}无个人邮箱{{end}} · {{.Status}} {{if .Restricted}}· 受限{{end}}</p><code>{{.Subject}}</code>
+<p>{{if .Email}}{{.Email}}{{else}}无个人邮箱{{end}} · {{.Status}} {{if .Shared}}· 共享{{else if .Restricted}}· 受限{{end}}</p><code>{{.Subject}}</code>
 {{if .Self}}<p>当前账号的管理权限由其他管理员调整。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
 <form method="post" action="/admin/users" class="space-y-4">
 <input type="hidden" name="csrf" value="{{call $.CSRF "/admin/users"}}"><input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
@@ -41,8 +41,9 @@
 {{if eq .Status "disabled"}}<option value="enable">启用</option>{{else if eq .Status "active"}}
 <option value="disable">停用</option><option value="revoke">撤销会话</option>
 {{if .Admin}}<option value="demote">撤销管理员</option>{{else}}
-{{if .Email}}<option value="restrict">限制身份修改</option><option value="standard">解除限制</option>{{if not .Restricted}}<option value="promote">提升为管理员</option>{{end}}{{end}}<option value="shared">共享账号（仅允许指定应用）</option>{{end}}{{end}}</select></label>
-<label class="field">共享账号允许的客户端编号<input name="client"></label>
+{{if .Shared}}<option value="shared">更换共享账号指定应用</option>
+{{else if .Email}}{{if .Restricted}}<option value="standard">解除限制</option>{{else}}<option value="restrict">限制身份修改</option><option value="promote">提升为管理员</option>{{end}}{{end}}{{end}}{{end}}</select></label>
+{{if and .Shared (eq .Status "active")}}<label class="field">共享账号允许的客户端编号<input name="client"></label>{{end}}
 <label class="field">操作原因 *<input name="reason" required maxlength="500"></label>
 <button class="btn btn-secondary">执行操作</button></form>{{end}}</section>{{end}}
 {{if .NextOffset}}<form method="post" action="/admin/users"><input type="hidden" name="csrf" value="{{call .CSRF "/admin/users"}}"><input type="hidden" name="offset" value="{{.NextOffset}}"><button name="op" value="page">下一页</button></form>{{end}}
