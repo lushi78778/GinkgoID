@@ -80,6 +80,7 @@ jobs:
           make -s test-race TEST_FLAGS=-json | tee "$RUNNER_TEMP/ginkgoid-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and .Test != null)' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and (.Test // "" | test("/mysql$")))' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
+          jq -e -n 'any(inputs; .Action == "pass" and .Test == "TestGrantLifecycle/mysql" and (.Package | endswith("/provider")))' "$RUNNER_TEMP/ginkgoid-tests.jsonl"
       - name: 用 MySQL 8.0 系列复测双引擎
         shell: bash
         env:
@@ -87,7 +88,8 @@ jobs:
           GINKGOID_TEST_MYSQL_CA_FILE: ${{ runner.temp }}/mysql-certs/server-cert.pem
         run: |
           set -euo pipefail
-          go test -race -count=1 -json ./src/internal/storage/... ./src/internal/identity ./src/internal/authweb ./src/cmd/ginkgoid | tee "$RUNNER_TEMP/mysql80-tests.jsonl"
+          go test -race -count=1 -json ./src/internal/storage/... ./src/internal/identity ./src/internal/provider ./src/internal/authweb ./src/cmd/ginkgoid | tee "$RUNNER_TEMP/mysql80-tests.jsonl"
           jq -e -n 'any(inputs; .Action == "pass" and (.Test // "" | test("/mysql$")))' "$RUNNER_TEMP/mysql80-tests.jsonl"
+          jq -e -n 'any(inputs; .Action == "pass" and .Test == "TestGrantLifecycle/mysql" and (.Package | endswith("/provider")))' "$RUNNER_TEMP/mysql80-tests.jsonl"
       - name: 核对 Go 依赖安全公告
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
