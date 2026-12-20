@@ -49,10 +49,14 @@ func Lookup(ctx context.Context, s *storage.Store, id string) (Client, error) {
 	if err != nil {
 		return Client{}, storage.Classify(err)
 	}
-	if id == "" || c.ID != id || model.ValidateRedirectURI(c.Redirect) != nil || model.ValidateRedirectURI(c.Logout) != nil {
+	if !c.validFor(id) {
 		return Client{}, ErrClient
 	}
 	return c, nil
+}
+
+func (c Client) validFor(id string) bool {
+	return id != "" && c.ID == id && model.ValidateRedirectURI(c.Redirect) == nil && model.ValidateRedirectURI(c.Logout) == nil
 }
 
 // Authenticate 仅接受高熵客户端秘密，明文不存库。
@@ -100,7 +104,8 @@ const active = `u.status='active' AND u.security_version=g.security_version AND 
  AND (g.scope NOT LIKE '%offline_access%' OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
 const joins = ` JOIN users u ON u.id=g.user_id JOIN account_policies a ON a.user_id=u.id
  JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id JOIN instance_meta i ON i.id=1 `
-const live = `EXISTS(SELECT 1 FROM login_credentials s WHERE s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version AND s.expires_at>?)`
+const sessionBinding = `s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version`
+const live = `EXISTS(SELECT 1 FROM login_credentials s WHERE ` + sessionBinding + ` AND s.expires_at>?)`
 
 // Start 在同一事务内复核会话、当前客户端和已保存的同意。成功时只写一条待确认流程或直接签发新码。
 func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authorization, error) {
@@ -200,77 +205,6 @@ func Start(ctx context.Context, s *storage.Store, r Request, b Session) (Authori
 	return out, nil
 }
 
-// Decide 空决定只查看。策略变化仍需提交终止记录，不能把拒绝当成事务错误回滚。
-func Decide(ctx context.Context, s *storage.Store, b Session, handle, decision, policyVersion string) (Consent, error) {
-	var out Consent
-	if decision != "" && decision != "allow" && decision != "deny" {
-		return out, ErrGrant
-	}
-	key := hash(handle)
-	var id int64
-	var client string
-	err := s.QueryRow(ctx, "SELECT user_id,client_id FROM op_grants WHERE grant_hash=? AND browser_hash=? AND session_hash=? AND phase IN ('pending','denied')", key, hash(b.Browser), hash(b.Token)).Scan(&id, &client)
-	if storage.IsNoRows(err) {
-		return out, ErrGrant
-	}
-	if err != nil {
-		return out, err
-	}
-	err = s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := tx.LockUser(ctx, id); err != nil {
-			return err
-		}
-		if err := tx.LockClient(ctx, client); err != nil {
-			return err
-		}
-		now := time.Now().Unix()
-		var allowed bool
-		var deadline int64
-		var session consentSession
-		err := tx.QueryRow(ctx, `SELECT g.client_id,g.redirect_uri,g.scope,g.nonce,g.rp_state,g.challenge,
- g.security_version,g.expires_at,g.authorization_revision,a.client_mode='allowlist',
- COALESCE((SELECT expires_at FROM login_credentials s WHERE s.token_hash=g.session_hash),0),
- (g.phase='pending' AND `+active+` AND `+live+`) FROM op_grants g`+joins+` WHERE g.grant_hash=? AND g.phase IN ('pending','denied') AND g.expires_at>? AND o.redirect_uri=g.redirect_uri`, now, key, now).Scan(&out.Client, &out.Redirect, &out.Scope, &out.Nonce, &out.State, &out.Challenge, &session.version, &deadline, &session.authorizationRevision, &session.shared, &session.expires, &allowed)
-		if storage.IsNoRows(err) {
-			return ErrGrant
-		}
-		if err != nil {
-			return err
-		}
-		var c Client
-		if allowed && decision != "deny" {
-			c, err = Lookup(ctx, tx, client)
-			if err != nil {
-				return err
-			}
-			out.Title, out.Privacy = c.Title, c.Privacy
-			if decision == "" {
-				return nil
-			}
-		}
-		out.Denied = !allowed || decision == "deny"
-		phase := "revoked"
-		var digest, consentAt any
-		if !out.Denied {
-			phase = "code"
-			out.Code = identity.NewBrowserToken()
-			digest, consentAt = hash(out.Code), now
-			// 与撤回、退出和客户端处置保持相同的加锁顺序。流程更新失败时整笔同意回滚。
-			if err := rememberConsent(ctx, tx, c, id, session, b.Token, policyVersion, out.Scope, now); err != nil {
-				return err
-			}
-		}
-		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(deadline, now+60), key)
-		if err != nil {
-			return err
-		}
-		return one(res.RowsAffected())
-	})
-	if err != nil {
-		return Consent{}, err
-	}
-	return out, nil
-}
 func one(n int64, err error) error {
 	if err != nil {
 		return err
@@ -283,16 +217,21 @@ func one(n int64, err error) error {
 
 // Withdraw 主动撤回只影响本人指定客户端，待确认页面保留一次返回拒绝的机会。
 func Withdraw(ctx context.Context, s *storage.Store, b Session, client string) error {
+	// 无效会话不占用 SQLite 写连接。预检只定位账号，持锁后按当前时间重新认证。
+	id, err := identity.SessionUser(ctx, s, b.Token, b.Browser, time.Now().Unix())
+	if err != nil {
+		return err
+	}
 	return s.WithTx(ctx, func(tx *storage.Store) error {
-		id, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix())
-		if err != nil {
-			return err
-		}
 		if err := tx.LockUser(ctx, id); err != nil {
 			return err
 		}
-		if _, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix()); err != nil {
+		current, err := identity.SessionUser(ctx, tx, b.Token, b.Browser, time.Now().Unix())
+		if err != nil {
 			return err
+		}
+		if current != id {
+			return identity.ErrInvalidCredentials
 		}
 		// 个人账号撤回授权独立于资料编辑权限。共享账号使用当前浏览器退出。
 		policy, err := identity.PolicyOf(ctx, tx, id)
