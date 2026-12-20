@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.3">v2.2.3</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.4">v2.2.4</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -80,8 +80,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | 版本信息 | 本次文档草案核对结果 |
 | --- | --- |
 | 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
-| 当前标签 | [v2.2.3](https://github.com/lushi78778/GinkgoID/tree/v2.2.3) |
-| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.3`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
+| 当前标签 | [v2.2.4](https://github.com/lushi78778/GinkgoID/tree/v2.2.4) |
+| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.4`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
 | 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
 | Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
 
@@ -802,6 +802,8 @@ GinkgoID/
 
 多步写入通过 `Store.WithTx` 统一提交。可整体重试的 MySQL 死锁或锁等待超时使用有界 `RetryTx`，网络调用及不可重复的外部副作用留在事务之外。SQL 使用绑定参数与明确排序、到期窗口和批量限制。业务变更应同步验证 SQLite 和 MySQL 的受影响行数、唯一约束、并发及事务回滚。
 
+[过期清理](src/internal/identity/cleanup.go)从读池按到期时间选取每张表的候选主键，关闭游标后再执行有界条件删除。后台每轮每表最多选 128 行，函数上限 256 行。到期时间相同的记录无需规定先后顺序。安全预算按 `(bucket, key_digest, window_start)` 整组匹配，每批一次删除，并再次核对 `window_end`。不同表独立提交，本轮中断后下轮继续清理。清理延迟不改变凭据或预算的过期判定。
+
 ### 9.8 迁移文件与启动结构检查
 
 当前新架构的 SQL 位于 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql)，均从 `0001` 至 `0016`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
@@ -1101,6 +1103,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
 | `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.2.3` → `v2.2.4` | 继续使用结构版本 16，按同结构流程换版。核对授权确认、撤回和清理任务，尤其是回调路径大小写与登记值一致。 |
 | `v2.2.2` → `v2.2.3` | 数据库结构仍为 16。没有新增配置、迁移或公开入口变更。按同结构流程换版，重点检查站点地址、账号页、授权撤回和第三方回调。 |
 | `v2.2.1` → `v2.2.2` | 结构仍为 16。网页、CLI、配置和 OIDC 端点沿用现有入口，按同结构升级与回退。历史交接和恢复表保留在存储契约中，注销清理仍处理历史记录。 |
 | `v2.2.0` → `v2.2.1` | 结构仍为 16。核对历史共享账号及 RP 范围。升级或回退后请重新申请密码重置验证码，跨版本签发的重置码不能通用。管理员交接前后接任者各需完成一次本地登录。 |
@@ -1241,7 +1244,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、退出、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.2.3
+node test/browser/public-browser.cjs https://id.example.org v2.2.4
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
@@ -1327,6 +1330,15 @@ test(storage): 增加 MySQL 与 SQLite 并发一致性验收
 
 ### 15.3 容量复测方法
 
+先按第 14 节配置隔离 MySQL 环境。以下用例检查实际业务 SQL，输出 SQLite 查询计划、MySQL 访问方式和单次测量值。核对两种引擎都显示 PASS，不能把未配置 MySQL 的跳过算作通过。
+
+~~~sh
+go test -count=1 -v -run '^TestConsentReadWhileLocked$' ./src/internal/provider
+go test -count=1 -v -run '^TestCleanup(BatchCost|BudgetKeySet)$' ./src/internal/identity
+~~~
+
+第一项在另一个事务持有账号和客户端锁时读取有效待办，再验证提交前的应用修订变化。第二项构造 4,096 个预算窗口，其中一半同秒过期，计时覆盖 16 次完整清理调用，每次最多 128 行。测试检查索引、过期边界和保留行数，耗时用于相同环境内的版本比较，不作为生产延迟承诺。
+
 仓库提供 provider 容量测试，可分别用 SQLite 和真实 MySQL 运行：
 
 ~~~sh
@@ -1387,6 +1399,7 @@ GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网�
 | 2.2.1 | 隔离共享身份，复核管理员接任资格，绑定密码重置凭据并收紧认证时效。 |
 | 2.2.2 | 管理写操作统一走网页实际调用的业务入口，统一凭据变更后的会话续签、本地与第三方注册建号事务。 |
 | 2.2.3 | 集中站点来源和协议分流，账号页与隐私页按请求使用只读快照，拆分浏览器校验、路由和渲染。 |
+| 2.2.4 | 授权确认页只读查询，清理过期安全预算时按联合主键批量删除，补充双库执行计划与持锁测试。 |
 
 ### 17.2 后续维护方向（讨论项）
 

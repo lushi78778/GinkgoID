@@ -1,6 +1,7 @@
 package storagetest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,7 +55,8 @@ func Explain(t *testing.T, s *storage.Store, query string, args ...any) string {
 	if len(steps) == 0 {
 		t.Fatal("缺少执行计划")
 	}
-	plan := strings.Join(steps, " | ")
+	// SQLite 可能为批量参数重复报告相同的过滤步骤，折叠连续重复项以便阅读。
+	plan := strings.Join(slices.Compact(steps), " | ")
 	t.Logf("plan: %s", plan)
 	return plan
 }

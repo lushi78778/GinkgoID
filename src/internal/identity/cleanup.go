@@ -1,0 +1,114 @@
+package identity
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+// CleanupExpired 每张表最多处理 limit 行，先在读池选主键，关闭游标后才提交
+// 条件删除。同一秒过期的记录不要求先后顺序，避免在 SQLite 对整组做额外排序。
+// 表名和列名只来自这里的固定清单。每批独立提交，出错时返回此前已确认删除的数量。
+func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int) (int64, error) {
+	if limit < 1 || limit > 256 || st.InTx() {
+		return 0, ErrInvalidInput
+	}
+	var total int64
+	for _, target := range []struct{ table, key string }{
+		{"privacy_outbox", "event_id"}, {"op_grants", "grant_hash"}, {"op_consents", "consent_key"},
+		{"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
+		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"}, {"bootstrap_tokens", "token_hash"},
+		{"authorization_codes", "digest"},
+	} {
+		n, err := cleanupByKey(ctx, st, target.table, target.key, "expires_at<=?", "expires_at", now, limit)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	n, err := cleanupBudgets(ctx, st, now, limit)
+	if err != nil {
+		return total, err
+	}
+	total += n
+	n, err = cleanupByKey(ctx, st, "unlink_notices", "event_id", "attempts>=?", "available_at,event_id", maxUnlinkNoticeAttempts, limit)
+	if err != nil {
+		return total, err
+	}
+	return total + n, nil
+}
+
+// 单列主键适用于过期挑战和重试耗尽的解绑通知。重查原条件保护刚续期的记录。
+func cleanupByKey(ctx context.Context, st *storage.Store, table, key, condition, order string, threshold int64, limit int) (int64, error) {
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT ?", key, table, condition, order)
+	rows, err := st.Query(ctx, q, threshold, limit)
+	if err != nil {
+		return 0, err
+	}
+	args := []any{threshold}
+	for rows.Next() {
+		var value []byte
+		if err := rows.Scan(&value); err != nil {
+			rows.Close()
+			return 0, storage.Classify(err)
+		}
+		args = append(args, value)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, storage.Classify(err)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, storage.Classify(err)
+	}
+	if len(args) == 1 {
+		return 0, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
+	res, err := st.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s AND %s IN (%s)", table, condition, key, placeholders), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+const expiredBudgetsSQL = "SELECT bucket,key_digest,window_start FROM security_budgets WHERE window_end<=? ORDER BY window_end LIMIT ?"
+
+// 预算主键的三列必须成组匹配。不能将三列拆成独立的 IN，否则会误删同一来源的其他窗口。
+// 每批最多 256 组，含截止时间共 769 个绑定参数。单条 DELETE 自身原子提交。
+func deleteBudgetsSQL(count int) string {
+	return "DELETE FROM security_budgets WHERE window_end<=? AND (bucket,key_digest,window_start) IN (" + strings.TrimSuffix(strings.Repeat("(?,?,?),", count), ",") + ")"
+}
+
+func cleanupBudgets(ctx context.Context, st *storage.Store, now int64, limit int) (int64, error) {
+	rows, err := st.Query(ctx, expiredBudgetsSQL, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	args := []any{now}
+	for rows.Next() {
+		var bucket string
+		var key []byte
+		var start int64
+		if err := rows.Scan(&bucket, &key, &start); err != nil {
+			rows.Close()
+			return 0, storage.Classify(err)
+		}
+		args = append(args, bucket, key, start)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, storage.Classify(err)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, storage.Classify(err)
+	}
+	if len(args) == 1 {
+		return 0, nil
+	}
+	res, err := st.Exec(ctx, deleteBudgetsSQL((len(args)-1)/3), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
