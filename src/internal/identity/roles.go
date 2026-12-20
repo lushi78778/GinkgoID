@@ -8,19 +8,6 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
-// RoleAdmin 是管理员角色名。
-const RoleAdmin = "admin"
-
-// HasRole 判断账号是否持有指定角色。
-func HasRole(ctx context.Context, st *storage.Store, userID int64, role string) (bool, error) {
-	var ok bool
-	err := st.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles WHERE user_id = ? AND role = ?)`, userID, role).Scan(&ok)
-	if err != nil {
-		return false, storage.Classify(err)
-	}
-	return ok, nil
-}
-
 // 重新启用只核对账号基础条件，恢复中的管理员仍需登录完成验证器登记。
 const adminAccount = ` FROM users u
  JOIN user_emails e ON e.user_id=u.id
@@ -49,8 +36,8 @@ const verifiedAdminSession = ` AND EXISTS(SELECT 1 FROM login_credentials c
  WHERE c.user_id=u.id AND c.security_version=u.security_version AND c.purpose='session'
  AND c.auth_method='verified' AND c.issued_at<=? AND c.expires_at>?)`
 
-// HasAdminSuccessor 供注销页预检和写事务复核使用。接任者的本地验证会话必须仍有效。
-func HasAdminSuccessor(ctx context.Context, st *storage.Store, id, now int64) (bool, error) {
+// hasAdminSuccessor 供注销页预检和写事务复核使用。接任者的本地验证会话必须仍有效。
+func hasAdminSuccessor(ctx context.Context, st *storage.Store, id, now int64) (bool, error) {
 	var ready bool
 	err := st.QueryRow(ctx, "SELECT EXISTS(SELECT 1"+usableAdmin+verifiedAdminSession+" AND u.id<>?)", now, now, id).Scan(&ready)
 	return ready, err

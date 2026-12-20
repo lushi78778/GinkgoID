@@ -363,8 +363,8 @@ type PasskeySummary struct {
 	Frozen             bool
 }
 
-func (k *Passkeys) Summaries(ctx context.Context, userID int64) ([]PasskeySummary, error) {
-	rows, err := k.st.Query(ctx, "SELECT key_hash,created_at,frozen_at IS NOT NULL FROM login_passkeys WHERE user_id=? ORDER BY created_at,key_hash", userID)
+func passkeySummaries(ctx context.Context, tx *storage.Store, userID int64) ([]PasskeySummary, error) {
+	rows, err := tx.Query(ctx, "SELECT key_hash,created_at,frozen_at IS NOT NULL FROM login_passkeys WHERE user_id=? ORDER BY created_at,key_hash", userID)
 	if err != nil {
 		return nil, err
 	}

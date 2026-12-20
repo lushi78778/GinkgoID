@@ -16,33 +16,14 @@ func (a *handler) privacy(w http.ResponseWriter, r *http.Request, p *page, o ide
 	ctx := r.Context()
 	switch r.URL.Path {
 	case "/account/privacy":
-		id, err := identity.SessionUser(ctx, a.st, o.Token, o.Browser, time.Now().Unix())
+		options, err := o.Privacy(ctx, a.st, time.Now().Unix())
 		if err != nil {
 			return err
-		}
-		policy, err := identity.PolicyOf(ctx, a.st, id)
-		if err != nil {
-			return err
-		}
-		admin, err := identity.HasRole(ctx, a.st, id, identity.RoleAdmin)
-		if err != nil {
-			return err
-		}
-		if !policy.CanEditIdentity {
-			return identity.ErrForbidden
-		}
-		lastAdmin := false
-		if admin {
-			ready, err := identity.HasAdminSuccessor(ctx, a.st, id, time.Now().Unix())
-			if err != nil {
-				return err
-			}
-			lastAdmin = !ready
 		}
 		p.Screen = "privacy"
-		p.Admin = lastAdmin
-		p.ExportAllowed = policy.CanExportData
-		if policy.CanCloseAccount && !lastAdmin {
+		p.Admin = options.LastAdmin
+		p.ExportAllowed = options.CanExport
+		if options.CanClose {
 			p.Receipt = base64.RawURLEncoding.EncodeToString(a.mac("closure", o.Token, o.Browser))
 		}
 	case "/account/close":

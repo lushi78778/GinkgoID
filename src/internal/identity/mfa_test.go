@@ -209,8 +209,8 @@ func TestFactorProofExpiresWhileWaiting(t *testing.T) {
 		if _, err := DisableTOTPAndRenew(ctx, s, h, session.Token, b, password, advancingClock(now+299, now+300)); !errors.Is(err, ErrForbidden) {
 			t.Fatal("近期认证过期仍可停用动态码", err)
 		}
-		if active, err := HasActiveTOTP(ctx, s, u.ID); err != nil || !active {
-			t.Fatal(active, err)
+		if view, err := (Operator{session.Token, b}).Account(ctx, s, now+300, nil); err != nil || !view.HasTOTP {
+			t.Fatal("过期认证拒绝后动态码状态错误", err)
 		}
 	})
 }

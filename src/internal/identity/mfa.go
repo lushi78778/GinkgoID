@@ -379,15 +379,6 @@ func (m *MFA) Recover(ctx context.Context, s *storage.Store, token, browser, cod
 	return out, nil
 }
 
-// HasActiveTOTP 报告账号当前是否已启用动态验证码，供账户页展示关闭入口。
-func HasActiveTOTP(ctx context.Context, s *storage.Store, userID int64) (bool, error) {
-	var ok bool
-	if err := s.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM login_totp WHERE user_id=? AND recovery_hash IS NULL)", userID).Scan(&ok); err != nil {
-		return false, storage.Classify(err)
-	}
-	return ok, nil
-}
-
 // DisableTOTPAndRenew 在 5 分钟本地强认证与当前密码复核后关闭动态验证码并清除恢复码，
 // 同时解除 require_mfa 策略、抬高安全版本撤销其他设备会话，并为当前浏览器无缝续签新会话。
 func DisableTOTPAndRenew(ctx context.Context, s *storage.Store, h *Hasher, token, browser, password string, clock func() int64) (LoginResult, error) {
@@ -460,11 +451,17 @@ func EnrollmentState(ctx context.Context, s *storage.Store, token, browser strin
 	if err != nil {
 		return false, false, err
 	}
-	err = p.canEnroll(ctx, s, now)
+	canEnroll, err = p.enrollmentOption(ctx, s, now)
+	return p.first, canEnroll, err
+}
+
+// 首验页与账号页共用登记资格，业务拒绝只隐藏按钮，数据库错误必须上报。
+func (p factorProof) enrollmentOption(ctx context.Context, s *storage.Store, now int64) (bool, error) {
+	err := p.canEnroll(ctx, s, now)
 	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrInvalidCredentials) {
-		return p.first, false, nil
+		return false, nil
 	}
-	return p.first, err == nil, err
+	return err == nil, err
 }
 
 // RecoveryRole 仅在本地密码首验通过后允许展示恢复入口。票据和恢复码仍由各自流程核验。

@@ -339,13 +339,3 @@ func (e *External) UnbindAndRenew(ctx context.Context, in ExternalContext) (Logi
 func (e *External) ExpectedIssuer() string {
 	return upstream.Issuer(e.provider)
 }
-
-// Linked 仅供账号页展示当前用户的关联状态，不返回上游标识。
-func (e *External) Linked(ctx context.Context, id int64) (bool, error) {
-	var linked bool
-	err := e.st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM external_links WHERE user_id=? AND provider=?)", id, e.provider).Scan(&linked)
-	if err != nil {
-		return false, storage.Classify(err)
-	}
-	return linked, nil
-}

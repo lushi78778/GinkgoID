@@ -36,6 +36,13 @@ func TestLoginBoundaries(t *testing.T) {
 			t.Fatal("管理员不能直接建立会话")
 		}
 		check(admin, a, now, 0)
+		firstOnly := Operator{admin.Token, a}
+		if _, err := firstOnly.Account(ctx, st, now, nil); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("首验凭据可读取账号资料", err)
+		}
+		if _, err := firstOnly.Privacy(ctx, st, now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal("首验凭据可读取隐私设置", err)
+		}
 		for _, name := range []string{"visitor", "missing"} {
 			if _, err := LoginPassword(ctx, st, h, name, "bad-password", "src", a, now); !errors.Is(err, ErrInvalidCredentials) {
 				t.Fatal(err)

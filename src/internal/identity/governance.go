@@ -41,7 +41,7 @@ func (o Operator) RequestClosure(ctx context.Context, s *storage.Store, ticket, 
 		}
 		if p.admin {
 			// 管理锁串行化角色变更与注销，接任者须在晋升后实际登录过。
-			ready, err := HasAdminSuccessor(ctx, tx, p.id, now)
+			ready, err := hasAdminSuccessor(ctx, tx, p.id, now)
 			if err != nil {
 				return err
 			}

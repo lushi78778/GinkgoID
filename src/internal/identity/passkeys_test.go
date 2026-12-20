@@ -180,7 +180,8 @@ func TestPasskeyLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		token = login("visitor", "user-password-123")
-		items, err := k.Summaries(ctx, u.ID)
+		view, err := (Operator{token, browser}).Account(ctx, st, now, nil)
+		items := view.Passkeys
 		if err != nil || len(items) != 1 {
 			t.Fatal(err)
 		}
@@ -243,7 +244,7 @@ func TestKeepLastPasskey(t *testing.T) {
 		if _, err := keys.RemoveByReferenceAndRenew(ctx, session.Token, browser, base64.RawURLEncoding.EncodeToString(hash[:]), atUnix(now)); !errors.Is(err, ErrForbidden) {
 			t.Fatal("未拒绝移除最后登录方式", err)
 		}
-		if list, err := keys.Summaries(ctx, u.ID); err != nil || len(list) != 1 {
+		if view, err := (Operator{session.Token, browser}).Account(ctx, st, now, nil); err != nil || len(view.Passkeys) != 1 {
 			t.Fatal("凭据丢失", err)
 		}
 	})

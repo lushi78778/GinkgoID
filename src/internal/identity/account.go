@@ -61,23 +61,6 @@ func UserByID(ctx context.Context, st *storage.Store, userID int64) (User, error
 	return u, nil
 }
 
-// AccountDetails 供本人账号页显示已验证邮箱摘要和注册时间。
-func AccountDetails(ctx context.Context, st *storage.Store, userID int64) (maskedEmail string, createdAt int64, err error) {
-	var email string
-	err = st.QueryRow(ctx, `SELECT COALESCE(e.address,''),u.created_at FROM users u
- LEFT JOIN user_emails e ON e.user_id=u.id WHERE u.id=? AND u.status='active'`, userID).Scan(&email, &createdAt)
-	if storage.IsNoRows(err) {
-		return "", 0, ErrNotFound
-	}
-	if err != nil {
-		return "", 0, storage.Classify(err)
-	}
-	if email != "" {
-		maskedEmail = model.MaskEmail(email)
-	}
-	return maskedEmail, createdAt, nil
-}
-
 func loadStatus(ctx context.Context, st *storage.Store, userID int64) (Status, error) {
 	var status string
 	err := st.QueryRow(ctx, `SELECT status FROM users WHERE id = ?`, userID).Scan(&status)

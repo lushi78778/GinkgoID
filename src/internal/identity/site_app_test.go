@@ -74,6 +74,17 @@ func TestSiteAppProvisioning(t *testing.T) {
 		if err != nil || login.FirstOnly || login.ExpiresAt != now+8*3600 {
 			t.Fatal(err)
 		}
+		shared := Operator{login.Token, browser}
+		overview, err := shared.Account(ctx, s, now, func(context.Context, *storage.Store, int64) ([]string, error) {
+			t.Fatal("共享账号不能读取个人授权清单")
+			return nil, nil
+		})
+		if err != nil || !overview.Restricted || overview.CanManageAuthorizations || overview.Subject != "" || overview.MaskedEmail != "" || overview.Admin {
+			t.Fatal("共享账号页权限错误", err)
+		}
+		if _, err := shared.Privacy(ctx, s, now); !errors.Is(err, ErrForbidden) {
+			t.Fatal("共享账号不能进入隐私管理", err)
+		}
 		if _, err := (Operator{login.Token, browser}).Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
 			t.Fatal("共享账号进入开发者门户", err)
 		}

@@ -401,71 +401,15 @@ func (a *handler) dispatch(w http.ResponseWriter, r *http.Request, p *page, brow
 			p.Screen, p.Article, p.GuideSections = "guide", body, sections
 			p.Issuer, p.OIDCEnabled = a.origin, a.signing != nil
 			p.Portal = a.cfg.PortalEnabled
-		case "/", "/login", "/account", "/register":
+		case "/account":
+			return a.accountPage(w, r, p, identity.Operator{Token: token, Browser: browser}, now)
+		case "/", "/login", "/register":
 			id, err := identity.SessionUser(ctx, a.st, token, browser, now)
 			if err != nil && !errors.Is(err, identity.ErrInvalidCredentials) {
 				return err
 			}
 			if id != 0 {
-				if path != "/account" {
-					redirect(w, r, "/account")
-					return nil
-				}
-				u, err := identity.UserByID(ctx, a.st, id)
-				if err != nil {
-					return err
-				}
-				policy, err := identity.PolicyOf(ctx, a.st, id)
-				if err != nil {
-					return err
-				}
-				p.Portal = a.cfg.PortalEnabled
-				if a.signing != nil && policy.CanWithdrawClientConsent() {
-					p.CanManageAuthorizations = true
-					p.Applications, err = provider.Applications(ctx, a.st, id)
-					if err != nil {
-						return err
-					}
-				}
-				if !policy.CanEditIdentity {
-					p.Restricted = true
-					p.Screen, p.Name = "account", u.Username
-					return nil
-				}
-				var created int64
-				p.MaskedEmail, created, err = identity.AccountDetails(ctx, a.st, id)
-				if err != nil {
-					return err
-				}
-				if created > 0 {
-					p.CreatedAt = localTime(created)
-					p.CreatedISO = time.Unix(created, 0).UTC().Format(time.RFC3339)
-				}
-				_, p.CanEnroll, err = identity.EnrollmentState(ctx, a.st, token, browser, now)
-				if err != nil {
-					return err
-				}
-				p.HasTOTP, err = identity.HasActiveTOTP(ctx, a.st, id)
-				if err != nil {
-					return err
-				}
-				p.Passkeys, err = a.keys.Summaries(ctx, id)
-				if err != nil {
-					return err
-				}
-				for name := range p.Providers {
-					linked, err := a.providers[name].client.Linked(ctx, id)
-					if err != nil {
-						return err
-					}
-					p.Providers[name] = linked
-				}
-				admin, err := identity.IsUsableAdmin(ctx, a.st, id)
-				if err != nil {
-					return err
-				}
-				p.Admin = admin
-				p.Screen, p.Name, p.Subject = "account", u.Username, u.Subject
+				redirect(w, r, "/account")
 			} else if path == "/" {
 				p.Screen, p.DemoURL = "home", a.cfg.DemoURL
 			} else if path == "/register" && p.Registration {
