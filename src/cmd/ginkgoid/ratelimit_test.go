@@ -107,7 +107,7 @@ func TestIngressLimiterHTMLAndJSON429(t *testing.T) {
 }
 
 func TestPrefersJSON429Routes(t *testing.T) {
-	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/introspect", "/passkey/login", "/admin/api/clients", "/login", "/tokenized"} {
+	for _, path := range []string{"/.well-known/openid-configuration", "/jwks.json", "/token", "/userinfo", "/revoke", "/introspect", "/passkey/login", "/login", "/tokenized"} {
 		want := path != "/login" && path != "/tokenized"
 		req := httptest.NewRequest(http.MethodGet, "https://id.example.org"+path, nil)
 		if got := prefersJSON429(req); got != want {

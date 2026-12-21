@@ -121,7 +121,7 @@ grant_type=authorization_code&code=<授权码>&redirect_uri=<表单编码后的�
 
 ## 7. 从 RP 退出
 
-若仅退出 RP 本站，直接销毁本站会话即可。若需联动退出 OP，先暂存跳转所需短期参数，销毁本站会话后将浏览器导航至 Discovery 的 `end_session_endpoint`，携带当前 OP 会话尚未过期的 `id_token_hint`；需返回本站时同时提供逐字符匹配的 `post_logout_redirect_uri` 与一次性退出 `state`。
+若仅退出 RP 本站，直接销毁本站会话即可。若需联动退出 OP，先暂存跳转所需短期参数，销毁本站会话后将浏览器导航至 Discovery 的 `end_session_endpoint`，携带当前 OP 会话尚未过期的 `id_token_hint`（ID Token 自签发起有效 5 分钟，RP 本地会话可能更长）；需返回本站时同时提供逐字符匹配的 `post_logout_redirect_uri` 与一次性退出 `state`。
 
 ```mermaid
 sequenceDiagram

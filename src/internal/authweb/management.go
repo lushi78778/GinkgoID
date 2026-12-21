@@ -10,12 +10,25 @@ import (
 )
 
 type managementPage struct {
-	Portal, Restricted bool
-	Apps, ReviewApps   []applicationCard
-	Users              []identity.ManagedUser
-	AuditEvents        []identity.ManagementEvent
-	Path, Secret       string
-	NextOffset         int
+	Portal, Restricted         bool
+	Apps, ReviewApps           []applicationCard
+	Users                      []identity.ManagedUser
+	AuditEvents                []identity.ManagementEvent
+	Path, Secret               string
+	NextOffset, PreviousOffset int
+	HasPrevious                bool
+}
+
+func (p *managementPage) setUsers(users []identity.ManagedUser, offset int) {
+	const size = identity.ManagedUsersPageSize
+	p.HasPrevious = offset > 0
+	p.PreviousOffset = max(0, offset-size)
+	p.NextOffset = 0
+	if len(users) > size {
+		p.NextOffset = offset + size
+		users = users[:size]
+	}
+	p.Users = users
 }
 
 func localTime(unix int64) string {
@@ -52,10 +65,8 @@ func (a *handler) managementList(r *http.Request, p *page, o identity.Operator) 
 		if err != nil {
 			return err
 		}
-		p.Users, p.Screen = users, "users"
-		if len(users) == identity.ManagedUsersPageSize {
-			p.NextOffset = offset + len(users)
-		}
+		p.setUsers(users, offset)
+		p.Screen = "users"
 	case "/admin/apps", "/developer":
 		admin := p.Path == "/admin/apps"
 		apps, err := o.Apps(ctx, a.st, admin)
@@ -163,6 +174,7 @@ var managementActionNames = map[string]string{
 	"disable": "停用账号", "enable": "启用账号", "revoke": "撤销会话",
 	"restrict": "限制身份修改", "shared": "设为共享账号", "standard": "解除账号限制",
 	"promote": "提升为管理员", "demote": "撤销管理员",
+	"shared_rotate": "更换共享账号密码", "shared_retire": "退役共享账号",
 	"site_submit": "登记站点自有应用", "site_approve": "启用站点自有应用", "site_shared": "创建共享演示账号",
 }
 

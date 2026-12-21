@@ -29,6 +29,22 @@ jobs:
           fi
       - name: 核对公开文档与内嵌页面
         run: cd docs && go run ./internal/docgen -check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 检查样式产物和脚本语法
+        run: |
+          npm ci --ignore-scripts
+          npm run build:css
+          git diff --exit-code -- src/web/static/app.css
+          for file in src/web/static/*.js test/browser/*.cjs; do node --check "$file"; done
+      - name: 为标签验收安装 Chromium
+        if: github.ref_type == 'tag'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright-core@1.66.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright-core" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
+          echo "GINKGOID_TEST_BROWSER=1" >> "$GITHUB_ENV"
       - run: go vet ./...
       - name: 启动 MySQL 8.4 LTS 真实测试实例
         shell: bash

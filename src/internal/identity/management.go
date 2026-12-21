@@ -48,7 +48,7 @@ func (o Operator) ManagementEvents(ctx context.Context, s *storage.Store) ([]Man
 // ManagedUsersPageSize 同时约束用户查询和下一页偏移，避免页面与查询分别维护批量大小。
 const ManagedUsersPageSize = 50
 
-// Users 按稳定主键分页，查询结果仅返回掩码邮箱。
+// Users 按稳定主键分页，查询结果仅返回掩码邮箱。多读一条供页面判断是否存在下一页。
 func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]ManagedUser, error) {
 	return managementList(ctx, s, o, true, func(tx *storage.Store, actor factorProof) ([]ManagedUser, error) {
 		if offset < 0 {
@@ -56,7 +56,7 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 		}
 		rows, err := tx.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,a.client_mode='allowlist',
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
- FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT ? OFFSET ?`, ManagedUsersPageSize, offset)
+ FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT ? OFFSET ?`, ManagedUsersPageSize+1, offset)
 		if err != nil {
 			return nil, err
 		}

@@ -151,8 +151,7 @@ func prefersJSON429(r *http.Request) bool {
 	path := r.URL.Path
 	switch {
 	case authweb.IsMachinePath(path),
-		path == "/passkey" || strings.HasPrefix(path, "/passkey/"),
-		strings.HasPrefix(path, "/admin/api/"):
+		path == "/passkey" || strings.HasPrefix(path, "/passkey/"):
 		return true
 	}
 	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")

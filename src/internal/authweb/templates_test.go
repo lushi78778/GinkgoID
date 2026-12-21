@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
@@ -31,7 +32,8 @@ func TestPageAssetsAndFields(t *testing.T) {
 		{"apps", "/developer", false, []string{"data-check"}},
 		{"audit", "/admin/audit", false, nil},
 		{"users", "/admin/users", false, nil},
-		{"secret", "/developer", false, []string{"data-sensitive"}},
+		{"secret", "/developer", false, []string{"data-sensitive", `href="/developer">返回开发者门户`}},
+		{"secret", "/admin/apps", false, []string{`href="/admin/apps">返回应用管理`}},
 	} {
 		t.Run(tc.screen, func(t *testing.T) {
 			p := &page{Screen: tc.screen, Submit: "/register", CSRF: func(path string) string { return "bound:" + path }}
@@ -86,5 +88,18 @@ func TestBrowserTitle(t *testing.T) {
 		if got := tc.p.BrowserTitle(); got != tc.want {
 			t.Errorf("页面 %s 的标题为 %q，预期 %q", tc.p.Screen, got, tc.want)
 		}
+	}
+}
+
+func TestManagementPagination(t *testing.T) {
+	const size = identity.ManagedUsersPageSize
+	var p managementPage
+	p.setUsers(make([]identity.ManagedUser, size+1), 0)
+	if len(p.Users) != size || p.HasPrevious || p.NextOffset != size {
+		t.Fatal("第一页应隐藏探测行")
+	}
+	p.setUsers(make([]identity.ManagedUser, size), size)
+	if !p.HasPrevious || p.PreviousOffset != 0 || p.NextOffset != 0 {
+		t.Fatal("整页末尾不应再提供空页")
 	}
 }

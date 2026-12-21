@@ -16,7 +16,7 @@
 {{if eq .Screen "manage-error"}}<h1 class="page-title">管理操作未完成</h1><p><a class="link" href="{{.Path}}">重新加载管理页</a></p>
 {{else if eq .Screen "secret"}}
 <h1 class="page-title">保存客户端密钥</h1><p>仅显示本次，请立即保存到安全位置。遗失后需重新轮换。</p>
-<code data-sensitive>{{.Secret}}</code><p><a class="link" href="/developer">返回开发者门户</a></p>
+<code data-sensitive>{{.Secret}}</code><p><a class="link" href="{{.Path}}">{{if eq .Path "/admin/apps"}}返回应用管理{{else}}返回开发者门户{{end}}</a></p>
 {{else if eq .Screen "audit"}}
 <h1 class="page-title">操作审计</h1>
 <p class="muted">最近 50 条账号和接入操作，时间为北京时间。</p>
@@ -46,6 +46,7 @@
 {{if and .Shared (eq .Status "active")}}<label class="field">共享账号允许的客户端编号<input name="client"></label>{{end}}
 <label class="field">操作原因 *<input name="reason" required maxlength="500"></label>
 <button class="btn btn-secondary">执行操作</button></form>{{end}}</section>{{end}}
+{{if .HasPrevious}}<form method="post" action="/admin/users">{{template "csrf" (call .CSRF "/admin/users")}}<input type="hidden" name="offset" value="{{.PreviousOffset}}"><button name="op" value="page">上一页</button></form>{{end}}
 {{if .NextOffset}}<form method="post" action="/admin/users">{{template "csrf" (call .CSRF "/admin/users")}}<input type="hidden" name="offset" value="{{.NextOffset}}"><button name="op" value="page">下一页</button></form>{{end}}
 {{else}}
 <h1 class="page-title">{{if .Admin}}接入审核与客户端管理{{else}}开发者门户{{end}}</h1>
