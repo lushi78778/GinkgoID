@@ -167,6 +167,11 @@
 {{template "emailCode"}}
 {{template "newPassword" "password"}}
 {{template "repeatPassword"}}
+<fieldset class="space-y-2"><legend>经管理员复核的历史账号重建</legend>
+<p class="muted">仅在恢复历史账号时须确认当前协议，普通密码重置可略过。</p>
+<label><input type="checkbox" name="terms"> 我已阅读并同意<a class="link" href="/terms" target="_blank" rel="noopener noreferrer">账号服务协议</a></label>
+<label><input type="checkbox" name="privacy"> 我已阅读并同意<a class="link" href="/privacy" target="_blank" rel="noopener noreferrer">个人信息处理规则</a></label>
+</fieldset>
 <button type="submit" class="btn btn-primary">确认重置密码</button></form>
 {{else if eq .Screen "register"}}
 <h1 class="page-title">注册账号</h1>

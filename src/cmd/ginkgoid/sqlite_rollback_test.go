@@ -21,7 +21,7 @@ func TestSQLiteMigrationRollbackExercise(t *testing.T) {
 		version string
 		key     string
 		schema  int
-	}{{"v2.0.3", "GINKGOID_TEST_SQLITE_203", 13}, {"v2.0.4", "GINKGOID_TEST_SQLITE_204", 15}} {
+	}{{"v2.0.3", "GINKGOID_TEST_SQLITE_203", 13}, {"v2.0.4", "GINKGOID_TEST_SQLITE_204", 15}, {"v2.2.10", "GINKGOID_TEST_SQLITE_2210", 16}} {
 		t.Run(c.version, func(t *testing.T) {
 			old := os.Getenv(c.key)
 			if old == "" {

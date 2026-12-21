@@ -25,7 +25,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 16 || len(plan.Pending) != 16 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 17 || len(plan.Pending) != 17 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -36,7 +36,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 16 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 17 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -56,7 +56,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 16 || baseline != 1 {
+		if rows != 17 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -499,6 +499,55 @@ func TestUpgradeFromV203(t *testing.T) {
 		}
 		if err := st.QueryRow(ctx, "SELECT COUNT(*) FROM op_consents").Scan(&consents); err != nil || consents != 0 {
 			t.Fatal("升级不应推断历史用户已经同意", consents, err)
+		}
+	})
+}
+
+// TestUpgradeFromV2210 验证已存在冻结边界的 16 版数据库升级时不会自动批准历史身份。
+func TestUpgradeFromV2210(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx := t.Context()
+		st := openTestStore(t, driver)
+		now := fixedNow()
+		migrations, err := loadMigrations(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = st.createMigrationTable(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range migrations[:16] {
+			if err = st.applyMigration(ctx, m, m.Version == 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const issuer = "https://id.example.org"
+		if _, err = st.Exec(ctx, "INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES(1,?,?,?)", []byte("0123456789abcdef"), issuer, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.Exec(ctx, "INSERT INTO users(id,subject,username,username_key,status,created_at) VALUES(1,?,'historical','historical','disabled',?)", []byte("0123456789abcdef"), now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.Exec(ctx, "INSERT INTO offline_guards VALUES('hold','1')"); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := Plan(ctx, st)
+		if err != nil || plan.Current != 16 || len(plan.Pending) != 1 || plan.Pending[0].Version != 17 {
+			t.Fatal(plan, err)
+		}
+		if err = Apply(ctx, st, issuer, now); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err = st.QueryRow(ctx, "SELECT COUNT(*) FROM historical_recoveries").Scan(&count); err != nil || count != 0 {
+			t.Fatal(count, err)
+		}
+		var status, hold string
+		if err = st.QueryRow(ctx, "SELECT status FROM users WHERE id=1").Scan(&status); err != nil || status != "disabled" {
+			t.Fatal(status, err)
+		}
+		if err = st.QueryRow(ctx, "SELECT detail FROM offline_guards WHERE purpose='hold'").Scan(&hold); err != nil || hold != "1" {
+			t.Fatal(hold, err)
 		}
 	})
 }

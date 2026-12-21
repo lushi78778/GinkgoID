@@ -22,6 +22,7 @@ type tableSpec struct {
 }
 
 var logicalContract = []tableSpec{
+	{Name: "historical_recoveries", Columns: []columnSpec{{"user_id", true}, {"security_version", true}, {"approved_by", true}, {"approved_at", true}, {"expires_at", true}, {"completed_at", false}}, UniqueKeys: [][]string{{"user_id"}}, ForeignKeys: []foreignKeySpec{{Columns: []string{"user_id"}, ReferencedTable: "users"}}},
 	{Name: "closures", Columns: []columnSpec{{"user_id", true}, {"ticket", true}, {"started", true}, {"due_at", true}, {"rule", true}}, UniqueKeys: [][]string{{"user_id"}, {"ticket"}}},
 	{Name: "privacy_events", Columns: []columnSpec{{"event_id", true}, {"user_id", true}, {"kind", true}, {"outcome", true}, {"created_at", true}}, UniqueKeys: [][]string{{"event_id"}}},
 	{Name: "privacy_outbox", Columns: []columnSpec{{"event_id", true}, {"user_id", true}, {"kind", true}, {"available_at", true}, {"attempts", true}, {"expires_at", true}}, UniqueKeys: [][]string{{"event_id"}}},

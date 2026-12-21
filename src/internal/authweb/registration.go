@@ -53,7 +53,7 @@ func (a *handler) forgot(w http.ResponseWriter, r *http.Request, p *page, browse
 	}
 	p.Screen = "forgot"
 	p.Email = strings.TrimSpace(f("email"))
-	key := a.mac("password-reset", browser)
+	key := a.mac("password-reset", browser, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion)
 	if path == "/forgot/send" {
 		handle, err := a.send.PasswordReset(ctx, a.st, key, p.Email, source, now)
 		if err != nil {
@@ -67,7 +67,7 @@ func (a *handler) forgot(w http.ResponseWriter, r *http.Request, p *page, browse
 	if f("password") != f("repeat") {
 		return identity.ErrInvalidInput
 	}
-	if err := identity.ConfirmPasswordReset(ctx, a.st, a.h, key, read(r, resetCookie), p.Email, f("code"), f("password"), currentUnix); err != nil {
+	if err := identity.ConfirmPasswordReset(ctx, a.st, a.h, key, read(r, resetCookie), p.Email, f("code"), f("password"), identity.ResetAgreement{Terms: a.cfg.TermsVersion, Privacy: a.cfg.PrivacyPolicyVersion, AcceptedTerms: f("terms") == "on", AcceptedPrivacy: f("privacy") == "on"}, currentUnix); err != nil {
 		return err
 	}
 	p.Screen = ""

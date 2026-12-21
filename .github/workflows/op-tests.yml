@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           for engine in sqlite mysql; do
-            for test in TestChromium TestChromiumDesktop TestCrossSite TestCrossSiteDesktop TestSharedSiteBrowser; do
+            for test in TestChromium TestChromiumDesktop TestCrossSite TestCrossSiteDesktop TestSharedSiteBrowser TestHistoricalRecoveryBrowser; do
               name="$test/$engine"
               if ! jq -e -n --arg name "$name" 'any(inputs; .Action == "pass" and .Test == $name and (.Package | endswith("/src/internal/authweb")))' "$RUNNER_TEMP/ginkgoid-tests.jsonl" >/dev/null; then
                 echo "缺少成功的浏览器验收用例 $name" >&2

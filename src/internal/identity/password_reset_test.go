@@ -22,7 +22,7 @@ func TestPasswordResetSnapshot(t *testing.T) {
 			return req
 		}
 		reset := func(req emailChallenge, clock func() int64) error {
-			return ConfirmPasswordReset(ctx, s, h, testCodeKey(), req.Challenge, address, req.Code, "replacement-password", clock)
+			return ConfirmPasswordReset(ctx, s, h, testCodeKey(), req.Challenge, address, req.Code, "replacement-password", ResetAgreement{}, clock)
 		}
 		// 地址和账号都相同，但换回原邮箱会产生全新的绑定。
 		old := issue()
@@ -74,7 +74,7 @@ func TestPasswordResetPlaceholder(t *testing.T) {
 			t.Fatal(err)
 		}
 		registerUser(t, s, h, "alice", addr, "source", now)
-		err = ConfirmPasswordReset(ctx, s, h, testCodeKey(), msg.Challenge, addr, msg.Code, "replacement-password", atUnix(now))
+		err = ConfirmPasswordReset(ctx, s, h, testCodeKey(), msg.Challenge, addr, msg.Code, "replacement-password", ResetAgreement{}, atUnix(now))
 		if !errors.Is(err, ErrInvalidCode) {
 			t.Fatal("占位挑战不应随注册生效", err)
 		}
@@ -107,7 +107,7 @@ func TestPasswordResetRechecksVersion(t *testing.T) {
 			}
 			return now
 		}
-		err = ConfirmPasswordReset(ctx, s, h, testCodeKey(), msg.Challenge, addr, msg.Code, "replacement-password", clock)
+		err = ConfirmPasswordReset(ctx, s, h, testCodeKey(), msg.Challenge, addr, msg.Code, "replacement-password", ResetAgreement{}, clock)
 		if !changed || !errors.Is(err, ErrInvalidCode) {
 			t.Fatal("安全版本已变化，旧快照仍被接受", err)
 		}

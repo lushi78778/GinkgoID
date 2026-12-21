@@ -4,7 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 dir=$(mktemp -d)
 trap 'rm -rf -- "$dir"' EXIT
-for tag in v2.0.3 v2.0.4; do
+tags=(v2.0.3 v2.0.4)
+if [[ "${1:-}" == "--include-2210" && $# == 1 ]]; then
+  tags+=(v2.2.10)
+  export GINKGOID_TEST_SQLITE_2210="$dir/ginkgoid-v2.2.10"
+elif [[ $# != 0 ]]; then
+  echo '用法：sqlite-rollback.sh [--include-2210]' >&2
+  exit 2
+fi
+for tag in "${tags[@]}"; do
   mkdir "$dir/$tag"
   git archive "$tag" | tar -x -C "$dir/$tag"
   (cd "$dir/$tag" && go build -buildvcs=false -o "$dir/ginkgoid-$tag" ./src/cmd/ginkgoid)

@@ -12,9 +12,11 @@ import (
 
 // ManagedUser 是管理页的账号快照，写请求按主体和安全版本定位目标。
 type ManagedUser struct {
-	Subject, Name, Email, Status    string
-	Version                         int64
-	Admin, Restricted, Shared, Self bool
+	Subject, Name, Email, Status             string
+	Version                                  int64
+	Admin, Restricted, Shared, Self          bool
+	Historical, ReviewEligible, ReviewExists bool
+	ReviewExpires                            int64
 }
 
 // ManagementEvent 是管理员页面显示的一条已提交操作记录。
@@ -54,9 +56,17 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 		if offset < 0 {
 			return nil, ErrInvalidInput
 		}
+		high, err := historyHigh(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := tx.Query(ctx, `SELECT u.id,u.subject,u.username,COALESCE(e.address,''),u.status,u.security_version,a.can_edit_identity=0,a.client_mode='allowlist',
- EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin')
- FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id ORDER BY u.id LIMIT ? OFFSET ?`, ManagedUsersPageSize+1, offset)
+ EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND role='admin'),
+ (u.id<=? AND u.status<>'deleted' AND h.completed_at IS NULL),
+ (u.id<=? AND h.completed_at IS NULL AND e.user_id IS NOT NULL AND `+historicalEligible+`),
+ (h.user_id IS NOT NULL AND h.completed_at IS NULL),COALESCE(h.expires_at,0)
+ FROM users u LEFT JOIN user_emails e ON e.user_id=u.id JOIN account_policies a ON a.user_id=u.id
+ LEFT JOIN historical_recoveries h ON h.user_id=u.id ORDER BY u.id LIMIT ? OFFSET ?`, high, high, ManagedUsersPageSize+1, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +76,7 @@ func (o Operator) Users(ctx context.Context, s *storage.Store, offset int) ([]Ma
 			var u ManagedUser
 			var sub []byte
 			var id int64
-			if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Shared, &u.Admin); err != nil {
+			if err := rows.Scan(&id, &sub, &u.Name, &u.Email, &u.Status, &u.Version, &u.Restricted, &u.Shared, &u.Admin, &u.Historical, &u.ReviewEligible, &u.ReviewExists, &u.ReviewExpires); err != nil {
 				return nil, err
 			}
 			u.Subject = base64.RawURLEncoding.EncodeToString(sub)
@@ -109,7 +119,7 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
  FROM users u WHERE u.id=?`, id).Scan(&status, &rev, &admin); err != nil {
 			return err
 		}
-		if rev != version || status != StatusActive && !(status == StatusDisabled && op == "enable") {
+		if rev != version || status != StatusActive && !(status == StatusDisabled && (op == "enable" || op == "historical_approve" || op == "historical_cancel")) {
 			return ErrInvalidState
 		}
 		policy, err := PolicyOf(ctx, tx, id)
@@ -117,6 +127,8 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 			return err
 		}
 		switch op {
+		case "historical_approve", "historical_cancel":
+			err = reviewHistorical(ctx, tx, id, p.id, rev, now, op)
 		case "disable":
 			err = setStatus(ctx, tx, id, status, StatusDisabled)
 		case "enable":

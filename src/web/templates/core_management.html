@@ -34,7 +34,20 @@
 <section class="panel space-y-4">
 <h2>{{.Name}} {{if .Admin}}· 管理员{{end}}</h2>
 <p>{{if .Email}}{{.Email}}{{else}}无个人邮箱{{end}} · {{.Status}} {{if .Shared}}· 共享{{else if .Restricted}}· 受限{{end}}</p><code>{{.Subject}}</code>
-{{if .Self}}<p>当前账号的管理权限由其他管理员调整。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
+{{if .Historical}}
+<p class="muted">历史快照冻结账号。原有会话、密码和角色均已失效。</p>
+{{if .ReviewEligible}}
+{{if .ReviewExists}}<p>复核有效截止 {{localTime .ReviewExpires}}（过期后可重新复核）。</p>{{end}}
+<form method="post" action="/admin/users" class="space-y-4">
+{{template "csrf" (call $.CSRF "/admin/users")}}<input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
+<p>请通过快照之外的可信记录核实本人身份、历史处置状态和绑定邮箱的归属。复核有效期 24 小时，用户须使用「忘记密码」重新验证邮箱并新建密码及动态码。</p>
+<label class="field">复核或撤销原因 *<input name="reason" required maxlength="500"></label>
+<label><input type="checkbox" name="confirm"> 确认已独立核实账号未被注销或禁止恢复，允许重建个人账号</label>
+<button class="btn btn-secondary" name="op" value="historical_approve">批准历史账号重建</button>
+{{if .ReviewExists}}<button class="btn btn-secondary" name="op" value="historical_cancel">撤销历史复核</button>{{end}}
+</form>
+{{else}}<p>该账号不符合重建条件，继续冻结。共享账号、缺少个人邮箱或留有历史注销申请的账号无法通过此入口重建。</p>{{end}}
+{{else if .Self}}<p>当前账号的管理权限由其他管理员调整。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
 <form method="post" action="/admin/users" class="space-y-4">
 {{template "csrf" (call $.CSRF "/admin/users")}}<input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
 <label class="field">操作<select name="op" required><option value="">请选择</option>

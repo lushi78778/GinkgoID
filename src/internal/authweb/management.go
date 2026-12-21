@@ -138,6 +138,9 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 		return identity.ErrInvalidInput
 	}
 	if path == "/admin/users" {
+		if op == "historical_approve" && f("confirm") != "on" {
+			return identity.FieldError("请确认已独立复核历史身份")
+		}
 		err = o.ManageUser(ctx, a.st, f("subject"), rev, op, f("reason"), f("client"))
 	} else {
 		in := identity.Application{ID: f("id"), Revision: rev, Title: f("title"), Domain: f("domain"), Privacy: f("privacy"), Redirect: f("redirect"), Logout: f("logout"), Offline: f("offline") == "on", Introspect: f("introspect") == "on", Reason: f("reason")}
@@ -190,6 +193,7 @@ var managementActionNames = map[string]string{
 	"disable": "停用账号", "enable": "启用账号", "revoke": "撤销会话",
 	"restrict": "限制身份修改", "shared": "设为共享账号", "standard": "解除账号限制",
 	"promote": "提升为管理员", "demote": "撤销管理员",
+	"historical_approve": "批准历史账号重建", "historical_cancel": "撤销历史复核", "historical_complete": "完成历史账号重建",
 	"shared_rotate": "更换共享账号密码", "shared_retire": "退役共享账号",
 	"site_submit": "登记站点自有应用", "site_approve": "启用站点自有应用", "site_shared": "创建共享演示账号",
 }
