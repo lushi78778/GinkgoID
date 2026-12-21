@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -126,28 +126,102 @@ func TestCapacity(t *testing.T) {
 						close(gate)
 						wg.Wait()
 						elapsed := time.Since(start)
-						after, _ := s.PoolStats()
-						rejected, timed := 0, 0
-						for _, e := range errs {
-							switch {
-							case errors.Is(e, identity.ErrHasherBusy):
-								rejected++
-							case errors.Is(e, context.DeadlineExceeded):
-								timed++
-							default:
-								must(e)
-							}
-						}
+						after, wal := s.PoolStats()
+						stats, err := summarizeCapacity(lat, errs)
+						must(err)
 						if round == 0 {
 							continue
 						}
-						sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+
+						success := capacityPercentiles(stats.success)
+						rejected := capacityPercentiles(stats.rejected)
+						timed := capacityPercentiles(stats.timed)
 						var mem runtime.MemStats
 						runtime.ReadMemStats(&mem)
-						t.Logf("CAP %s %d %d %s %d %.2f %d %d %d %d %d %d %d", d, size, c, kind, round, float64(c-rejected-timed)/elapsed.Seconds(), lat[(c-1)/2].Microseconds(), lat[(95*c-1)/100].Microseconds(), lat[(99*c-1)/100].Microseconds(), timed, rejected, (after.WaitDuration - before.WaitDuration).Microseconds(), mem.Sys)
+						t.Logf("CAP %s %d %d %s %d completed=%d qps=%.2f success_p50_us=%d success_p95_us=%d success_p99_us=%d rejected=%d rejected_p50_us=%d rejected_p95_us=%d rejected_p99_us=%d timed=%d timed_p50_us=%d timed_p95_us=%d timed_p99_us=%d elapsed_us=%d pool_wait_count=%d pool_wait_us=%d wal_bytes=%d mem_sys_bytes=%d",
+							d, size, c, kind, round,
+							len(stats.success), float64(len(stats.success))/elapsed.Seconds(), success.p50, success.p95, success.p99,
+							len(stats.rejected), rejected.p50, rejected.p95, rejected.p99,
+							len(stats.timed), timed.p50, timed.p95, timed.p99,
+							elapsed.Microseconds(), after.WaitCount-before.WaitCount, (after.WaitDuration - before.WaitDuration).Microseconds(), wal, mem.Sys)
 					}
 				}
 			}
 		}
 	})
+}
+
+// 容量采样按结果分类。散列许可超时属于主动拒绝，未知业务错误必须使验收失败。
+type capacitySamples struct {
+	success, rejected, timed []time.Duration
+}
+
+func summarizeCapacity(lat []time.Duration, errs []error) (capacitySamples, error) {
+	var stats capacitySamples
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			stats.success = append(stats.success, lat[i])
+		case errors.Is(err, identity.ErrHasherBusy):
+			stats.rejected = append(stats.rejected, lat[i])
+		case errors.Is(err, context.DeadlineExceeded):
+			stats.timed = append(stats.timed, lat[i])
+		default:
+			return capacitySamples{}, err
+		}
+	}
+	return stats, nil
+}
+
+type capacityLatency struct {
+	p50, p95, p99 int64
+}
+
+// 使用最近秩法计算百分位；-1 表示该类无样本，与耗时不足一微秒的 0 区分。
+func capacityPercentiles(samples []time.Duration) capacityLatency {
+	if len(samples) == 0 {
+		return capacityLatency{-1, -1, -1}
+	}
+	slices.Sort(samples)
+	at := func(p int) int64 {
+		return samples[(p*len(samples)-1)/100].Microseconds()
+	}
+	return capacityLatency{at(50), at(95), at(99)}
+}
+
+func TestCapacityStatistics(t *testing.T) {
+	us := time.Microsecond
+	stats, err := summarizeCapacity(
+		[]time.Duration{100 * us, 3 * us, 20 * us, 10 * us, 1000 * us},
+		[]error{nil, fmt.Errorf("wrapped: %w", identity.ErrHasherBusy), nil, nil, context.DeadlineExceeded},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := capacityPercentiles(stats.success); got != (capacityLatency{20, 100, 100}) || len(stats.success) != 3 {
+		t.Fatal("拒绝或超时混入成功百分位", got)
+	}
+	if got := capacityPercentiles(stats.rejected); got != (capacityLatency{3, 3, 3}) || len(stats.rejected) != 1 {
+		t.Fatal(got)
+	}
+	if got := capacityPercentiles(stats.timed); got != (capacityLatency{1000, 1000, 1000}) || len(stats.timed) != 1 {
+		t.Fatal(got)
+	}
+	if got := capacityPercentiles(nil); got != (capacityLatency{-1, -1, -1}) {
+		t.Fatal(got)
+	}
+	if got := capacityPercentiles([]time.Duration{time.Nanosecond}); got != (capacityLatency{0, 0, 0}) {
+		t.Fatal(got)
+	}
+	values := make([]time.Duration, 32)
+	for i := range values {
+		values[i] = time.Duration(32-i) * us
+	}
+	if got := capacityPercentiles(values); got != (capacityLatency{16, 31, 32}) {
+		t.Fatal(got)
+	}
+	want := errors.New("unexpected")
+	if _, err := summarizeCapacity([]time.Duration{us}, []error{want}); !errors.Is(err, want) {
+		t.Fatal(err)
+	}
 }
