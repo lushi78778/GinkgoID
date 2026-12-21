@@ -3,6 +3,6 @@
 package config
 
 const (
-	termsRevision   = "2026-12-19"
-	privacyRevision = "2026-12-19"
+	termsRevision   = "2026-12-21"
+	privacyRevision = "2026-12-21"
 )
