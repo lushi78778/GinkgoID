@@ -1,0 +1,71 @@
+package authweb
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
+)
+
+// 通过生产模板核对不同表单的提交路径、字段及脚本，防止复用片段时串用验证码或令牌。
+func TestPageAssetsAndFields(t *testing.T) {
+	app := testApp(t, storage.DriverSQLite, "https://id.example.org", func(context.Context, mailer.Message) error { return nil }).(*handler)
+	for _, tc := range []struct {
+		screen, path string
+		restricted   bool
+		required     []string
+	}{
+		{"home", "", false, nil},
+		{"article", "", false, nil},
+		{"login", "", false, []string{`data-passkey="login"`, `value="bound:/passkey/login"`}},
+		{"account", "", false, []string{`data-passkey="register"`, `value="bound:/passkey/register"`, `name="next"`, `name="repeat"`}},
+		{"account", "", true, []string{"受管理策略限制"}},
+		{"verify", "", false, []string{`pattern="[0-9]{6}"`}},
+		{"setup-confirm", "", false, []string{`value="bound:/setup"`, `name="ticket"`, `name="password"`}},
+		{"confirm", "", false, []string{`value="bound:/register"`, `name="terms"`, `name="privacy"`}},
+		{"forgot-confirm", "", false, []string{`value="bound:/forgot"`, `name="repeat"`}},
+		{"email-change", "", false, []string{`value="bound:/account/email"`, `name="current"`}},
+		{"apps", "/developer", false, []string{"data-check"}},
+		{"audit", "/admin/audit", false, nil},
+		{"users", "/admin/users", false, nil},
+		{"secret", "/developer", false, []string{"data-sensitive"}},
+	} {
+		t.Run(tc.screen, func(t *testing.T) {
+			p := &page{Screen: tc.screen, Submit: "/register", CSRF: func(path string) string { return "bound:" + path }}
+			p.Path, p.Restricted = tc.path, tc.restricted
+			w := httptest.NewRecorder()
+			app.render(w, p, 200)
+			body := w.Body.String()
+			if w.Code != 200 {
+				t.Fatalf("页面渲染失败 %d", w.Code)
+			}
+			for _, s := range tc.required {
+				if !strings.Contains(body, s) {
+					t.Errorf("缺少 %s", s)
+				}
+			}
+			switch tc.screen {
+			case "setup-confirm", "confirm", "forgot-confirm", "email-change":
+				if strings.Count(body, `pattern="[0-9]{8}"`) != 1 {
+					t.Error("邮箱验证码字段缺失或重复")
+				}
+			}
+			for file, want := range map[string]bool{
+				"core.js":         tc.screen != "home" && tc.screen != "article",
+				"passkeys.js":     strings.Contains(body, "data-passkey="),
+				"core_portal.js":  tc.screen == "apps",
+				"core_portal.css": tc.path != "",
+			} {
+				if strings.Contains(body, "/static/"+file) != want {
+					t.Errorf("页面资源 %s 加载条件错误", file)
+				}
+			}
+			if strings.Count(body, "<form ") != strings.Count(body, `name="csrf"`) {
+				t.Error("表单与防伪令牌数量不一致")
+			}
+		})
+	}
+}

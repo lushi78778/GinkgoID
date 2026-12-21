@@ -1293,6 +1293,10 @@ bash test/ops/slow-disk.sh
 
 ### 14.7 文档、CSS 与静态资源
 
+`src/web/templates/core.html` 定义页面骨架，各业务页面使用 `core_fields.html` 中的公共表单片段。由具体表单传入绑定提交路径的 CSRF 令牌。邮箱验证码使用 8 位输入，验证器使用 6 位输入。调整注册、找回、管理员设置和换绑时，运行 `TestPageAssetsAndFields` 并用浏览器实际提交。
+
+`core.css` 处理通用焦点和窄屏行为，`core_portal.css` 补充管理页样式。Tailwind 源文件为 `src/web/styles.css`，修改模板类名后重新构建 `static/app.css`。首页和协议正文无需脚本，通行密钥脚本只在登录和可编辑账号页面加载，应用校验脚本只在应用管理页加载。
+
 ~~~sh
 go generate ./docs
 make docs-check

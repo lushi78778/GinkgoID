@@ -60,10 +60,8 @@
   .diagram-card { @apply my-5 rounded-xl border border-line bg-soft/40 p-3 sm:p-4; }
   .diagram-scroll { @apply overflow-x-auto; }
   .diagram-svg { @apply mx-auto block h-auto max-w-full; }
-  .row-between { @apply flex flex-wrap items-center justify-between gap-3; }
   .button-row { @apply flex flex-wrap items-center gap-3; }
   .link { @apply text-brand underline-offset-4 hover:underline hover:text-brand-dark; overflow-wrap: anywhere; }
-  .subnav { @apply mb-6 flex flex-wrap gap-x-5 gap-y-2 text-sm; }
 
   .btn {
     @apply inline-flex min-h-10 max-w-full items-center justify-center gap-2 rounded-full border border-transparent transition-colors
@@ -71,10 +69,8 @@
   }
   .btn-primary { @apply border-brand bg-brand text-white hover:border-brand-dark hover:bg-brand-dark; }
   .btn-secondary { @apply bg-soft text-ink hover:bg-[#e8e8ed]; }
-  .btn-danger { @apply bg-red-50 text-red-800 hover:bg-red-50; }
   .btn-small { @apply min-h-11 sm:min-h-9 px-3 py-1.5; }
   .btn-quiet { @apply text-brand hover:bg-soft; }
-  form[data-submitting] .btn[type="submit"] { @apply cursor-wait opacity-65; }
 
   .field { @apply grid min-w-0 gap-1.5 text-sm font-medium text-ink; overflow-wrap: anywhere; }
   .field input:not([type="hidden"]), .field textarea, .field select {
@@ -85,41 +81,17 @@
   /* 允许长域名、回调地址与权限选项在窄屏内收缩。 */
   fieldset, .field > * { min-width: 0; }
   .field [aria-invalid="true"] { @apply border-red-700; }
-  .field-error { @apply text-sm font-normal text-red-800; }
-  .field-error:empty { position: absolute; }
   .field textarea { @apply resize-y; }
-  .field-help { @apply text-sm font-normal leading-relaxed text-muted; }
-  .field-password { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2; }
-  .form-grid { @apply grid gap-x-5 gap-y-4 sm:grid-cols-2; }
-  .check { @apply flex items-start gap-3 text-sm leading-relaxed text-ink; }
-  .check input { @apply mt-0.5; }
 
   .notice, .error-box { @apply border-l-2 px-3 py-2 text-sm leading-relaxed; overflow-wrap: anywhere; }
   .notice { @apply border-stroke bg-soft text-brand-dark; }
   .error-box { @apply border-red-200 bg-red-50 text-red-900; }
-  .danger-panel { @apply border-red-200; }
-  .empty { @apply text-sm text-muted; }
-  .rule { @apply border-t border-line pt-4; }
-  .method-summary { @apply w-fit text-sm font-medium text-brand; }
-  .method-form { @apply mt-3 space-y-3; }
 
-  .status { @apply inline-flex w-fit items-center rounded-full bg-soft px-2 py-1 text-xs text-muted; }
-  .status-green { @apply border-emerald-200 bg-emerald-50 text-emerald-900; }
-  .status-amber { @apply border-amber-200 bg-amber-50 text-amber-950; }
-  .status-red { @apply border-red-200 bg-red-50 text-red-900; }
   .details-grid { @apply grid gap-x-6 gap-y-4 sm:grid-cols-2; }
   .details-grid dt { @apply text-sm font-medium text-muted; }
   .details-grid dd { @apply mt-0.5 min-w-0 text-sm leading-relaxed; overflow-wrap: anywhere; }
-  .code-box { @apply min-w-0 border-l-2 border-line bg-soft p-3; overflow-wrap: anywhere; }
   .copy-row { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
-  .table-scroll { @apply overflow-x-auto; }
-  .data-table { @apply w-full border-collapse text-sm; }
-  .data-table th { @apply bg-soft font-semibold text-muted; }
-  .data-table :is(th, td) { @apply px-3 py-2 text-left align-middle; }
-  .data-table tbody tr { @apply border-t border-line; }
 
-  .step { @apply border-b border-line pb-2 text-sm text-muted; }
-  .step[aria-current="step"] { @apply border-brand font-medium text-brand; }
 }
 
 @layer components {
@@ -127,16 +99,10 @@
   .site-header .link { @apply text-ink text-sm; }
   .site-nav [aria-current] { @apply text-muted; }
   .btn:disabled { @apply bg-soft text-muted cursor-not-allowed; }
-  .btn.destructive { @apply bg-red-700 border-transparent text-white hover:bg-red-800; }
   .narrow form > button[type="submit"]:only-of-type { @apply w-full; }
   .narrow input[autocomplete="one-time-code"] { @apply font-mono tracking-widest; }
-  .closure-notice { @apply bg-soft rounded-2xl p-4 text-sm leading-relaxed; }
-  .closure-notice .section-title { @apply text-base; }
-  .closure-notice summary { @apply text-brand; }
-  .closure-notice details p { @apply mt-2 text-muted; }
   [data-page="closure"] .panel { @apply pt-1 border-0; }
   [data-page="closure"] form[action="/logout"] .btn { @apply bg-transparent text-muted; }
-  [data-page="closure"] .btn[data-resend-seconds] { @apply w-auto px-0 bg-transparent text-brand disabled:text-muted; }
 
   /* 登录和首页沿用白色背景，以标识和操作为视觉中心。 */
   [data-page="login"], [data-page="home"] { @apply flex items-center justify-center; }
@@ -153,7 +119,6 @@
   .other-login .muted { @apply text-[13px]; }
   .divider { @apply flex items-center gap-4 text-xs text-muted; }
   .divider::before, .divider::after { content:""; @apply h-px bg-line flex-1; }
-  [data-page="login"] .rule:has(.btn-quiet) { @apply text-center border-0 p-0; }
 
   /* 桌面侧栏与内容共用页面滚动，小屏按文档顺序显示。 */
   .account-grid { @apply grid gap-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-20; overflow-wrap:anywhere; }
@@ -163,7 +128,7 @@
   .profile .page-title { @apply text-2xl; }
   .profile .muted { @apply mt-1; }
   .account-links, .admin-links { @apply flex flex-wrap gap-x-4 text-sm lg:grid lg:text-[15px]; }
-  .account-links { @apply hidden lg:grid mt-6; }
+  .account-links { @apply mt-6; }
   .admin-links { @apply mt-5 lg:border-t lg:border-line lg:pt-5; }
   .admin-links h2 { @apply w-full text-xs mb-1; }
   .account-heading a { @apply inline-flex items-center min-h-10 hover:text-brand; }
@@ -171,17 +136,6 @@
   .settings { @apply min-w-0; }
   .settings > .panel { @apply pt-7 pb-8; }
   .settings > .panel:first-child { @apply pt-0 border-0; }
-  .settings-list { @apply grid; }
-  .settings-list a, .provider-row { @apply flex min-h-12 items-center justify-between gap-3; }
-  .settings-list a + a, .provider-row + .provider-row { @apply border-t border-line; }
-  .settings-list a:hover { @apply text-brand; }
-  .settings-list a::after { content:""; @apply size-2 rotate-45 border-t-2 border-r-2 border-[#99999f] mr-1; }
-  .provider-row { @apply py-2; }
-  div.provider-row { @apply block; }
-  .provider-row summary { @apply mt-2 text-sm text-brand; }
-  .provider-row form { @apply mt-3; }
-  .provider-row button.link { @apply min-h-10 px-1; }
-  .settings #external > .provider-row { @apply mb-0; }
   .settings .details-grid { @apply gap-y-5; }
   .settings .copy-row { @apply flex flex-wrap; }
   .settings .copy-row .btn { @apply text-brand bg-transparent p-0 min-h-0; }
@@ -189,32 +143,13 @@
   .event-list li { @apply py-3; }
   .settings > details summary { @apply font-medium; }
 
-  /* 目录优先呈现账号，低频的运行数据和导出由用户展开。 */
   .management { @apply mx-auto max-w-4xl; overflow-wrap:anywhere; }
-  .management.detail { @apply max-w-2xl; }
-  .management header nav { @apply text-sm gap-x-5 gap-y-2; }
-  .metrics { @apply grid grid-cols-4 gap-y-4 pt-3; }
-  .metrics dt { @apply text-xs sm:text-sm text-muted; }
-  .metrics dd { @apply text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums mt-1; }
   .management summary { @apply text-sm text-brand; }
-  .directory-search { @apply grid grid-cols-[minmax(0,1fr)_auto] gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto]; }
-  .directory-search label:first-of-type { @apply col-span-full sm:col-span-1; }
-  .directory-search .button-row { @apply gap-1; }
-  .directory-search .btn { @apply min-h-11; }
-  .user-row { @apply grid grid-cols-2 gap-2 border-t border-line py-4 text-sm items-center sm:grid-cols-[minmax(0,1fr)_1fr_auto] sm:gap-6; }
-  .user-row > div { @apply col-span-full sm:col-span-1; }
-  .user-row > :last-child { @apply text-right; }
-  .user-name { @apply font-semibold text-base hover:text-brand; }
-  .directory + details { @apply border-t border-line pt-4; }
   .management [hidden] { display:none; }
   @media (max-width:40rem) {
-    .metrics dt { @apply tracking-tight; }
     .site-footer nav { @apply gap-x-3; }
     .admin-links { @apply grid grid-cols-2; }
     .admin-links h2 { @apply col-span-full; }
-    .directory-search .button-row:has([name="page"]) { @apply col-span-full; }
-    .directory-search:has([name="page"]) label { @apply col-span-full; }
-    .user-row { @apply grid-cols-[minmax(0,1fr)_auto]; }
     .management .button-row { @apply gap-x-3; }
     .narrow .btn:not([aria-controls]) { @apply w-full; }
   }

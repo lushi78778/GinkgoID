@@ -3,7 +3,7 @@ const entry = document.body.dataset.restart;
 if (entry) history.replaceState(null, '', entry);
 const alertBox = document.querySelector('[role="alert"]');
 if (alertBox) alertBox.focus();
-// 旧的账号书签可以直达 2.0 账号页中的折叠表单。
+// 定位到账号设置锚点时，展开对应的折叠表单。
 function openLinkedDetails() {
   const target = document.getElementById(location.hash.slice(1));
   if (target instanceof HTMLDetailsElement) target.open = true;

@@ -1,4 +1,4 @@
-{{/* 复用 1.5 的账号侧栏与设置区。路由、授权状态和表单字段由 2.0 提供。 */}}
+{{/* 侧栏入口与对应设置区共用账号策略，受限账号只展示允许使用的功能。 */}}
 {{define "core_account"}}
 <section class="account-grid" aria-labelledby="account-title">
   <header class="account-heading">
@@ -40,7 +40,7 @@
   </header>
 
   <div class="settings">
-    {{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}
+    {{template "alert" .}}
     {{if .Restricted}}
     <p class="notice">此账号受管理策略限制，无法修改身份或登录方式。</p>
     {{else}}
@@ -53,7 +53,7 @@
       <details class="panel">
         <summary>关闭动态验证码</summary>
         <form method="post" action="/account/totp/remove" class="space-y-4">
-          <input type="hidden" name="csrf" value="{{call .CSRF "/account/totp/remove"}}">
+          {{template "csrf" (call .CSRF "/account/totp/remove")}}
           <p>关闭后将删除当前验证器与恢复码，并撤销其他设备会话，当前浏览器保持登录。</p>
           <label class="field">本站密码<input type="password" name="password" required autocomplete="current-password"></label>
           <label><input type="checkbox" name="confirm" required> 确认关闭动态验证码</label>
@@ -63,7 +63,7 @@
       {{end}}
       {{range .Passkeys}}
       <form method="post" action="/account/passkey/remove" class="panel space-y-4">
-        <input type="hidden" name="csrf" value="{{call $.CSRF "/account/passkey/remove"}}">
+        {{template "csrf" (call $.CSRF "/account/passkey/remove")}}
         <input type="hidden" name="reference" value="{{.Reference}}">
         <p>通行密钥 · {{printf "%.8s" .Reference}} · {{.Created}}{{if .Frozen}}（已冻结）{{end}}</p>
         <label><input name="confirm" type="checkbox" required> 确认移除此通行密钥</label>
@@ -76,7 +76,7 @@
     <details id="account-email" class="panel">
       <summary>更换邮箱</summary>
       <form method="post" action="/account/email/send" class="space-y-4">
-        <input type="hidden" name="csrf" value="{{call .CSRF "/account/email/send"}}">
+        {{template "csrf" (call .CSRF "/account/email/send")}}
         <label class="field">新邮箱<input name="email" type="email" autocomplete="email" required></label>
         <p>请在本地登录后五分钟内完成验证。原邮箱将收到提醒，其他设备需重新登录。</p>
         <button class="btn btn-primary">发送换绑验证码</button>
@@ -87,10 +87,10 @@
     <details id="account-password" class="panel">
       <summary>修改密码</summary>
       <form method="post" action="/account/password" class="space-y-4">
-        <input type="hidden" name="csrf" value="{{call .CSRF "/account/password"}}">
+        {{template "csrf" (call .CSRF "/account/password")}}
         <label class="field">当前密码<input type="password" name="current" required autocomplete="current-password"></label>
-        <label class="field">新密码（至少 12 个字符）<input type="password" name="next" minlength="12" required autocomplete="new-password"></label>
-        <label class="field">再次输入新密码<input type="password" name="repeat" minlength="12" required autocomplete="new-password"></label>
+        {{template "newPassword" "next"}}
+        {{template "repeatPassword"}}
         <p>修改后其他设备需要重新登录，当前浏览器将保持登录。</p>
         <button class="btn btn-primary">保存新密码</button>
       </form>
@@ -103,13 +103,13 @@
       {{range $name, $bound := .Providers}}
       {{if $bound}}
       <form method="post" action="/auth/{{$name}}/unbind/remove">
-        <input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/unbind/remove" $name)}}">
+        {{template "csrf" (call $.CSRF (printf "/auth/%s/unbind/remove" $name))}}
         <label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label>
         <button class="btn btn-secondary">解除绑定</button>
       </form>
       {{else}}
       <form method="post" action="/auth/{{$name}}/bind/start">
-        <input type="hidden" name="csrf" value="{{call $.CSRF (printf "/auth/%s/bind/start" $name)}}">
+        {{template "csrf" (call $.CSRF (printf "/auth/%s/bind/start" $name))}}
         <button class="btn btn-secondary">绑定 {{$name}}</button>
       </form>
       {{end}}
@@ -136,7 +136,7 @@
       <h2 class="section-title" id="account-authorizations">已授权站点</h2>
       {{range .Applications}}
       <form method="post" action="/account/withdraw" class="space-y-4">
-        <input type="hidden" name="csrf" value="{{call $.CSRF "/account/withdraw"}}">
+        {{template "csrf" (call $.CSRF "/account/withdraw")}}
         <input type="hidden" name="client_id" value="{{.}}">
         <label><input type="checkbox" name="confirm" required> 撤回 {{.}} 的全部授权，包括离线访问</label>
         <button class="btn btn-secondary">撤回授权</button>

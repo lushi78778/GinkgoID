@@ -1,12 +1,9 @@
-/* 限定在 2.0 页面，长票据、站点地址和错误提示都不能撑破窄屏。 */
+/* 长票据、站点地址和错误提示都不能撑破窄屏。 */
 .main-content { overflow-wrap: anywhere; }
 .main-content :is(input, textarea, select, button) { max-width: 100%; min-width: 0; }
 .main-content textarea { width: 100%; min-height: 5rem; font: inherit; }
 :focus-visible, [role="alert"]:focus { outline: 3px solid #1675ba; outline-offset: 3px; }
 .skip-main:not(:focus) { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; overflow: hidden; }
-@media (max-width: 1023px) {
-  .account-grid .account-links { display: flex; }
-}
 @media (max-width: 480px) {
   .main-content :is(button, summary) { min-height: 44px; white-space: normal; }
   .main-content input { font-size: 1rem; }

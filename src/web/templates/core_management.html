@@ -29,14 +29,14 @@
 </ul>
 {{else if eq .Screen "users"}}
 <h1 class="page-title">账号管理</h1><p>管理操作需要五分钟内的强认证。账号策略变更后需重新登录。</p>
-<form method="post" action="/admin/download"><input type="hidden" name="csrf" value="{{call .CSRF "/admin/download"}}"><label><input type="checkbox" name="confirm" required> 确认导出用户名、状态和创建时间</label><button class="btn btn-secondary">下载账号清单</button></form>
+<form method="post" action="/admin/download">{{template "csrf" (call .CSRF "/admin/download")}}<label><input type="checkbox" name="confirm" required> 确认导出用户名、状态和创建时间</label><button class="btn btn-secondary">下载账号清单</button></form>
 {{range .Users}}
 <section class="panel space-y-4">
 <h2>{{.Name}} {{if .Admin}}· 管理员{{end}}</h2>
 <p>{{if .Email}}{{.Email}}{{else}}无个人邮箱{{end}} · {{.Status}} {{if .Shared}}· 共享{{else if .Restricted}}· 受限{{end}}</p><code>{{.Subject}}</code>
 {{if .Self}}<p>当前账号的管理权限由其他管理员调整。</p>{{else if or (eq .Status "active") (eq .Status "disabled")}}
 <form method="post" action="/admin/users" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call $.CSRF "/admin/users"}}"><input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
+{{template "csrf" (call $.CSRF "/admin/users")}}<input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="revision" value="{{.Version}}">
 <label class="field">操作<select name="op" required><option value="">请选择</option>
 {{if eq .Status "disabled"}}<option value="enable">启用</option>{{else if eq .Status "active"}}
 <option value="disable">停用</option><option value="revoke">撤销会话</option>
@@ -46,13 +46,13 @@
 {{if and .Shared (eq .Status "active")}}<label class="field">共享账号允许的客户端编号<input name="client"></label>{{end}}
 <label class="field">操作原因 *<input name="reason" required maxlength="500"></label>
 <button class="btn btn-secondary">执行操作</button></form>{{end}}</section>{{end}}
-{{if .NextOffset}}<form method="post" action="/admin/users"><input type="hidden" name="csrf" value="{{call .CSRF "/admin/users"}}"><input type="hidden" name="offset" value="{{.NextOffset}}"><button name="op" value="page">下一页</button></form>{{end}}
+{{if .NextOffset}}<form method="post" action="/admin/users">{{template "csrf" (call .CSRF "/admin/users")}}<input type="hidden" name="offset" value="{{.NextOffset}}"><button name="op" value="page">下一页</button></form>{{end}}
 {{else}}
 <h1 class="page-title">{{if .Admin}}接入审核与客户端管理{{else}}开发者门户{{end}}</h1>
 <p>标 * 为必填项。审核和客户端变更需要五分钟内的强认证。仅申请应用实际需要的权限。</p>
 {{if not .Admin}}
 <details class="panel"><summary>申请接入</summary>
-<form class="space-y-4" method="post" action="/developer"><input type="hidden" name="csrf" value="{{call .CSRF "/developer"}}"><input type="hidden" name="revision" value="0">
+<form class="space-y-4" method="post" action="/developer">{{template "csrf" (call .CSRF "/developer")}}<input type="hidden" name="revision" value="0">
 {{template "applicationFields" .EmptyApp}}
 <button class="btn btn-primary" name="op" value="save">保存草稿</button></form></details>
 {{end}}
@@ -86,10 +86,10 @@
 {{if .Reason}}<p>审核意见 {{.Reason}}</p>{{end}}
 {{if and (not .Admin) (or (eq .Stage "draft") (eq .Stage "dns") (eq .Stage "returned") (eq .Stage "withdrawn"))}}
 <details><summary>修改申请</summary>
-<form method="post" action="/developer" class="space-y-4"><input type="hidden" name="csrf" value="{{call .CSRF "/developer"}}">{{template "revision" .}}
+<form method="post" action="/developer" class="space-y-4">{{template "csrf" (call .CSRF "/developer")}}{{template "revision" .}}
 {{template "applicationFields" .}}<button name="op" value="save" class="btn btn-secondary">保存修改</button></form></details>{{end}}
 <form method="post" action="{{.Path}}" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
+{{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}
 {{if and (eq .Stage "review") (not .SiteOwned)}}
 {{if .Admin}}<label class="field">审核意见（退回或拒绝必填）<input name="reason" maxlength="500"></label>
 <button name="op" value="return" class="btn btn-secondary">退回修改</button>
@@ -114,16 +114,16 @@
 <button name="op" value="delete" class="btn btn-secondary">删除应用</button>
 {{end}}</form>
 {{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">
-<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}{{template "paths" .}}
+{{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}{{template "paths" .}}
 <button name="op" value="paths" class="btn btn-secondary">保存回调</button></form></details>{{end}}
 {{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}
 <details><summary>发布授权说明修订</summary><form method="post" action="{{.Path}}" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
+{{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}
 <label class="field">隐私链接<input name="privacy" required type="url" value="{{.Privacy}}"></label>
 <label><input type="checkbox" name="confirm" required> 确认该应用的旧授权失效，用户需要重新同意</label>
 <button name="op" value="notice" class="btn btn-secondary">发布修订</button></form></details>
 <details><summary>处置密钥泄露</summary><form method="post" action="{{.Path}}" class="space-y-4">
-<input type="hidden" name="csrf" value="{{call .CSRF .Path}}">{{template "revision" .}}
+{{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}
 <label><input type="checkbox" name="confirm" required> 确认旧密钥和该应用的现有授权全部失效</label>
 <button name="op" value="rotate_revoke" class="btn btn-secondary">轮换密钥并撤销授权</button></form></details>
 {{end}}

@@ -1,0 +1,20 @@
+{{/* 表单调用方决定路径及字段契约。这里只渲染已绑定到该路径的令牌。 */}}
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
+{{define "alert"}}{{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}{{end}}
+{{define "email"}}<label class="field">邮箱<input name="email" type="email" value="{{.}}" autocomplete="email" required></label>{{end}}
+{{define "emailCode"}}<label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>{{end}}
+{{define "newPassword"}}<label class="field">新密码（至少 12 个字符）<input name="{{.}}" type="password" autocomplete="new-password" minlength="12" required></label>{{end}}
+{{define "repeatPassword"}}<label class="field">再次输入新密码<input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label>{{end}}
+{{define "username"}}<label class="field">用户名<input name="username" autocomplete="username" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label><p class="muted">3–32 位，以字母或数字开头，可包含点、下划线和短横线。</p>{{end}}
+{{define "enroll"}}<form method="post" action="/enroll">{{template "csrf" (call .CSRF "/enroll")}}<button class="btn btn-secondary" type="submit">设置动态验证码</button></form>{{end}}
+{{define "otp"}}<label class="field">动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>{{end}}
+{{define "passkey"}}
+{{/* 路径与 CSRF 共用一个值，两种操作使用不同的 WebAuthn 流程。 */}}
+{{$register := eq .Screen "account"}}
+{{$path := "/passkey/login"}}{{if $register}}{{$path = "/passkey/register"}}{{end}}
+<form method="post" class="space-y-4" data-passkey="{{if $register}}register{{else}}login{{end}}" action="{{$path}}">
+{{template "csrf" (call .CSRF $path)}}
+<input type="hidden" name="challenge"><input type="hidden" name="response">
+<button type="submit" class="btn btn-secondary">{{if $register}}添加通行密钥{{else}}使用通行密钥登录{{end}}</button>
+<p class="muted" role="status" data-passkey-status hidden></p></form>{{end}}
+{{define "core_logout"}}<form action="/logout" method="post" class="panel">{{template "csrf" (call .CSRF "/logout")}}<button type="submit" class="btn btn-quiet">退出当前浏览器</button></form>{{end}}

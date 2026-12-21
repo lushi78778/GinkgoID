@@ -63,7 +63,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if err = a.initProviders(site); err != nil {
 		return nil, err
 	}
-	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core.html", "templates/core_account.html", "templates/core_management.html", "templates/core_public.html"); err != nil {
+	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core*.html"); err != nil {
 		return nil, err
 	}
 	if a.signing != nil {
