@@ -51,7 +51,7 @@ func (t *Tokens) SignIDToken(keys *oidc.KeySet, issuer string) error {
 	return nil
 }
 
-// 授权确认、换码、刷新和 RP 退出采用同一锁序。锁账号保护安全版本，锁客户端保护密钥与回调，
+// 授权确认和 RP 退出使用排他锁，与换码、刷新采用同一锁序。锁账号保护安全版本，锁客户端保护密钥与回调，
 // 锁授权族使只更新子令牌的刷新也与主动撤销串行。预检后记录被清理时按失效处理。
 func lockFamily(ctx context.Context, tx *storage.Store, uid int64, client string, family []byte) error {
 	err := tx.LockUser(ctx, uid)
@@ -101,9 +101,15 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 	if err != nil {
 		return out, err
 	}
+	// 预生成随机材料，缩短持锁时间。只有事务确认离线范围才会写入并返回刷新令牌。
+	access, next := identity.NewBrowserToken(), identity.NewBrowserToken()
+	accessHash, nextHash := hash(access), hash(next)
 	replay := false
 	err = s.WithTx(ctx, func(tx *storage.Store) error {
-		if err := lockFamily(ctx, tx, uid, c.ID, family); err != nil {
+		if err := tx.LockIssuance(ctx, uid, c.ID, family); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return ErrGrant
+			}
 			return err
 		}
 		now := time.Now().Unix()
@@ -163,14 +169,13 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 		}
 		out.Type = "Bearer"
 		out.Expires = min(end-now, accessLifetime)
-		add := func(kind string, ttl int64) (string, error) {
-			raw := identity.NewBrowserToken()
-			_, err := tx.Exec(ctx, "INSERT INTO op_tokens(token_hash,grant_hash,kind,expires_at) VALUES(?,?,?,?)", hash(raw), family, kind, min(end, now+ttl))
-			return raw, err
-		}
-		out.Access, err = add("access", accessLifetime)
-		if err == nil && offline {
-			out.Refresh, err = add("refresh", refreshLifetime)
+		out.Access = access
+		const insert = "INSERT INTO op_tokens(token_hash,grant_hash,kind,expires_at) VALUES(?,?,'access',?)"
+		if offline {
+			out.Refresh = next
+			_, err = tx.Exec(ctx, insert+",(?,?,'refresh',?)", accessHash, family, now+out.Expires, nextHash, family, min(end, now+refreshLifetime))
+		} else {
+			_, err = tx.Exec(ctx, insert, accessHash, family, now+out.Expires)
 		}
 		return err
 	})

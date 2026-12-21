@@ -49,6 +49,25 @@ func (s *Store) LockGrant(ctx context.Context, key []byte) error {
 	return s.lockRow(ctx, "SELECT 1 FROM op_grants WHERE grant_hash=?", key)
 }
 
+// LockIssuance 按账号、客户端、授权族顺序加锁。换码和刷新不修改前两行，
+// MySQL 可持共享锁阻止并发改密或客户端轮换，同时让不同授权族并行提交。
+// SQLite 的写事务已串行化，持锁后的业务联查会核对三者是否存在及归属。
+func (s *Store) LockIssuance(ctx context.Context, uid int64, client string, family []byte) error {
+	if s.tx == nil || s.readOnly {
+		return ErrConstraint
+	}
+	if s.driver == DriverSQLite {
+		return nil
+	}
+	if err := s.scanLock(ctx, "SELECT id FROM users WHERE id=? FOR SHARE", uid); err != nil {
+		return err
+	}
+	if err := s.scanLock(ctx, "SELECT 1 FROM clients WHERE client_id=? FOR SHARE", client); err != nil {
+		return err
+	}
+	return s.LockGrant(ctx, family)
+}
+
 func (s *Store) lockRow(ctx context.Context, q string, id any) error {
 	if s.tx == nil || s.readOnly {
 		return ErrConstraint
@@ -56,6 +75,10 @@ func (s *Store) lockRow(ctx context.Context, q string, id any) error {
 	if s.driver == DriverMySQL {
 		q += " FOR UPDATE"
 	}
+	return s.scanLock(ctx, q, id)
+}
+
+func (s *Store) scanLock(ctx context.Context, q string, id any) error {
 	var got int64
 	err := s.QueryRow(ctx, q, id).Scan(&got)
 	// 预检后目标可能已被清理。保留底层未命中语义，同时让业务按锁对象映射失效原因。

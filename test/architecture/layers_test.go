@@ -115,7 +115,7 @@ func webStorageAccess(file *ast.File) []*ast.SelectorExpr {
 				return true
 			}
 			switch v.Sel.Name {
-			case "QueryRow", "Query", "Exec", "WithTx", "WithReadTx", "RetryTx", "LockAdministration", "LockClient", "LockGrant", "LockUser", "AcquireInstanceLock":
+			case "QueryRow", "Query", "Exec", "WithTx", "WithReadTx", "RetryTx", "LockAdministration", "LockClient", "LockIssuance", "LockGrant", "LockUser", "AcquireInstanceLock":
 				forbidden = append(forbidden, v)
 			}
 		}
@@ -135,6 +135,7 @@ func TestWebStorageAccess(t *testing.T) {
             run(st.WithTx)
             (*storage.Store).LockUser(st, ctx, id)
             st.LockAdministration(ctx)
+            st.LockIssuance(ctx, id, client, family)
             (st.Exec)(ctx, sql)
             st.QueryRow(ctx, sql)
         }`, 0)
@@ -145,7 +146,7 @@ func TestWebStorageAccess(t *testing.T) {
 	for _, sel := range webStorageAccess(file) {
 		got = append(got, sel.Sel.Name)
 	}
-	if want := []string{"Query", "WithTx", "LockUser", "LockAdministration", "Exec", "QueryRow"}; !slices.Equal(got, want) {
+	if want := []string{"Query", "WithTx", "LockUser", "LockAdministration", "LockIssuance", "Exec", "QueryRow"}; !slices.Equal(got, want) {
 		t.Fatalf("数据库访问识别结果 %v，期望 %v", got, want)
 	}
 }

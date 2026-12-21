@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/oidc"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -70,6 +71,48 @@ func TestTokenFamilyBoundaries(t *testing.T) {
 			}
 		}
 		const offline = "openid offline_access"
+		if d == storage.DriverMySQL {
+			// 持有另一族的真实签发锁时，同一用户同一客户端仍能完成换码与刷新。
+			first, second := code(offline), code(offline)
+			var family []byte
+			if err := s.QueryRow(ctx, "SELECT grant_hash FROM op_grants WHERE code_hash=?", hash(first)).Scan(&family); err != nil {
+				t.Fatal(err)
+			}
+			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			err := s.WithTx(limited, func(tx *storage.Store) error {
+				if err := tx.LockIssuance(limited, 1, c.ID, family); err != nil {
+					return err
+				}
+				// 另一个事务必须无法取得三行的排他锁，避免漏锁却通过并行测试。
+				for _, probe := range []struct {
+					sql string
+					key any
+				}{
+					{"SELECT 1 FROM users WHERE id=? FOR UPDATE NOWAIT", 1},
+					{"SELECT 1 FROM clients WHERE client_id=? FOR UPDATE NOWAIT", c.ID},
+					{"SELECT 1 FROM op_grants WHERE grant_hash=? FOR UPDATE NOWAIT", family},
+				} {
+					err := s.WithTx(limited, func(other *storage.Store) error {
+						var n int
+						return other.QueryRow(limited, probe.sql, probe.key).Scan(&n)
+					})
+					var conflict *mysql.MySQLError
+					if !errors.As(err, &conflict) || conflict.Number != 3572 {
+						t.Errorf("签发期间应阻止排他修改 %s: %v", probe.sql, err)
+					}
+				}
+				pair, err := Exchange(limited, s, c, second, c.Redirect, verifier)
+				if err != nil {
+					return err
+				}
+				_, err = Refresh(limited, s, c, pair.Refresh)
+				return err
+			})
+			if err != nil {
+				t.Fatal("不同授权族不应互相阻塞", err)
+			}
+		}
 		kept := issue(offline)
 		// 账号中心收到大小写不同的编号时，不能误撤另一个精确登记的客户端。
 		if err := Withdraw(ctx, s, b, strings.ToUpper(c.ID)); err != nil {
