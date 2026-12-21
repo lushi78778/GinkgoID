@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.3.2">v2.3.2</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.3.3">v2.3.3</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -1288,7 +1288,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、离线刷新与整族撤销、退出隔离、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.3.2
+node test/browser/public-browser.cjs https://id.example.org v2.3.3
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。

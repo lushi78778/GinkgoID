@@ -1,7 +1,7 @@
 package storage
 
 // 实现实例与维护互斥锁：同一数据库同一时刻只允许一个服务实例或迁移程序占用。
-// SQLite 使用数据文件旁的 flock 文件锁；MySQL 使用固定连接上的 GET_LOCK 命名锁。
+// SQLite 使用数据文件旁的 操作系统文件锁；MySQL 使用固定连接上的 GET_LOCK 命名锁。
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -63,14 +62,11 @@ func (s *Store) acquireLock(ctx context.Context, purpose string) (*Lock, error) 
 		if err != nil {
 			return nil, fmt.Errorf("打开实例锁文件: %w", err)
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err := tryExclusiveFileLock(f); err != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
+			return nil, fmt.Errorf("%s被拒绝：无法取得独占文件锁（另一个实例或迁移程序可能正在使用该数据库）: %w", purpose, err)
 		}
-		return &Lock{owner: s, release: func() error {
-			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-			return f.Close()
-		}}, nil
+		return &Lock{owner: s, release: f.Close}, nil
 	case DriverMySQL:
 		if s.mysqlDBName == "" {
 			return nil, errors.New("缺少数据库名，无法获取实例锁")
