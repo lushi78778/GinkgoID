@@ -156,7 +156,7 @@ GinkgoID 采用语义化版本。跨主版本允许出现不兼容变更。评�
 
 新版本准备时维护 `docs/CHANGELOG.md`，并核对 `src/internal/version/version.go` 与目标标签完全一致。普通文档变更无需调整服务版本。协议与个人信息处理规则的修订版本由各自 Markdown 日期生成，与软件版本独立。
 
-建议发布验收顺序为本地必要检查、双引擎 CI、标签版本核对、按范围执行真实浏览器和原生 Linux 运维验收。生产部署单独备份、明确迁移与回退条件，检查公网功能、密钥及实际配置。详见 [README 发布验收](README.md#verification)。
+建议发布验收顺序为本地必要检查、双引擎 CI、标签版本核对及真实 Chromium 验收、原生 Linux 运维验收。标签 CI 须核对五类 Chromium 测试分别在 SQLite 和 MySQL 上通过；缺失或跳过任一用例均不能通过。生产部署单独备份、明确迁移与回退条件，检查公网功能、密钥及实际配置。详见 [README 发布验收](README.md#verification)。
 
 ## 8. 安全反馈、行为与授权
 

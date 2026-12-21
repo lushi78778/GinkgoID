@@ -1324,10 +1324,10 @@ npm run build:css
 
 | 工作流 | 触发方式 | 当前检查 |
 | --- | --- | --- |
-| [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、CSS 构建、脚本语法、go vet、SQLite/MySQL 8.4 竞态测试、govulncheck。标签额外核对程序版本并运行 Chromium 验收。 |
+| [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、CSS 构建、脚本语法、go vet、SQLite/MySQL 8.4 竞态测试、govulncheck。标签额外核对程序版本，并逐项要求 SQLite、MySQL 8.4 的桌面和移动主流程、跨站流程及共享账号 Chromium 用例全部通过。 |
 | [Linux 发布验收](.github/workflows/ops-linux.yml) | 手动 workflow_dispatch | Ubuntu 24.04 原生 Linux、双库非 root 容器、断连恢复、SQLite 跨结构回退与 ext4 慢盘。 |
 
-真实 Chromium 和生产账号端到端联调有独立入口，当前两个 GitHub Actions 工作流未默认执行全部浏览器场景。发布候选需要根据具体风险补齐相应验收证据。
+标签 CI 读取 Go JSON 测试事件，任何预期浏览器子测试缺失、跳过或失败都无法通过验收。普通 Push / PR 默认运行 Go 竞态测试，原生 Linux 工作流独立手动触发。真实上游 OAuth、实体通行密钥和生产账号端到端联调按实际发布范围补齐。
 
 ### 14.9 参加开发（PR 与代码规范）
 
