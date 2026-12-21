@@ -225,7 +225,7 @@ func TestManagedAccountPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		limited := loginOperator(t, st, h, user, "user-password-123")
-		if _, err := limited.Apps(ctx, st, false); !errors.Is(err, ErrForbidden) {
+		if _, err := limited.Apps(ctx, st, false, ApplicationQuery{}); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
 		}
 		if err := change("promote", version+1); !errors.Is(err, ErrForbidden) {
@@ -247,13 +247,13 @@ func TestManagedAccountPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		active := loginOperator(t, st, h, user, "user-password-123")
-		if _, err := active.Apps(ctx, st, false); err != nil {
+		if _, err := active.Apps(ctx, st, false, ApplicationQuery{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.Exec(ctx, "DELETE FROM account_policies WHERE user_id=?", user.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := active.Apps(ctx, st, false); !errors.Is(err, ErrForbidden) {
+		if _, err := active.Apps(ctx, st, false, ApplicationQuery{}); !errors.Is(err, ErrForbidden) {
 			t.Fatal("策略缺失时必须拒绝", err)
 		}
 	})

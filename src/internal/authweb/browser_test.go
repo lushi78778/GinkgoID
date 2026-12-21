@@ -72,6 +72,14 @@ func runChromium(t *testing.T, d storage.Driver) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 历史应用用于验证真实浏览器跨页和检索，不占用普通申请额度。
+	for i := range 32 {
+		_, err := a.st.Exec(ctx, `INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason)
+ SELECT ?,id,1,?,'history.example.org','https://history.example.org/privacy','https://history.example.org/cb','https://history.example.org/logout',0,0,'deleted','',0,'' FROM users WHERE username='siteowner'`, fmt.Sprintf("zz-history-%02d", i), fmt.Sprintf("历史应用 %02d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := fmt.Fprintln(pipe, ticket); err != nil {
 		t.Fatal(err)
 	}

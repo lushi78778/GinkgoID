@@ -64,8 +64,31 @@ func loadApp(ctx context.Context, s *storage.Store, id string) (Application, err
 	return a, err
 }
 
-// Apps 普通开发者只读自己的申请，管理列表不包含任何客户端秘密。
-func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]Application, error) {
+// ManagedAppsPageSize 限制一次读取与渲染的应用数量，额外读取一条判断是否有下一页。
+const ManagedAppsPageSize = 30
+
+// ApplicationQuery 只接受预定义状态和字面子串，查询不得改变调用者可见范围。
+type ApplicationQuery struct {
+	Search, Stage string
+	Offset        int
+}
+
+// ApplicationStages 返回列表允许筛选的状态。普通开发者的未送审草稿不向管理员公开。
+func ApplicationStages(admin bool) []string {
+	stages := []string{"dns", "review", "returned", "rejected", "unclaimed", "active", "owner_paused", "admin_paused", "deleted"}
+	if !admin {
+		stages = append([]string{"draft", "withdrawn"}, stages...)
+	}
+	return stages
+}
+
+// Apps 普通开发者只读自己的申请，管理名单优先展示待审，按编号稳定分页。
+func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool, filter ApplicationQuery) ([]Application, error) {
+	filter.Search = strings.TrimSpace(filter.Search)
+	if filter.Offset < 0 || filter.Offset > 100000000 || !utf8.ValidString(filter.Search) || utf8.RuneCountInString(filter.Search) > 253 ||
+		filter.Stage != "" && !slices.Contains(ApplicationStages(admin), filter.Stage) {
+		return nil, ErrInvalidInput
+	}
 	return managementList(ctx, s, o, admin, func(tx *storage.Store, p factorProof) ([]Application, error) {
 		q := appSelect
 		var args []any
@@ -73,9 +96,31 @@ func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]App
 			q += " WHERE p.owner_id=? AND a.app_id IS NULL"
 			args = append(args, p.id)
 		} else {
-			q += " WHERE a.app_id IS NOT NULL OR p.stage NOT IN ('draft','dns','withdrawn')"
+			q += " WHERE (a.app_id IS NOT NULL OR p.stage NOT IN ('draft','dns','withdrawn'))"
 		}
-		rows, err := tx.Query(ctx, q+" ORDER BY p.app_id", args...)
+		if filter.Stage != "" {
+			q += " AND p.stage=?"
+			args = append(args, filter.Stage)
+		}
+		if filter.Search != "" {
+			// INSTR 按字面子串搜索，无 LIKE 通配符。MySQL 显式使用二进制排序规则，
+			// 使标题区分大小写和重音；域名与编号使用规范化的小写形式。
+			title, domain, id := "p.title", "p.domain", "p.app_id"
+			if tx.Driver() == storage.DriverMySQL {
+				title += " COLLATE utf8mb4_bin"
+				domain += " COLLATE utf8mb4_bin"
+				id += " COLLATE utf8mb4_bin"
+			}
+			q += " AND (INSTR(" + title + ",?)>0 OR INSTR(" + domain + ",?)>0 OR INSTR(" + id + ",?)>0)"
+			args = append(args, filter.Search, lowerASCII(filter.Search), lowerASCII(filter.Search))
+		}
+		if admin {
+			q += " ORDER BY CASE WHEN p.stage='review' AND a.app_id IS NULL THEN 0 ELSE 1 END,p.app_id"
+		} else {
+			q += " ORDER BY p.app_id"
+		}
+		args = append(args, ManagedAppsPageSize+1, filter.Offset)
+		rows, err := tx.Query(ctx, q+" LIMIT ? OFFSET ?", args...)
 		if err != nil {
 			return nil, err
 		}

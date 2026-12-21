@@ -57,6 +57,14 @@
 {{template "applicationFields" .EmptyApp}}
 <button class="btn btn-primary" name="op" value="save">保存草稿</button></form></details>
 {{end}}
+<form method="post" action="{{.Path}}" class="panel space-y-4" aria-label="检索应用">
+{{template "csrf" (call .CSRF .Path)}}<input type="hidden" name="offset" value="0">
+<label class="field">名称、域名或客户端编号<input name="search" value="{{.AppFilter.Search}}" maxlength="253"></label>
+<label class="field">应用状态<select name="stage"><option value="">全部状态</option>
+{{range .AppStages}}<option value="{{.}}" {{if eq . $.AppFilter.Stage}}selected{{end}}>{{stageName .}}</option>{{end}}</select></label>
+<div class="button-row"><button class="btn btn-secondary" name="op" value="page">检索应用</button><a class="link" href="{{.Path}}">清除筛选</a></div>
+</form>
+<p class="muted" role="status">每页最多 30 条{{if .Admin}}，待审核申请优先{{end}}。</p>
 {{if .Admin}}
 <nav class="button-row" aria-label="接入管理导航">
   <a class="link" href="#application-review">接入审批</a>
@@ -64,19 +72,24 @@
 </nav>
 <section class="space-y-4" aria-labelledby="application-review">
   <h2 class="section-title" id="application-review">接入审批</h2>
-  {{range .ReviewApps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有待审核的接入申请。</p>{{end}}
+  {{range .ReviewApps}}{{template "applicationCard" .}}{{else}}<p class="muted">本页没有待审核的接入申请。</p>{{end}}
 </section>
 <section class="space-y-4" aria-labelledby="client-management">
   <h2 class="section-title" id="client-management">RP 管理</h2>
-  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有已审核的应用。</p>{{end}}
+  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">本页没有其他应用。</p>{{end}}
 </section>
 {{else}}
 <section class="space-y-4" aria-labelledby="my-applications">
   <h2 class="section-title" id="my-applications">我的接入申请</h2>
-  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">当前没有接入申请。</p>{{end}}
+  {{range .Apps}}{{template "applicationCard" .}}{{else}}<p class="muted">本页没有接入申请。</p>{{end}}
 </section>
 {{end}}
+<nav class="button-row" aria-label="应用分页">
+{{if .HasPrevious}}<form method="post" action="{{.Path}}">{{template "csrf" (call .CSRF .Path)}}{{template "appFilter" .}}<input type="hidden" name="offset" value="{{.PreviousOffset}}"><button name="op" value="page">上一页</button></form>{{end}}
+{{if .NextOffset}}<form method="post" action="{{.Path}}">{{template "csrf" (call .CSRF .Path)}}{{template "appFilter" .}}<input type="hidden" name="offset" value="{{.NextOffset}}"><button name="op" value="page">下一页</button></form>{{end}}
+</nav>
 {{end}}{{end}}
+{{define "appFilter"}}<input type="hidden" name="search" value="{{.AppFilter.Search}}"><input type="hidden" name="stage" value="{{.AppFilter.Stage}}">{{end}}
 {{define "applicationCard"}}
 <section class="panel space-y-4">
 <h3>{{.Title}} · {{stageName .Stage}}</h3>

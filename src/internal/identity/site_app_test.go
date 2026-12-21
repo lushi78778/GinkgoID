@@ -85,7 +85,7 @@ func TestSiteAppProvisioning(t *testing.T) {
 		if _, err := shared.Privacy(ctx, s, now); !errors.Is(err, ErrForbidden) {
 			t.Fatal("共享账号不能进入隐私管理", err)
 		}
-		if _, err := (Operator{login.Token, browser}).Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
+		if _, err := (Operator{login.Token, browser}).Apps(ctx, s, false, ApplicationQuery{}); !errors.Is(err, ErrForbidden) {
 			t.Fatal("共享账号进入开发者门户", err)
 		}
 		admin := loginOperator(t, s, h, root, "admin-password-123")
@@ -241,11 +241,11 @@ func TestSiteOwnedAppFollowsAdminTransfer(t *testing.T) {
 		if err := admin.ManageUser(ctx, s, root.Subject, securityVersion(t, s, root.ID), "demote", "交接完成", ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := old.Apps(ctx, s, true); !errors.Is(err, ErrInvalidCredentials) {
+		if _, err := old.Apps(ctx, s, true, ApplicationQuery{}); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal("交接后原管理员会话仍有效", err)
 		}
 		former := loginOperator(t, s, h, root, "admin-password-123")
-		apps, err := former.Apps(ctx, s, false)
+		apps, err := former.Apps(ctx, s, false, ApplicationQuery{})
 		if err != nil || len(apps) != 1 || apps[0].ID != ordinaryID {
 			t.Fatal("交接后原管理员应只看到自己的普通申请", apps, err)
 		}

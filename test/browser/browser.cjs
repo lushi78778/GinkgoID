@@ -298,6 +298,17 @@ function otp(secret) {
   await page.goto(origin+'/admin/apps');
   await page.getByRole('heading',{name:'接入审批',exact:true}).waitFor();
   await page.getByRole('heading',{name:'RP 管理',exact:true}).waitFor();
+  const searchForm=page.getByRole('form',{name:'检索应用'});
+  await searchForm.locator('[name=search]').fill('历史应用');
+  await searchForm.locator('[name=stage]').selectOption('deleted');
+  await act(searchForm,'检索应用');
+  assert.equal(await page.getByRole('heading',{name:/历史应用 .*已删除/}).count(),30);
+  await act(page,'下一页');
+  assert.equal(await page.getByRole('heading',{name:/历史应用 .*已删除/}).count(),2);
+  assert.equal(await page.getByRole('form',{name:'检索应用'}).locator('[name=search]').inputValue(),'历史应用');
+  await act(page,'上一页');
+  assert.equal(await page.getByRole('heading',{name:/历史应用 .*已删除/}).count(),30);
+  await page.getByRole('link',{name:'清除筛选'}).click();
   await fill('reason','请修改应用名');await act(page,'退回修改');
   await successor.reload();
   await successor.getByText('修改申请',{exact:true}).click();
@@ -321,7 +332,7 @@ function otp(secret) {
   const regularRP=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'测试门户新版 · 已启用',exact:true})});
   await page.reload();await act(regularRP,'暂停应用');
   await successor.goto(origin+'/developer');
-  await successor.getByText(/管理员暂停/).waitFor();
+  await successor.getByRole('heading',{name:'测试门户新版 · 管理员暂停',exact:true}).waitFor();
   if(await successor.locator('[value=rotate],[value=resume],[value=delete]').count())throw Error('paused controls');
   const pausedRP=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'测试门户新版 · 管理员暂停',exact:true})});
   await page.reload();await act(pausedRP,'恢复应用');

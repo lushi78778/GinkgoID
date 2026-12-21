@@ -29,7 +29,7 @@ func TestManagementReadSnapshot(t *testing.T) {
 			if events, err := o.ManagementEvents(ctx, st); !errors.Is(err, want) || events != nil {
 				t.Fatal("管理审计权限错误", err)
 			}
-			if apps, err := o.Apps(ctx, st, true); !errors.Is(err, want) || apps != nil {
+			if apps, err := o.Apps(ctx, st, true, ApplicationQuery{}); !errors.Is(err, want) || apps != nil {
 				t.Fatal("管理应用权限错误", err)
 			}
 		}
@@ -71,7 +71,7 @@ func TestManagementReadSnapshot(t *testing.T) {
 		if events, err := b.ManagementEvents(ctx, st); err != nil || len(events) < 2 {
 			t.Fatal("新管理员读取的操作记录不完整", err)
 		}
-		if _, err := b.Apps(ctx, st, true); err != nil {
+		if _, err := b.Apps(ctx, st, true, ApplicationQuery{}); err != nil {
 			t.Fatal(err)
 		}
 		broken := errors.New("读取列表中断")

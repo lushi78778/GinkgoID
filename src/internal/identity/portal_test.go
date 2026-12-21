@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,7 +116,7 @@ func TestPortalManagement(t *testing.T) {
 			t.Fatal(err)
 		}
 		shared := loginOperator(t, s, h, demo, "user-password-123")
-		if _, err := shared.Apps(ctx, s, false); !errors.Is(err, ErrForbidden) {
+		if _, err := shared.Apps(ctx, s, false, ApplicationQuery{}); !errors.Is(err, ErrForbidden) {
 			t.Fatal(err)
 		}
 		if err := manage("promote"); !errors.Is(err, ErrForbidden) {
@@ -243,6 +244,74 @@ func TestPortalApplicationQuota(t *testing.T) {
 		}
 		if _, err := owner.Apply(ctx, s, get("withdrawn-0"), "submit", nil); !errors.Is(err, FieldError("待处理应用数量已达上限")) {
 			t.Fatal(err)
+		}
+	})
+}
+
+// 同一套查询必须在两库保持字面检索、审核可见范围及分页语义。
+func TestPortalApplicationSearch(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
+		dev := registerUser(t, s, h, "developer", "dev@example.org", "src", now)
+		admin := loginOperator(t, s, h, root, "admin-password-123")
+		owner := loginOperator(t, s, h, dev, "user-password-123")
+		seed := func(id, title, stage string, uid int64) {
+			t.Helper()
+			_, err := s.Exec(ctx, `INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason)
+ VALUES(?,?,1,?,'app.example.org','https://app.example.org/privacy','https://app.example.org/cb','https://app.example.org/logout',0,0,?,'',0,'')`, id, uid, title, stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range 32 {
+			seed(fmt.Sprintf("app-%02d", i), "普通历史", "deleted", dev.ID)
+		}
+		seed("zreview", "待审应用", "review", dev.ID)
+		seed("hidden", "私有草稿", "draft", dev.ID)
+		seed("literal", "Mixed%_测试", "active", root.ID)
+		seed("site", "站点应用", "dns", dev.ID)
+		if _, err := s.Exec(ctx, "INSERT INTO site_owned_apps VALUES('site')"); err != nil {
+			t.Fatal(err)
+		}
+		first, err := admin.Apps(ctx, s, true, ApplicationQuery{})
+		if err != nil || len(first) != ManagedAppsPageSize+1 || first[0].ID != "zreview" {
+			t.Fatal(len(first), err)
+		}
+		last, err := admin.Apps(ctx, s, true, ApplicationQuery{Offset: ManagedAppsPageSize})
+		if err != nil || len(last) != 5 || last[0].ID != first[ManagedAppsPageSize].ID {
+			t.Fatal(last, err)
+		}
+		for _, q := range []ApplicationQuery{{Search: "%_", Stage: "active"}, {Search: "LITERAL"}, {Search: "Mixed%_测试"}} {
+			rows, err := admin.Apps(ctx, s, true, q)
+			if err != nil || len(rows) != 1 || rows[0].ID != "literal" {
+				t.Fatal(q, rows, err)
+			}
+		}
+		for _, q := range []ApplicationQuery{{Search: "私有草稿"}, {Search: "mixed%_"}, {Search: "不存在"}} {
+			rows, err := admin.Apps(ctx, s, true, q)
+			if err != nil || len(rows) != 0 {
+				t.Fatal(q, rows, err)
+			}
+		}
+		rows, err := owner.Apps(ctx, s, false, ApplicationQuery{Stage: "draft"})
+		if err != nil || len(rows) != 1 || rows[0].ID != "hidden" {
+			t.Fatal(rows, err)
+		}
+		for _, q := range []ApplicationQuery{{Search: "literal"}, {Stage: "dns", Search: "site"}} {
+			rows, err := owner.Apps(ctx, s, false, q)
+			if err != nil || len(rows) != 0 {
+				t.Fatal(q, rows, err)
+			}
+		}
+		if _, err := owner.Apps(ctx, s, true, ApplicationQuery{Search: "literal"}); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+		for _, q := range []ApplicationQuery{{Stage: "unknown"}, {Offset: -1}, {Search: strings.Repeat("a", 254)}} {
+			if _, err := admin.Apps(ctx, s, true, q); !errors.Is(err, ErrInvalidInput) {
+				t.Fatal(q, err)
+			}
 		}
 	})
 }

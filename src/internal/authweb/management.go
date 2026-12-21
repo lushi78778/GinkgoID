@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
@@ -17,18 +18,23 @@ type managementPage struct {
 	Path, Secret               string
 	NextOffset, PreviousOffset int
 	HasPrevious                bool
+	AppFilter                  identity.ApplicationQuery
+	AppStages                  []string
 }
 
-func (p *managementPage) setUsers(users []identity.ManagedUser, offset int) {
-	const size = identity.ManagedUsersPageSize
+func (p *managementPage) setPagination(count, offset, size int) int {
 	p.HasPrevious = offset > 0
 	p.PreviousOffset = max(0, offset-size)
 	p.NextOffset = 0
-	if len(users) > size {
+	if count > size {
 		p.NextOffset = offset + size
-		users = users[:size]
+		return size
 	}
-	p.Users = users
+	return count
+}
+
+func (p *managementPage) setUsers(users []identity.ManagedUser, offset int) {
+	p.Users = users[:p.setPagination(len(users), offset, identity.ManagedUsersPageSize)]
 }
 
 func localTime(unix int64) string {
@@ -69,10 +75,20 @@ func (a *handler) managementList(r *http.Request, p *page, o identity.Operator) 
 		p.Screen = "users"
 	case "/admin/apps", "/developer":
 		admin := p.Path == "/admin/apps"
-		apps, err := o.Apps(ctx, a.st, admin)
+		filter := identity.ApplicationQuery{}
+		if r.Method == http.MethodPost {
+			n, err := strconv.Atoi(r.PostForm.Get("offset"))
+			if err != nil || n < 0 || n > 100000000 {
+				return identity.ErrInvalidInput
+			}
+			filter = identity.ApplicationQuery{Search: strings.TrimSpace(r.PostForm.Get("search")), Stage: r.PostForm.Get("stage"), Offset: n}
+		}
+		apps, err := o.Apps(ctx, a.st, admin, filter)
 		if err != nil {
 			return err
 		}
+		p.AppFilter, p.AppStages = filter, identity.ApplicationStages(admin)
+		apps = apps[:p.setPagination(len(apps), filter.Offset, identity.ManagedAppsPageSize)]
 		for _, app := range apps {
 			card := applicationCard{Application: app, Admin: admin, Path: p.Path, CSRF: p.CSRF}
 			if admin && app.Stage == "review" && !app.SiteOwned {
@@ -102,7 +118,7 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 	ctx := r.Context()
 	f := r.PostForm.Get
 	op := f("op")
-	if r.Method == http.MethodGet || path == "/admin/users" && op == "page" {
+	if r.Method == http.MethodGet || op == "page" && (path == "/admin/users" || path == "/admin/apps" || path == "/developer") {
 		err := a.managementList(r, p, o)
 		if r.Method == http.MethodGet && errors.Is(err, identity.ErrInvalidCredentials) {
 			p.Screen = ""
