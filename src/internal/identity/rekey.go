@@ -221,18 +221,22 @@ func ConfirmRecovery(ctx context.Context, s *storage.Store, key []byte, plan str
 	if err := VerifyFactorKey(ctx, s, key); err != nil {
 		return err
 	}
-	n, err := CountUsableAdmins(ctx, s)
-	if err != nil || n != 1 {
-		return errors.New("需要唯一的新管理员完成隔离验证")
-	}
-	var verified bool
-	if err := s.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM login_credentials c JOIN user_roles r ON r.user_id=c.user_id JOIN users u ON u.id=c.user_id WHERE r.role='admin' AND c.security_version=u.security_version AND c.auth_method='verified' AND c.purpose='session' AND c.expires_at>? AND c.issued_at>? AND c.issued_at<=?)", time.Now().Unix(), time.Now().Unix()-300, time.Now().Unix()).Scan(&verified); err != nil || !verified {
-		return errors.New("请在隔离入口完成管理员强认证")
+	admin, err := recoveryAdmin(ctx, s)
+	if err != nil {
+		return err
 	}
 	if err := save(); err != nil {
 		return err
 	}
 	return s.WithTx(ctx, func(tx *storage.Store) error {
+		// 慢盘写入新备份时，强认证可能已经过期。必须在解除隔离的事务内再次核对同一人。
+		current, err := recoveryAdmin(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if current != admin {
+			return ErrInvalidState
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM login_credentials"); err != nil {
 			return err
 		}
@@ -246,4 +250,27 @@ func ConfirmRecovery(ctx context.Context, s *storage.Store, key []byte, plan str
 		_, err = tx.Exec(ctx, "INSERT INTO offline_guards VALUES('confirmed',?)", plan)
 		return err
 	})
+}
+
+// 角色、可用资格和近期认证必须属于同一账号。冻结或恢复中的管理员会话不能作为证明。
+func recoveryAdmin(ctx context.Context, s *storage.Store) (int64, error) {
+	n, err := CountUsableAdmins(ctx, s)
+	if err != nil {
+		return 0, err
+	}
+	if n != 1 {
+		return 0, errors.New("需要唯一的新管理员完成隔离验证")
+	}
+	now := time.Now().Unix()
+	var id int64
+	err = s.QueryRow(ctx, `SELECT u.id`+usableAdmin+` AND EXISTS(
+        SELECT 1 FROM login_credentials c WHERE c.user_id=u.id AND c.security_version=u.security_version
+        AND c.auth_method='verified' AND c.purpose='session' AND c.expires_at>? AND c.issued_at>? AND c.issued_at<=?)`, now, now-300, now).Scan(&id)
+	if storage.IsNoRows(err) {
+		return 0, errors.New("请在隔离入口完成管理员强认证")
+	}
+	if err != nil {
+		return 0, storage.Classify(err)
+	}
+	return id, nil
 }

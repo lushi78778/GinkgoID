@@ -106,6 +106,18 @@ func DeliverSecurityNotice(ctx context.Context, st *storage.Store, send SendMail
 	return true, err
 }
 
+// 诊断、指标和领取任务共用同一到期条件，排除已过期或无法关联收件人的通知。
+const duePrivacyMail = " FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE o.available_at<=? AND o.expires_at>?"
+
+// PrivacyBacklog 在同一条查询中统计可投递通知和应处置的注销申请。
+func PrivacyBacklog(ctx context.Context, st *storage.Store, now int64) (notices, closures int64, err error) {
+	err = st.QueryRow(ctx, "SELECT (SELECT COUNT(*)"+duePrivacyMail+"),(SELECT COUNT(*) FROM closures WHERE due_at<=?)", now, now, now).Scan(&notices, &closures)
+	if err != nil {
+		return 0, 0, storage.Classify(err)
+	}
+	return notices, closures, nil
+}
+
 // DeliverPrivacyNotice 处理一条注销或撤销通知。未取得租约时不发信，也不计入投递失败。
 func DeliverPrivacyNotice(ctx context.Context, st *storage.Store, send SendMail, now int64) (bool, error) {
 	if send == nil || st.InTx() {
@@ -114,7 +126,7 @@ func DeliverPrivacyNotice(ctx context.Context, st *storage.Store, send SendMail,
 	var event []byte
 	var address, kind string
 	var n int
-	err := st.QueryRow(ctx, "SELECT event_id,address,kind,attempts FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE available_at<=? AND expires_at>? ORDER BY available_at,event_id LIMIT 1", now, now).Scan(&event, &address, &kind, &n)
+	err := st.QueryRow(ctx, "SELECT o.event_id,e.address,o.kind,o.attempts"+duePrivacyMail+" ORDER BY o.available_at,o.event_id LIMIT 1", now, now).Scan(&event, &address, &kind, &n)
 	if storage.IsNoRows(err) {
 		return false, nil
 	}

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 )
 
 const maxRequests = 64
@@ -123,10 +125,8 @@ ginkgoid_notification_errors_total %d
 		fmt.Fprintf(w, "ginkgoid_cleanup_rows_total %d\nginkgoid_cleanup_last_success_timestamp_seconds %d\nginkgoid_privacy_job_errors_total %d\n", m.cleaned.Load(), m.lastCleanup.Load(), m.privacyFailures.Load())
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		defer cancel()
-		var due int64
-		now := time.Now().Unix()
-		if err := rt.QueryRow(ctx, "SELECT COUNT(*) FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE o.available_at<=? AND o.expires_at>?", now, now).Scan(&due); err == nil {
-			fmt.Fprintf(w, "ginkgoid_privacy_outbox_due %d\n", due)
+		if due, closures, err := identity.PrivacyBacklog(ctx, rt.Store, time.Now().Unix()); err == nil {
+			fmt.Fprintf(w, "ginkgoid_privacy_outbox_due %d\nginkgoid_closures_due %d\n", due, closures)
 		}
 	})
 	return l, &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}, nil

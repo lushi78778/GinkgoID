@@ -122,6 +122,16 @@ func TestRecoveryAndRekey(t *testing.T) {
 		if err := ConfirmRecovery(ctx, dst, next, plan, func() error { return failure }); !errors.Is(err, failure) || CheckOfflineState(ctx, dst, next, "") == nil {
 			t.Fatal(err)
 		}
+		// 模拟慢盘写完备份时，验证窗口恰好结束。恢复库必须保持隔离，保留核对入口。
+		if err := ConfirmRecovery(ctx, dst, next, plan, func() error {
+			_, err := dst.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE user_id=? AND purpose='session'", now-300, admin.ID)
+			return err
+		}); err == nil || CheckOfflineState(ctx, dst, next, "") == nil {
+			t.Fatal("过期的隔离验证仍然放行", err)
+		}
+		if _, err := dst.Exec(ctx, "UPDATE login_credentials SET issued_at=? WHERE user_id=? AND purpose='session'", now, admin.ID); err != nil {
+			t.Fatal(err)
+		}
 		if err := ConfirmRecovery(ctx, dst, next, plan, func() error { _, err := storage.Backup(ctx, dst, archive, KeyReference(next)); return err }); err != nil {
 			t.Fatal(err)
 		}

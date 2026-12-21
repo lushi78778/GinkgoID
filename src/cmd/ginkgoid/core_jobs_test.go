@@ -155,6 +155,7 @@ func TestJobQueueProgress(t *testing.T) {
 		now := time.Now().Unix()
 		exec("UPDATE privacy_outbox SET available_at=?, expires_at=?", now-1, now)
 		exec("UPDATE privacy_outbox SET expires_at=? WHERE event_id=?", now+600, make([]byte, 32))
+		exec("INSERT INTO closures VALUES(17,?,1,?,'test')", make([]byte, 32), now)
 		l, srv, err := rt.metrics("127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +163,7 @@ func TestJobQueueProgress(t *testing.T) {
 		defer l.Close()
 		w := httptest.NewRecorder()
 		srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-		for _, want := range []string{"ginkgoid_cleanup_rows_total 3", "ginkgoid_cleanup_last_success_timestamp_seconds 22", "ginkgoid_privacy_job_errors_total 0", "ginkgoid_notification_errors_total 3", "ginkgoid_privacy_outbox_due 1"} {
+		for _, want := range []string{"ginkgoid_cleanup_rows_total 3", "ginkgoid_cleanup_last_success_timestamp_seconds 22", "ginkgoid_privacy_job_errors_total 0", "ginkgoid_notification_errors_total 3", "ginkgoid_privacy_outbox_due 1", "ginkgoid_closures_due 1"} {
 			if !strings.Contains(w.Body.String(), want+"\n") {
 				t.Errorf("缺少指标 %s", want)
 			}

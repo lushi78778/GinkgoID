@@ -20,6 +20,7 @@ import (
 // Lock 表示已持有的实例或维护锁。Release 可重复调用，第二次为空操作。
 type Lock struct {
 	mu      sync.Mutex
+	owner   *Store
 	conn    *sql.Conn
 	name    string
 	checked time.Time
@@ -66,7 +67,7 @@ func (s *Store) acquireLock(ctx context.Context, purpose string) (*Lock, error) 
 			_ = f.Close()
 			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
 		}
-		return &Lock{release: func() error {
+		return &Lock{owner: s, release: func() error {
 			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 			return f.Close()
 		}}, nil
@@ -90,7 +91,7 @@ func (s *Store) acquireLock(ctx context.Context, purpose string) (*Lock, error) 
 			_ = conn.Close()
 			return nil, fmt.Errorf("%s被拒绝：另一个实例或迁移程序正在使用该数据库", purpose)
 		}
-		return &Lock{conn: conn, name: name, release: func() error {
+		return &Lock{owner: s, conn: conn, name: name, release: func() error {
 			relCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			var released sql.NullInt64
@@ -120,6 +121,17 @@ func (s *Store) EngineVersion(ctx context.Context) (string, error) {
 	default:
 		return "", errors.New("不支持的存储驱动")
 	}
+}
+
+// OfflineStore 供串行离线命令使用，仅在持锁期间有效。MySQL 必须在持有
+// 命名锁的同一连接上读写，连接断开后不能换用池中其他连接继续恢复或轮换。
+func (l *Lock) OfflineStore() (*Store, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.release == nil || l.owner == nil {
+		return nil, errors.New("实例锁已关闭")
+	}
+	return l.bound(l.owner), nil
 }
 
 // bound 迁移中的元数据读取和 DDL 必须随同命名锁一起失效。禁止通过连接池自动重连继续迁移。

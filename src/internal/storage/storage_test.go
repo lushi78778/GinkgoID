@@ -321,3 +321,57 @@ func TestLock_InvalidatesFailedProbe(t *testing.T) {
 		}
 	})
 }
+
+// MySQL 命名锁只属于取得它的连接。读写事务换到池内其他连接会脱离互斥保护。
+func TestOfflineStoreLockBinding(t *testing.T) {
+	eachDriver(t, func(t *testing.T, d Driver) {
+		ctx, s := t.Context(), openTestStore(t, d)
+		lock, err := s.AcquireInstanceLock(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Release()
+		offline, err := lock.OfflineStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := func(tx *Store) error {
+			var ok int
+			if d == DriverMySQL {
+				if err := tx.QueryRow(ctx, "SELECT IS_USED_LOCK(?)=CONNECTION_ID()", lock.name).Scan(&ok); err != nil {
+					return err
+				}
+			} else if err := tx.QueryRow(ctx, "SELECT 1").Scan(&ok); err != nil {
+				return err
+			}
+			if ok != 1 {
+				return errors.New("离线命令没有使用持锁连接")
+			}
+			return nil
+		}
+		if err := check(offline); err != nil {
+			t.Fatal(err)
+		}
+		if err := offline.WithReadTx(ctx, check); err != nil {
+			t.Fatal(err)
+		}
+		if err := offline.WithTx(ctx, check); err != nil {
+			t.Fatal(err)
+		}
+		if err := lock.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lock.OfflineStore(); err == nil {
+			t.Fatal("已释放的锁仍可绑定")
+		}
+		if d == DriverMySQL {
+			unexpected := func(*Store) error { t.Fatal("持锁连接断开后仍执行离线事务"); return nil }
+			if offline.WithReadTx(ctx, unexpected) == nil || offline.WithTx(ctx, unexpected) == nil {
+				t.Fatal("错误回退到连接池")
+			}
+			if err := s.Ping(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}

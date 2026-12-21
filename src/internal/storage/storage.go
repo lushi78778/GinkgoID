@@ -207,6 +207,14 @@ func (s *Store) Close(ctx context.Context) error {
 	return s.db.Close()
 }
 
+// 离线存储绑定了 MySQL 命名锁连接。事务也必须沿用该连接，不能从根池另取连接。
+func (s *Store) beginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if conn, ok := s.exec.(*sql.Conn); ok {
+		return conn.BeginTx(ctx, opts)
+	}
+	return s.db.BeginTx(ctx, opts)
+}
+
 // WithTx 在单个写事务内执行 fn。回调返回错误时回滚，成功时提交；驱动错误在返回前映射为哨兵错误。
 // SQLite 使用 BEGIN IMMEDIATE；MySQL 使用 READ COMMITTED，由条件更新与显式锁保证并发语义。
 func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
@@ -220,7 +228,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) error {
 	if s.driver == DriverMySQL {
 		opts.Isolation = sql.LevelReadCommitted
 	}
-	tx, err := s.db.BeginTx(ctx, opts)
+	tx, err := s.beginTx(ctx, opts)
 	if err != nil {
 		return classify(err)
 	}
@@ -274,7 +282,7 @@ func (s *Store) WithReadTx(ctx context.Context, fn func(*Store) error) error {
 	if s.driver == DriverSQLite {
 		tx, err = s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	} else {
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		tx, err = s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	}
 	if err != nil {
 		return classify(err)

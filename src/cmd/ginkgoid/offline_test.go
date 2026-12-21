@@ -63,6 +63,13 @@ func TestOfflineCommands(t *testing.T) {
 			}
 			plan := strings.Fields(out.String())
 			hash := plan[len(plan)-1]
+			// 管道断开时，未能输出计划的命令不能继续写入目标。
+			if err := runOffline(ctx, []string{"recover", "apply", file, hash}, envLookup(dst), failedPlanWriter{}); err == nil {
+				t.Fatal("未处理计划输出失败")
+			}
+			if err := call(dst, "doctor"); err != nil {
+				t.Fatal("输出失败后目标被修改", err)
+			}
 			if err := call(dst, "recover", "apply", file, hash); err != nil {
 				t.Fatal(err)
 			}
@@ -151,3 +158,7 @@ func testReviewProxy(t *testing.T, env map[string]string) {
 		}
 	}
 }
+
+type failedPlanWriter struct{}
+
+func (failedPlanWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

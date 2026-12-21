@@ -78,7 +78,10 @@ func runOffline(ctx context.Context, args []string, lookup func(string) (string,
 		return err
 	}
 	defer closeDB()
-	s := rt.Store
+	s, err := rt.lock.OfflineStore()
+	if err != nil {
+		return err
+	}
 	mfa := offlineKey(lookup, "GINKGOID_MFA_KEY_B64")
 	key := offlineKey(lookup, "GINKGOID_BACKUP_KEY_B64")
 	next := offlineKey(lookup, "GINKGOID_NEXT_MFA_KEY_B64")
@@ -113,6 +116,10 @@ func runOffline(ctx context.Context, args []string, lookup func(string) (string,
 		if _, err = storage.OpenSnapshot(data, key); err != nil {
 			return err
 		}
+		// 快照序列化与回读可能耗时，发布前再验证一次独占条件。
+		if err := rt.lock.Check(ctx); err != nil {
+			return err
+		}
 		return publishSnapshot(path, data)
 	}
 	if args[0] == "backup" && len(args) == 2 {
@@ -141,7 +148,9 @@ func runOffline(ctx context.Context, args []string, lookup func(string) (string,
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "源实例 %s，快照 %s，动态码密钥引用 %s（%d 行）。账号 %d，角色 %d，注销申请 %d。缺失历史：快照之后至今，注销、改密和管理员交接均不可判定，全部历史账号将被冻结。计划 %s\n", snap.Instance, time.Unix(snap.Created, 0).UTC().Format(time.RFC3339), snap.KeyRef, len(snap.Tables["login_totp"]), len(snap.Tables["users"]), len(snap.Tables["user_roles"]), len(snap.Tables["closures"]), plan)
+	if _, err := fmt.Fprintf(out, "源实例 %s，快照 %s，动态码密钥引用 %s（%d 行）。账号 %d，角色 %d，注销申请 %d。缺失历史：快照之后至今，注销、改密和管理员交接均不可判定，全部历史账号将被冻结。计划 %s\n", snap.Instance, time.Unix(snap.Created, 0).UTC().Format(time.RFC3339), snap.KeyRef, len(snap.Tables["login_totp"]), len(snap.Tables["users"]), len(snap.Tables["user_roles"]), len(snap.Tables["closures"]), plan); err != nil {
+		return err
+	}
 	if args[1] == "plan" && len(args) == 3 {
 		return nil
 	}

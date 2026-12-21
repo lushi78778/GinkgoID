@@ -173,8 +173,7 @@ func runDoctor(ctx context.Context, args []string, lookup func(string) (string, 
 				_, _ = fmt.Fprintln(stdout, reason)
 				problems = append(problems, reason)
 			}
-			var pending, expired int64
-			if err := st.QueryRow(ctx, "SELECT (SELECT COUNT(*) FROM privacy_outbox WHERE available_at<=?),(SELECT COUNT(*) FROM closures WHERE due_at<=?)", time.Now().Unix(), time.Now().Unix()).Scan(&pending, &expired); err != nil {
+			if pending, expired, err := identity.PrivacyBacklog(ctx, st, time.Now().Unix()); err != nil {
 				problems = append(problems, "治理任务检查失败")
 			} else {
 				fmt.Fprintf(stdout, "待投递隐私通知 %d，到期注销 %d\n", pending, expired)
