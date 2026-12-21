@@ -5,7 +5,9 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -550,4 +552,34 @@ func TestUpgradeFromV2210(t *testing.T) {
 			t.Fatal(hold, err)
 		}
 	})
+}
+
+// 固定 v2.3.1 原始分文件的编号、名称与 SHA-256 清单，后续追加版本不能改写前 17 段。
+func TestPublishedMigrationDigests(t *testing.T) {
+	for driver, want := range map[Driver]string{
+		DriverMySQL:  "aa489474f26ce8b1fe8955af19ad0d24672fa7c546032df0ddf8b897c82cca08",
+		DriverSQLite: "a3043cad59d9bc54f283b3b0db6e604c07a6c745e541d18aafa943b810751b7b",
+	} {
+		steps, err := loadMigrations(driver)
+		if err != nil || len(steps) < 17 {
+			t.Fatal(driver, err)
+		}
+		h := sha256.New()
+		for _, m := range steps[:17] {
+			fmt.Fprintf(h, "%04d_%s %s\n", m.Version, m.Name, m.Checksum)
+		}
+		if fmt.Sprintf("%x", h.Sum(nil)) != want {
+			t.Errorf("%s 已发布段发生变化", driver)
+		}
+	}
+}
+
+func TestMigrationHeaders(t *testing.T) {
+	const head = "-- migration 0001_base | 基线\n"
+	const first = head + "SELECT 1;\n"
+	for _, bad := range []string{"", head, "SELECT 0;\n" + first, first + first, first + "-- migration 0003_gap | 跳号\nSELECT 2;", first + "-- migration bad\n"} {
+		if _, err := parseMigrations(bad); err == nil {
+			t.Errorf("未拒绝非法分段 %q", bad)
+		}
+	}
 }

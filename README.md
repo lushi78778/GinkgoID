@@ -738,8 +738,8 @@ GinkgoID/
 │   │   ├── view/            # 页面共用渲染辅助
 │   │   └── version/         # 程序版本
 │   ├── migrations/
-│   │   ├── sqlite/          # SQLite 0001–0017
-│   │   └── mysql/           # MySQL 0001–0017
+│   │   ├── sqlite.sql       # SQLite 0001–0017
+│   │   └── mysql.sql        # MySQL 0001–0017
 │   └── web/                 # 内嵌 HTML、CSS、JavaScript、Logo
 ├── docs/                    # 指南、协议、隐私规则、变更记录
 │   ├── internal/docgen/     # 文档生成器
@@ -834,7 +834,7 @@ OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认�
 
 ### 9.8 迁移文件与启动结构检查
 
-当前新架构的 SQL 位于 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql)，均从 `0001` 至 `0017`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
+每个引擎维护一个 SQL 文件，[SQLite](src/migrations/sqlite.sql) 与 [MySQL](src/migrations/mysql.sql) 均按标题分段，从 `0001` 至 `0017`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
 
 新增结构时追加两个引擎对应的迁移，并更新 [contract.go](src/internal/storage/contract.go) 及有关测试。已经发布的迁移保持字节一致，`migrate plan` 只做规划检查，`migrate apply` 持有独占锁执行待应用迁移。实际操作见[升级与恢复](#upgrade)。
 

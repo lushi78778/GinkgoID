@@ -11,9 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,48 +27,59 @@ type Migration struct {
 	Checksum string
 }
 
-var migrationFilePattern = regexp.MustCompile(`^(\d{4})_([a-z0-9_]+)\.sql$`)
+var migrationHeader = regexp.MustCompile(`^-- migration ([0-9]{4})_([a-z0-9_]+) [|] .+$`)
 
-// loadMigrations 读取指定引擎的全部迁移并按版本排序。版本必须从 1 开始连续，否则拒绝加载。
 func loadMigrations(driver Driver) ([]Migration, error) {
-	dir := string(driver)
-	entries, err := fs.ReadDir(migrations.FS, dir)
+	raw, err := migrations.FS.ReadFile(string(driver) + ".sql")
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s 迁移目录: %w", dir, err)
+		return nil, fmt.Errorf("读取 %s 迁移脚本: %w", driver, err)
 	}
+	return parseMigrations(string(raw))
+}
+
+// 仅标题与文件头不参与校验。按字节偏移截取正文，保留旧脚本的注释、空白与末尾换行。
+func parseMigrations(script string) ([]Migration, error) {
 	var out []Migration
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	start := 0
+	finish := func(end int) error {
+		if len(out) == 0 {
+			return nil
 		}
-		match := migrationFilePattern.FindStringSubmatch(entry.Name())
-		if match == nil {
-			return nil, fmt.Errorf("迁移文件名不符合 NNNN_name.sql: %s/%s", dir, entry.Name())
+		m := &out[len(out)-1]
+		m.SQL = script[start:end]
+		if strings.TrimSpace(m.SQL) == "" {
+			return fmt.Errorf("迁移 %04d 缺少正文", m.Version)
 		}
-		version, err := strconv.Atoi(match[1])
-		if err != nil || version < 1 {
-			return nil, fmt.Errorf("迁移版本号非法: %s/%s", dir, entry.Name())
-		}
-		raw, err := fs.ReadFile(migrations.FS, dir+"/"+entry.Name())
-		if err != nil {
-			return nil, fmt.Errorf("读取迁移脚本 %s/%s: %w", dir, entry.Name(), err)
-		}
-		digest := sha256.Sum256(raw)
-		out = append(out, Migration{
-			Version:  version,
-			Name:     match[2],
-			SQL:      string(raw),
-			Checksum: hex.EncodeToString(digest[:]),
-		})
+		digest := sha256.Sum256([]byte(m.SQL))
+		m.Checksum = hex.EncodeToString(digest[:])
+		return nil
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
-	for i, m := range out {
-		if m.Version != i+1 {
-			return nil, fmt.Errorf("%s 迁移版本不连续: 期望 %d，实际 %d", dir, i+1, m.Version)
+	offset := 0
+	for line := range strings.Lines(script) {
+		if strings.HasPrefix(line, "-- migration") {
+			if err := finish(offset); err != nil {
+				return nil, err
+			}
+			match := migrationHeader.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+			if match == nil {
+				return nil, fmt.Errorf("迁移标题格式错误，预期编号 %04d", len(out)+1)
+			}
+			version, _ := strconv.Atoi(match[1])
+			if version != len(out)+1 {
+				return nil, fmt.Errorf("迁移版本不连续，预期 %04d，实际 %04d", len(out)+1, version)
+			}
+			out = append(out, Migration{Version: version, Name: match[2]})
+			start = offset + len(line)
+		} else if len(out) == 0 && strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "-- ") {
+			return nil, errors.New("迁移标题前只允许注释或空行")
 		}
+		offset += len(line)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s 缺少迁移脚本", dir)
+		return nil, errors.New("缺少迁移脚本")
+	}
+	if err := finish(len(script)); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
