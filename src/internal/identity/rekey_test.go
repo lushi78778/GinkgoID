@@ -74,6 +74,9 @@ func TestRecoveryAndRekey(t *testing.T) {
 		if err != nil || snap.KeyRef != KeyReference(old) || len(snap.Tables["login_totp"]) != 65 {
 			t.Fatal(err)
 		}
+		if _, ok := snap.Tables["login_credentials"]; ok {
+			t.Fatal("备份包含会话表")
+		}
 		if err = storage.ApplyRecovery(ctx, dst, data, archive, "wrong"); err == nil {
 			t.Fatal("错误计划")
 		}

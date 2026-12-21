@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +62,8 @@ func Backup(ctx context.Context, s *Store, key []byte, ref string) ([]byte, erro
 		snap.Instance = hex.EncodeToString(id)
 		budget := SnapshotLimit
 		for _, t := range logicalContract {
-			if t.Name == "schema_migrations" || t.Name == "instance_meta" {
+			// 仅保留恢复白名单和计划核对所需的两张表，排除会话、令牌及瞬时挑战。
+			if t.Name != "login_totp" && t.Name != "user_roles" && !slices.Contains(recoveryTables, t.Name) {
 				continue
 			}
 			rows, err := tx.Query(ctx, "SELECT "+columns(t)+" FROM "+t.Name)
@@ -191,7 +193,7 @@ func ApplyRecovery(ctx context.Context, s *Store, data, key []byte, expected str
 			return err
 		}
 		// 只导入允许保留的数据，按外键依赖顺序执行。新实例永不导入旧会话、邮件和认证因子。
-		for _, name := range []string{"users", "user_emails", "account_policies", "signup_agreements", "management_events", "admin_transfers", "privacy_events", "closures", "portal_apps", "clients"} {
+		for _, name := range recoveryTables {
 			for _, t := range logicalContract {
 				if t.Name != name {
 					continue
@@ -234,3 +236,5 @@ func ApplyRecovery(ctx context.Context, s *Store, data, key []byte, expected str
 		return err
 	})
 }
+
+var recoveryTables = []string{"users", "user_emails", "account_policies", "signup_agreements", "management_events", "admin_transfers", "privacy_events", "closures", "portal_apps", "clients"}

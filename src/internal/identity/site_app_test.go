@@ -194,6 +194,13 @@ func TestSiteAppDomainReservation(t *testing.T) {
 		if _, err := ActivateSiteApp(ctx, s, h, root.Username, a.ID, "demo", "public-password-123", nil); !errors.Is(err, storage.ErrConflict) {
 			t.Fatal("并发保留域名不允许重复激活", err)
 		}
+		if _, err := PrepareSiteApp(ctx, s, root.Username, draft, pending.Deadline); err != nil {
+			t.Fatal(err)
+		}
+		var stage string
+		if err := s.QueryRow(ctx, "SELECT stage FROM portal_apps WHERE app_id=?", id).Scan(&stage); err != nil || stage != "returned" {
+			t.Fatal(stage, err)
+		}
 	})
 }
 

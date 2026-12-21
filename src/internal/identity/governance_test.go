@@ -284,3 +284,40 @@ func TestPrivacyJobAuditBatch(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanupLargeTokenFamily(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s := newTestStore(t, d)
+		now := time.Now().Unix()
+		storagetest.Synthetic(t, s, NewBrowserToken(), NewBrowserToken(), NewBrowserToken())
+		g := digestKey("family")
+		if err := s.WithTx(ctx, func(tx *storage.Store) error {
+			if _, err := tx.Exec(ctx, "INSERT INTO op_grants(grant_hash,client_id,user_id,security_version,browser_hash,session_hash,redirect_uri,scope,nonce,rp_state,challenge,auth_time,phase,expires_at) VALUES(?,'alpha',1,0,?,?,'https://alpha.example.org/cb','openid','','','',1,'issued',?)", g[:], g[:], g[:], now); err != nil {
+				return err
+			}
+			for i := range 257 {
+				key := digestKey(fmt.Sprint(i))
+				if _, err := tx.Exec(ctx, "INSERT INTO op_tokens(token_hash,grant_hash,kind,expires_at) VALUES(?,?,'access',?)", key[:], g[:], now-1); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []int{257, 129, 1, 0} {
+			cutoff := now
+			if i == 0 {
+				cutoff--
+			}
+			if _, err := CleanupExpired(ctx, s, cutoff, 128); err != nil {
+				t.Fatal(err)
+			}
+			var tokens, grants int
+			if err := s.QueryRow(ctx, "SELECT (SELECT COUNT(*) FROM op_tokens WHERE grant_hash=?),(SELECT COUNT(*) FROM op_grants WHERE grant_hash=?)", g[:], g[:]).Scan(&tokens, &grants); err != nil || tokens != want || grants != min(1, want) {
+				t.Fatal(i, tokens, grants, err)
+			}
+		}
+	})
+}

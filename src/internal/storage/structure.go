@@ -26,7 +26,7 @@ func VerifyStructure(ctx context.Context, st *Store) error {
 	}
 	drift := compareShape(shape, logicalContract)
 	if len(drift) == 0 {
-		return nil
+		return verifyTokenFamily(ctx, st)
 	}
 	const maxReported = 8
 	if len(drift) > maxReported {
@@ -358,4 +358,24 @@ func compareShape(actual map[string]tableShape, contract []tableSpec) []string {
 	}
 	sort.Strings(drift)
 	return drift
+}
+
+// 列和索引不能保证授权删除时令牌随之失效，单独核对令牌族的级联约束。
+func verifyTokenFamily(ctx context.Context, st *Store) error {
+	q := `SELECT COUNT(*) FROM pragma_foreign_key_list('op_tokens') WHERE "from"='grant_hash' AND "table"='op_grants' AND "to"='grant_hash' AND on_delete='CASCADE'`
+	if st.driver == DriverMySQL {
+		q = `SELECT COUNT(*) FROM information_schema.referential_constraints r
+JOIN information_schema.key_column_usage k USING (constraint_schema,table_name,constraint_name)
+WHERE r.constraint_schema=DATABASE() AND r.table_name='op_tokens' AND r.delete_rule='CASCADE'
+AND k.column_name='grant_hash' AND k.referenced_table_schema=DATABASE()
+AND k.referenced_table_name='op_grants' AND k.referenced_column_name='grant_hash'`
+	}
+	var n int
+	if err := st.QueryRow(ctx, q).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("数据库结构漂移：op_tokens.grant_hash 缺少指向 op_grants 的级联外键")
+	}
+	return nil
 }

@@ -47,6 +47,9 @@ func PrepareSiteApp(ctx context.Context, st *storage.Store, owner string, a Appl
 			return err
 		}
 		a.Owner = id
+		if err := releaseExpiredReview(ctx, tx, a.Domain, now); err != nil {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM portal_apps WHERE reserved_domain=?)", a.Domain).Scan(&exists); err != nil {
 			return err
@@ -115,6 +118,9 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 		}
 		if current != a || current.Deadline <= now {
 			return ErrInvalidState
+		}
+		if err := releaseExpiredReview(ctx, tx, a.Domain, now); err != nil {
+			return err
 		}
 		if err := registerClient(ctx, tx, a, digest, "active", now); err != nil {
 			return err

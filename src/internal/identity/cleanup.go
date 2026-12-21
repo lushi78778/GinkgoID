@@ -17,7 +17,7 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 	}
 	var total int64
 	for _, target := range []struct{ table, key string }{
-		{"privacy_outbox", "event_id"}, {"op_grants", "grant_hash"}, {"op_consents", "consent_key"},
+		{"privacy_outbox", "event_id"}, {"op_consents", "consent_key"},
 		{"security_notices", "event_id"}, {"external_flows", "scope_hash"}, {"passkey_challenges", "scope_hash"},
 		{"email_challenges", "challenge_hash"}, {"login_credentials", "token_hash"}, {"bootstrap_tokens", "token_hash"},
 		{"authorization_codes", "digest"},
@@ -28,7 +28,21 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 		}
 		total += n
 	}
-	n, err := cleanupBudgets(ctx, st, now, limit)
+	// 只清理整族已过期的令牌，仍有效的族需要旧令牌定位撤销和重放。
+	// 先分批清空子表，再删无子项的授权，避免一条级联删除长时间占用写锁。
+	n, err := mutateSelected(ctx, st,
+		"SELECT t.token_hash FROM op_grants g JOIN op_tokens t ON t.grant_hash=g.grant_hash WHERE g.expires_at<=? ORDER BY g.expires_at LIMIT ?",
+		"DELETE FROM op_tokens", "token_hash", "EXISTS (SELECT 1 FROM op_grants g WHERE g.grant_hash=op_tokens.grant_hash AND g.expires_at<=?)", now, limit)
+	if err != nil {
+		return total, err
+	}
+	total += n
+	n, err = cleanupByKey(ctx, st, "op_grants", "grant_hash", "expires_at<=? AND NOT EXISTS (SELECT 1 FROM op_tokens t WHERE t.grant_hash=op_grants.grant_hash)", "expires_at", now, limit)
+	if err != nil {
+		return total, err
+	}
+	total += n
+	n, err = cleanupBudgets(ctx, st, now, limit)
 	if err != nil {
 		return total, err
 	}
@@ -48,6 +62,10 @@ func cleanupByKey(ctx context.Context, st *storage.Store, table, key, condition,
 // 先选有限个主键，再带原条件执行单条更新或删除。SQL 片段仅来自包内固定清单。
 func updateByKey(ctx context.Context, st *storage.Store, mutation, table, key, condition, order string, threshold int64, limit int) (int64, error) {
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT ?", key, table, condition, order)
+	return mutateSelected(ctx, st, q, mutation, key, condition, threshold, limit)
+}
+
+func mutateSelected(ctx context.Context, st *storage.Store, q, mutation, key, condition string, threshold int64, limit int) (int64, error) {
 	rows, err := st.Query(ctx, q, threshold, limit)
 	if err != nil {
 		return 0, err

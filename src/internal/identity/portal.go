@@ -198,6 +198,9 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 			if a.Stage != "dns" || a.Deadline <= now {
 				return ErrInvalidState
 			}
+			if err := releaseExpiredReview(ctx, tx, a.Domain, now); err != nil {
+				return err
+			}
 			a.Stage = "review"
 			reserved = a.Domain
 			deadline = a.Deadline
@@ -374,4 +377,10 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 		return "", err
 	}
 	return secret, nil
+}
+
+// 新申请争用同一域名时，在管理事务内退回已过期的申请。已批准或暂停的应用继续保留域名。
+func releaseExpiredReview(ctx context.Context, tx *storage.Store, domain string, now int64) error {
+	_, err := tx.Exec(ctx, "UPDATE portal_apps SET stage='returned',reason='域名证明已过期，请重新验证',reserved_domain=NULL,deadline=0,revision=revision+1 WHERE reserved_domain=? AND stage='review' AND deadline<=?", domain, now)
+	return err
 }
