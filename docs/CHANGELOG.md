@@ -588,3 +588,32 @@
 - 所有敏感凭据（会话、授权码、Access/Refresh Token、RP secret、邮箱挑战）仅持久化 SHA-256 摘要或 HMAC，不记录明文至日志。
 - 授权码重放（RFC 6749 §4.1.2）与刷新令牌轮换重用（RFC 9700 §4.14.2）均在同一事务内撤销同次授权全部派生凭据并先提交后再返回 `invalid_grant`。
 - 强制同源 `Origin`/`Referer` 校验与作用域隔离的 HMAC-SHA256 CSRF，纯同源页面与跨源回调页分别配置对应 CSP。
+
+<a id="release-evidence"></a>
+
+## 2.0 发布验收记录
+
+下表保留 2.0 正式发布时已记录的结果。
+
+| 版本 | 验收内容 | 记录 |
+| --- | --- | --- |
+| `v2.0.0-rc.1` | 标签 CI，Ubuntu 双库部署，MySQL 断连、SQLite 慢盘、当时的 Nginx 429 断言；公网 SQLite 健康与页面，真实 SMTP 测试信送达；同机隔离实例 Chromium 登录、授权、换码、UserInfo 与退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997120053) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791) |
+| `v2.0.0` | 标签 CI 覆盖 SQLite 与 MySQL 8.0/8.4，原生 Linux 双库部署、故障恢复；公网 SQLite 健康、页面与备案，同机隔离实例 Chromium 登录、换码和退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/50073456197) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/50073458551) |
+
+<a id="capacity-history"></a>
+
+## 历史容量记录
+
+v2.2.7 本地合成复测使用 macOS arm64、Go 1.26.12、SQLite 3.51.3 和回环 TLS 连接的 Docker MySQL 8.4.13（临时内存卷）。每库共 135 组计时数据，包含 1,845 次操作，超时均为 0。32 路密码校验碰到散列并发保护，SQLite 组拒绝 112 次，MySQL 组拒绝 118 次。换码、刷新、用户信息和混合读写场景无拒绝。这组数据用于核对过载行为，生产容量须用实际磁盘、网络及认证负载重测。
+
+v2.2.10 在macOS arm64 上的隔离 SQLite 与 Docker MySQL 8.4.13 环境复测，每库 135 组、1,845 次计时操作，成功 1,737 次，均有 108 次散列许可拒绝，未出现超时或其他业务错误。10 万账号、32 路并发时，三轮成功请求 P95 中位数（毫秒）如下。
+
+| 场景 | SQLite | MySQL 8.4 |
+| --- | ---: | ---: |
+| 密码校验 | 1039.95 | 1086.61 |
+| 授权码交换 | 4.61 | 100.51 |
+| 刷新令牌 | 4.59 | 101.11 |
+| UserInfo | 1.97 | 7.47 |
+| 混合读写 | 0.30 | 6.65 |
+
+该组密码校验每库 96 次请求，拒绝 36 次；成功延迟与拒绝率必须一起阅读。v2.2.7 记录采用旧统计口径（将拒绝及超时计入整体延迟），不宜直接比较百分位差异。

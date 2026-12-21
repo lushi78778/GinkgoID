@@ -794,7 +794,7 @@ OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认�
 | 链路 | 实现层 | 一致性约束 |
 | --- | --- | --- |
 | 验证邮件 | `authweb` → `identity/challenge_mail.go` → `mailer` | 先提交预算和挑战，再发信。注册和重置密码分别计数。网页仅在投递成功后更新挑战句柄，占位挑战的提示只发给邮箱。上游注册还要复核父流程的期限和修订。 |
-| 登录 | `authweb/login.go → identity/login.go → storage` | 来源与账号预算独立提交；密码计算在写锁外；发会话时重查账号、密码版本和共享客户端。 |
+| 登录 | `authweb/login.go → identity/login.go → storage` | 同一事务先扣来源额度，再检查个人账号额度。账号超限时仍提交来源计数，共享账号跳过账号额度。事务提交后验证密码，签发会话时重查账号、安全版本和共享客户端。 |
 | MFA / 会话 | `identity/mfa.go`、`passkeys.go`、`account.go` | 首验凭据与正式会话区分，浏览器、安全版本及因素重放约束。 |
 | 账号与隐私页 | `authweb/account.go`、`privacy.go` → `identity/overview.go` | 每次请求在一个只读快照内校验正式会话、账号策略并读取所需资料。授权清单由 `provider.Applications` 在同一事务读取。受限个人账号仍能撤回授权，共享账号不查询个人授权。 |
 | 授权 | `authweb/portal.go → provider/grants.go/decision.go/consents.go` | 有效确认页由单条只读查询生成。用户提交或失效待办需要结束时，先锁账号、再锁客户端，重查绑定、策略、修订与期限。 |
@@ -1139,7 +1139,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.0-rc.1` → `v2.0.0` | 结构 13 不变。核对原站点、密钥、实际 Web、邮件和协议。 |
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
-| `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.0.5` → `v2.1.x` | 两个版本均使用结构 16，需核对认证方式、上游入口、管理流程和公开规则变化。 |
 | `v2.3.0` → `v2.3.1` | 结构保持 17，配置及密钥不变。可停服后换回 v2.3.0，启动前按同库流程核对 doctor。 |
 | `v2.2.10` → `v2.3.0` | 16 → 17。新增历史身份复核记录；升级前冻结账号保持原状。停写并保存引擎级备份，执行迁移和 doctor；升级前尚未消费的密码重置验证码需重新发送。旧程序无法接管结构 17。 |
 | `v2.2.9` → `v2.2.10` | 双库结构保持 16，无新增配置；按既有备份与程序回退流程操作。历史申请继续保留，个人门户额度按实际待办和有效应用计算。 |
@@ -1169,7 +1169,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 4. **已经放流或发生写入。** 旧快照可能缺失会话撤销、账号改密、角色、客户端和同意变更。使用隔离恢复并复核，保持现有现场备份。任何历史数据副本都须核对旧凭据是否可能重新满足校验。
 5. **结构不匹配时保持隔离。** 2.0.3 拒绝结构 15，2.0.4 拒绝结构 16，2.2.10 拒绝结构 17。不要手工删迁移记录、覆盖正在使用的库、混合不同快照的 WAL 或以旧版强接新结构。
 
-真实回退演练入口 `bash test/ops/sqlite-rollback.sh`，使用本地 `v2.0.3`、`v2.0.4` 标签构建旧版二进制和临时测试库。v2.3.0 的 16 → 17 跨结构回退可运行 `bash test/ops/sqlite-rollback.sh --include-2210`，需要本地 `v2.2.10` 标签。
+真实回退演练入口 `bash test/ops/sqlite-rollback.sh`，使用本地 `v2.0.3`、`v2.0.4` 标签构建旧版二进制和临时测试库。Linux 发布验收额外覆盖结构 16 → 17，本地复现请运行 `bash test/ops/sqlite-rollback.sh --include-2210`，需要本地 `v2.2.10` 标签。
 
 ### 13.7 加密逻辑备份与隔离恢复
 
@@ -1316,7 +1316,7 @@ node test/browser/public-browser.cjs https://id.example.org v2.3.1
 ~~~sh
 go test -count=1 ./test/architecture
 bash test/ops/linux.sh
-bash test/ops/sqlite-rollback.sh
+bash test/ops/sqlite-rollback.sh --include-2210
 bash test/ops/slow-disk.sh
 ~~~
 
@@ -1346,7 +1346,7 @@ npm run build:css
 | 工作流 | 触发方式 | 当前检查 |
 | --- | --- | --- |
 | [OP 检查](.github/workflows/op-tests.yml) | Push / PR | Go 格式、文档生成物、CSS 构建、脚本语法、go vet、SQLite/MySQL 8.4 竞态测试、govulncheck。标签额外核对程序版本，并逐项要求 SQLite、MySQL 8.4 的桌面和移动主流程、跨站流程、共享账号及历史账号重建 Chromium 用例全部通过。 |
-| [Linux 发布验收](.github/workflows/ops-linux.yml) | 手动 workflow_dispatch | Ubuntu 24.04 原生 Linux、双库非 root 容器、断连恢复、SQLite 跨结构回退与 ext4 慢盘。 |
+| [Linux 发布验收](.github/workflows/ops-linux.yml) | 手动 workflow_dispatch | Ubuntu 24.04 原生 Linux、双库非 root 容器、断连恢复、SQLite 从结构 13、15、16 升级至 17 后回退与 ext4 慢盘。 |
 
 标签 CI 读取 Go JSON 测试事件，任何预期的 12 个浏览器子测试缺失、跳过或失败都无法通过验收。普通 Push / PR 默认运行 Go 竞态测试，原生 Linux 工作流独立手动触发。真实上游 OAuth、实体通行密钥和生产账号端到端联调按实际发布范围补齐。
 
@@ -1376,14 +1376,7 @@ test(storage): 增加 MySQL 与 SQLite 并发一致性验收
 
 ### 15.1 已核对的历史版本与证据
 
-下表保留 2.0 正式发布时已记录的结果。
-
-| 版本 | 验收内容 | 记录 |
-| --- | --- | --- |
-| `v2.0.0-rc.1` | 标签 CI，Ubuntu 双库部署，MySQL 断连、SQLite 慢盘、当时的 Nginx 429 断言；公网 SQLite 健康与页面，真实 SMTP 测试信送达；同机隔离实例 Chromium 登录、授权、换码、UserInfo 与退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/49997120053) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/49997122791) |
-| `v2.0.0` | 标签 CI 覆盖 SQLite 与 MySQL 8.0/8.4，原生 Linux 双库部署、故障恢复；公网 SQLite 健康、页面与备案，同机隔离实例 Chromium 登录、换码和退出 | [标签 CI](https://github.com/lushi78778/GinkgoID/actions/runs/50073456197) · [Linux 验收](https://github.com/lushi78778/GinkgoID/actions/runs/50073458551) |
-
-新版验收应使用与候选提交对应的 CI 记录和现场证据。上述记录只适用于对应的历史版本。
+[2.0 发布验收记录](docs/CHANGELOG.md#release-evidence)保留了当时的 CI、故障演练及现场验证结果。新版验收应使用与候选提交对应的 CI 记录和现场证据。上述记录只适用于对应的历史版本。
 
 ### 15.2 版本验收清单
 
@@ -1430,19 +1423,7 @@ GINKGOID_TEST_CAPACITY=1 go test -count=1 -v -run '^TestCapacity$' ./src/interna
 
 各类百分位仅使用对应结果的延迟，`-1` 表示该类无样本。成功、拒绝和超时次数相加应等于并发数，拒绝率与超时率以并发数为分母；其他业务错误直接使测试失败。连接池等待为聚合值，实际请求延迟包含整个调用过程。散列等待按请求累计，可能超过整轮耗时。进程常驻内存峰值需另外测量，避免直接将运行时申请的内存量或数据库连接等待视作相应指标。
 
-v2.2.7 本地合成复测使用 macOS arm64、Go 1.26.12、SQLite 3.51.3 和回环 TLS 连接的 Docker MySQL 8.4.13（临时内存卷）。每库共 135 组计时数据，包含 1,845 次操作，超时均为 0。32 路密码校验碰到散列并发保护，SQLite 组拒绝 112 次，MySQL 组拒绝 118 次。换码、刷新、用户信息和混合读写场景无拒绝。这组数据用于核对过载行为，生产容量须用实际磁盘、网络及认证负载重测。
-
-v2.2.10 在本机同类的隔离 SQLite 与 Docker MySQL 8.4.13 环境复测，每库 135 组、1,845 次计时操作，成功 1,737 次，均有 108 次散列许可拒绝，未出现超时或其他业务错误。10 万账号、32 路并发时，三轮成功请求 P95 中位数（毫秒）如下。
-
-| 场景 | SQLite | MySQL 8.4 |
-| --- | ---: | ---: |
-| 密码校验 | 1039.95 | 1086.61 |
-| 授权码交换 | 4.61 | 100.51 |
-| 刷新令牌 | 4.59 | 101.11 |
-| UserInfo | 1.97 | 7.47 |
-| 混合读写 | 0.30 | 6.65 |
-
-该组密码校验每库 96 次请求，拒绝 36 次；成功延迟与拒绝率必须一起阅读。v2.2.7 记录采用旧统计口径（将拒绝及超时计入整体延迟），不宜直接比较百分位差异。
+[历史容量记录](docs/CHANGELOG.md#capacity-history)包含 v2.2.7 和 v2.2.10 的样本与统计口径差异。
 
 **v2.3.1 本地复测**（macOS arm64、Go 1.26.12、SQLite 和 Docker MySQL 8.4.13 回环 TLS）。同机先测 v2.3.0，再测本次调度和事务变更。10 万账号、32 路并发、同一用户和客户端、各自独立授权族，表内为三轮成功请求 P95 的中位数，单位毫秒。
 

@@ -27,6 +27,6 @@ jobs:
       - name: 双库非 root 容器及断连恢复
         run: bash test/ops/linux.sh
       - name: SQLite 跨结构迁移与回退
-        run: bash test/ops/sqlite-rollback.sh
+        run: bash test/ops/sqlite-rollback.sh --include-2210
       - name: 临时 ext4 卷慢写与恢复
         run: bash test/ops/slow-disk.sh
