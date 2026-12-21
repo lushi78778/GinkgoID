@@ -10,6 +10,11 @@ import (
 
 const maxUnlinkNoticeAttempts = 24
 
+// 发送前先持久化下次可领取时间。首轮等待一分钟，之后翻倍，最长一小时。
+func nextNoticeAttempt(now int64, attempts int) int64 {
+	return now + min(int64(3600), int64(60)<<min(attempts, 6))
+}
+
 // DeliverUnlinkNotice 每次抢占一条到期通知。发送失败或进程中断后按退避期限重试。
 // SMTP 已接收而删除未提交时可能重复投递，邮件不含凭据或一次性链接。
 func DeliverUnlinkNotice(ctx context.Context, st *storage.Store, send SendMail, now int64) (bool, error) {
@@ -25,9 +30,8 @@ func DeliverUnlinkNotice(ctx context.Context, st *storage.Store, send SendMail, 
 	if err != nil {
 		return false, storage.Classify(err)
 	}
-	delay := min(int64(3600), int64(60)<<min(attempts, 6))
 	res, err := st.Exec(ctx, `UPDATE unlink_notices SET attempts=attempts+1,available_at=?
- WHERE event_id=? AND attempts=? AND available_at<=?`, now+delay, id, attempts, now)
+ WHERE event_id=? AND attempts=? AND available_at<=?`, nextNoticeAttempt(now, attempts), id, attempts, now)
 	if err != nil {
 		return false, err
 	}
@@ -81,8 +85,7 @@ func DeliverSecurityNotice(ctx context.Context, st *storage.Store, send SendMail
 	if err != nil {
 		return false, storage.Classify(err)
 	}
-	delay := min(int64(3600), int64(60)<<min(attempts, 6))
-	res, err := st.Exec(ctx, "UPDATE security_notices SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=? AND available_at<=? AND expires_at>?", now+delay, id, attempts, now, now)
+	res, err := st.Exec(ctx, "UPDATE security_notices SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=? AND available_at<=? AND expires_at>?", nextNoticeAttempt(now, attempts), id, attempts, now, now)
 	if err != nil {
 		return false, err
 	}
@@ -100,5 +103,38 @@ func DeliverSecurityNotice(ctx context.Context, st *storage.Store, send SendMail
 		return true, err
 	}
 	_, err = st.Exec(ctx, "DELETE FROM security_notices WHERE event_id=? AND attempts=?", id, attempts+1)
+	return true, err
+}
+
+// DeliverPrivacyNotice 处理一条注销或撤销通知。未取得租约时不发信，也不计入投递失败。
+func DeliverPrivacyNotice(ctx context.Context, st *storage.Store, send SendMail, now int64) (bool, error) {
+	if send == nil || st.InTx() {
+		return false, ErrInvalidInput
+	}
+	var event []byte
+	var address, kind string
+	var n int
+	err := st.QueryRow(ctx, "SELECT event_id,address,kind,attempts FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE available_at<=? AND expires_at>? ORDER BY available_at,event_id LIMIT 1", now, now).Scan(&event, &address, &kind, &n)
+	if storage.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storage.Classify(err)
+	}
+	res, err := st.Exec(ctx, "UPDATE privacy_outbox SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=? AND available_at<=? AND expires_at>?", nextNoticeAttempt(now, n), event, n, now, now)
+	if err != nil {
+		return false, err
+	}
+	if rows, err := res.RowsAffected(); err != nil || rows != 1 {
+		return false, err
+	}
+	body := "账号已进入 15 天注销冷静期。"
+	if kind == "cancelled" {
+		body = "账号注销申请已撤销。"
+	}
+	if err = send(ctx, mailer.Message{To: address, Subject: "GinkgoID 账号安全提醒", Body: body + "如非本人操作请联系管理员。"}); err != nil {
+		return true, err
+	}
+	_, err = st.Exec(ctx, "DELETE FROM privacy_outbox WHERE event_id=? AND attempts=?", event, n+1)
 	return true, err
 }

@@ -41,7 +41,7 @@ func TestClosureBoundary(t *testing.T) {
 		}
 		key, due := apply()
 		fail := errors.New("邮件中断")
-		if err := new(PrivacyJobs).Run(ctx, s, func(context.Context, mailer.Message) error { return fail }, due-coolingSeconds); !errors.Is(err, fail) {
+		if _, err := DeliverPrivacyNotice(ctx, s, func(context.Context, mailer.Message) error { return fail }, due-coolingSeconds); !errors.Is(err, fail) {
 			t.Fatal(err)
 		}
 		if got, err := ClosureDeadline(ctx, s, key); err != nil || got != due {
@@ -168,7 +168,10 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 
 		sent := 0
 		var jobs PrivacyJobs
-		if err := jobs.Run(ctx, s, func(_ context.Context, m mailer.Message) error {
+		if err := jobs.Run(ctx, s, futureNow); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DeliverPrivacyNotice(ctx, s, func(_ context.Context, m mailer.Message) error {
 			if m.To == "mail@example.org" {
 				sent++
 			}
@@ -180,7 +183,7 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 		if err != nil || got2.Status != string(StatusClosing) {
 			t.Fatalf("第一轮应达到批次上限: status=%q err=%v", got2.Status, err)
 		}
-		if err := jobs.Run(ctx, s, nil, futureNow); err != nil {
+		if err := jobs.Run(ctx, s, futureNow); err != nil {
 			t.Fatal(err)
 		}
 		got2, err = UserByID(ctx, s, u2.ID)
@@ -193,7 +196,7 @@ func TestRunPrivacyJobs_ClockAndHeadOfLine(t *testing.T) {
 		if _, err := s.Exec(ctx, "UPDATE users SET status='closing' WHERE id=?", u1.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := jobs.Run(ctx, s, nil, futureNow); err != nil {
+		if err := jobs.Run(ctx, s, futureNow); err != nil {
 			t.Fatal(err)
 		}
 		got1, err := UserByID(ctx, s, u1.ID)
@@ -242,6 +245,42 @@ func TestCleanupExpired_BudgetsAndUnlinkCap(t *testing.T) {
 		}
 		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM unlink_notices").Scan(&notices); err != nil || notices != 0 {
 			t.Fatalf("超限解绑通知应被清理，实际 %d err=%v", notices, err)
+		}
+	})
+}
+
+// 上轮进程异常退出留下的导出记录分批核对，不覆盖刚完成的交付或仍有时间写回的记录。
+func TestPrivacyJobAuditBatch(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx, s := t.Context(), newTestStore(t, d)
+		const now int64 = 1000
+		if err := s.WithTx(ctx, func(tx *storage.Store) error {
+			for i := range 131 {
+				created, outcome := now-121, "generated"
+				switch i {
+				case 129:
+					created = now - 120
+				case 130:
+					outcome = "delivered"
+				}
+				id := digestKey(fmt.Sprint(i))
+				if _, err := tx.Exec(ctx, "INSERT INTO privacy_events VALUES(?,1,'personal_export',?,?)", id[:], outcome, created); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var jobs PrivacyJobs
+		for _, want := range []int{128, 129, 129} {
+			if err := jobs.Run(ctx, s, now); err != nil {
+				t.Fatal(err)
+			}
+			var unknown, delivered int
+			if err := s.QueryRow(ctx, "SELECT COUNT(CASE WHEN outcome='unknown' THEN 1 END),COUNT(CASE WHEN outcome='delivered' THEN 1 END) FROM privacy_events").Scan(&unknown, &delivered); err != nil || unknown != want || delivered != 1 {
+				t.Fatal(unknown, delivered, err)
+			}
 		}
 	})
 }

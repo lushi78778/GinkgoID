@@ -42,6 +42,11 @@ func CleanupExpired(ctx context.Context, st *storage.Store, now int64, limit int
 
 // 单列主键适用于过期挑战和重试耗尽的解绑通知。重查原条件保护刚续期的记录。
 func cleanupByKey(ctx context.Context, st *storage.Store, table, key, condition, order string, threshold int64, limit int) (int64, error) {
+	return updateByKey(ctx, st, "DELETE FROM "+table, table, key, condition, order, threshold, limit)
+}
+
+// 先选有限个主键，再带原条件执行单条更新或删除。SQL 片段仅来自包内固定清单。
+func updateByKey(ctx context.Context, st *storage.Store, mutation, table, key, condition, order string, threshold int64, limit int) (int64, error) {
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT ?", key, table, condition, order)
 	rows, err := st.Query(ctx, q, threshold, limit)
 	if err != nil {
@@ -66,7 +71,7 @@ func cleanupByKey(ctx context.Context, st *storage.Store, table, key, condition,
 		return 0, nil
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
-	res, err := st.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s AND %s IN (%s)", table, condition, key, placeholders), args...)
+	res, err := st.Exec(ctx, fmt.Sprintf("%s WHERE %s AND %s IN (%s)", mutation, condition, key, placeholders), args...)
 	if err != nil {
 		return 0, err
 	}

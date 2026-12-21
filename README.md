@@ -822,6 +822,10 @@ OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认�
 
 [过期清理](src/internal/identity/cleanup.go)从读池按到期时间选取每张表的候选主键，关闭游标后再执行有界条件删除。后台每轮每表最多选 128 行，函数上限 256 行。到期时间相同的记录无需规定先后顺序。安全预算按 `(bucket, key_digest, window_start)` 整组匹配，每批一次删除，并再次核对 `window_end`。不同表独立提交，本轮中断后下轮继续清理。清理延迟不改变凭据或预算的过期判定。
 
+启用后台任务后，每轮先处理最多 8 条到期注销申请，再将超过 120 秒仍未写回交付结果的导出审计标为 `unknown`，最多 128 条。更新时重查原状态，保留已确认的交付结果。完成过期清理后，`cleanup-mail` 模式再处理注销、账号安全和解绑三个通知队列。每轮三类各取最多一条，轮换起始队列，减少 SMTP 慢响应对末尾队列的影响。任务共享 15 秒上下文，调度间隔 30 秒，单实例串行运行。
+
+通知发送前先记录下次可领取时间，失败后从 60 秒开始退避，最长一小时。注销与账号安全通知有过期时间，解绑通知最多尝试 24 次。SMTP 接收后进程若在删除队列记录前退出，收件人可能收到重复提醒。请结合通知错误计数与队列积压排查，勿在日志记录收件地址或邮件正文。
+
 ### 9.8 迁移文件与启动结构检查
 
 当前新架构的 SQL 位于 [SQLite](src/migrations/sqlite) 与 [MySQL](src/migrations/mysql)，均从 `0001` 至 `0016`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
@@ -998,7 +1002,10 @@ OP 校验的发行方与原始 Host 必须一致。反代负责终止 TLS、覆�
 | `ginkgoid_wal_bytes` | SQLite WAL 大小 |
 | `ginkgoid_write_probe_errors_total` | 写探针失败或超时 |
 | `ginkgoid_cleanup_errors_total`、`ginkgoid_notification_errors_total` | 清理和通知错误 |
-| `ginkgoid_privacy_outbox_due` | 待处理隐私通知（查询成功时暴露） |
+| `ginkgoid_cleanup_rows_total` | 本进程已确认删除的过期或重试耗尽记录数，包含中途失败前已提交的批次。 |
+| `ginkgoid_cleanup_last_success_timestamp_seconds` | 最近一次成功完成过期清理的轮次开始时间（Unix 秒）。关闭任务或尚未成功时为 0。 |
+| `ginkgoid_privacy_job_errors_total` | 注销处置或导出审计核对返回错误的轮次。 |
+| `ginkgoid_privacy_outbox_due` | 已到投递时间、尚未过期且仍有关联邮箱的隐私通知数，查询成功时暴露。 |
 
 内存计数随服务重启重新计算，若需要形成长期历史，由实际部署使用监控采集与留存系统。
 

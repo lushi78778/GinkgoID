@@ -14,14 +14,15 @@ import (
 const maxRequests = 64
 
 type coreStats struct {
-	draining                       atomic.Bool
-	active, rejected, requests     atomic.Int64
-	limited, failures, writeErrors atomic.Int64
-	cleanupFailures, mailFailures  atomic.Int64
-	mu                             sync.Mutex
-	checked                        time.Time
-	bad                            int
-	ready                          bool
+	draining                              atomic.Bool
+	active, rejected, requests            atomic.Int64
+	limited, failures, writeErrors        atomic.Int64
+	cleanupFailures, mailFailures         atomic.Int64
+	cleaned, lastCleanup, privacyFailures atomic.Int64
+	mu                                    sync.Mutex
+	checked                               time.Time
+	bad                                   int
+	ready                                 bool
 }
 
 // 探测结果短时复用。实例锁丢失立即拒绝，写拥塞连续两次才摘流，存活探针不访问数据库。
@@ -119,10 +120,12 @@ ginkgoid_write_probe_errors_total %d
 ginkgoid_cleanup_errors_total %d
 ginkgoid_notification_errors_total %d
 `, m.requests.Load(), m.active.Load(), m.rejected.Load(), m.limited.Load(), m.failures.Load(), db.InUse, db.WaitCount, db.WaitDuration.Seconds(), wal, m.writeErrors.Load(), m.cleanupFailures.Load(), m.mailFailures.Load())
+		fmt.Fprintf(w, "ginkgoid_cleanup_rows_total %d\nginkgoid_cleanup_last_success_timestamp_seconds %d\nginkgoid_privacy_job_errors_total %d\n", m.cleaned.Load(), m.lastCleanup.Load(), m.privacyFailures.Load())
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		defer cancel()
 		var due int64
-		if err := rt.QueryRow(ctx, "SELECT COUNT(*) FROM privacy_outbox WHERE available_at<=?", time.Now().Unix()).Scan(&due); err == nil {
+		now := time.Now().Unix()
+		if err := rt.QueryRow(ctx, "SELECT COUNT(*) FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE o.available_at<=? AND o.expires_at>?", now, now).Scan(&due); err == nil {
 			fmt.Fprintf(w, "ginkgoid_privacy_outbox_due %d\n", due)
 		}
 	})

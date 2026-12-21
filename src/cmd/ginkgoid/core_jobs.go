@@ -10,13 +10,15 @@ import (
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/mailer"
+	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
 // 默认只读。只有显式开启通知才读取邮件凭据，避免迁移、诊断和纯探针依赖 SMTP。
 type coreJobs struct {
-	enabled bool
-	send    identity.SendMail
-	privacy identity.PrivacyJobs
+	enabled   bool
+	send      identity.SendMail
+	privacy   identity.PrivacyJobs
+	nextQueue int
 }
 
 func loadCoreJobs(lookup func(string) (string, bool)) (coreJobs, error) {
@@ -57,27 +59,50 @@ func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) erro
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	if err := j.privacy.Run(ctx, rt.Store, j.send, now); err != nil {
-		slog.Warn("注销处置或通知投递失败，下一轮重试")
+	if err := j.privacy.Run(ctx, rt.Store, now); err != nil {
+		rt.stats.privacyFailures.Add(1)
+		slog.Warn("注销处置或导出审计核对失败，下一轮重试")
 	}
-	if _, err := identity.CleanupExpired(ctx, rt.Store, now, 128); err != nil {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := checkJobLock(parent, rt); err != nil {
+		return err
+	}
+	deleted, err := identity.CleanupExpired(ctx, rt.Store, now, 128)
+	rt.stats.cleaned.Add(deleted)
+	if err != nil {
 		rt.stats.cleanupFailures.Add(1)
 		slog.Warn("身份流程清理失败，下一轮重试")
+	} else {
+		rt.stats.lastCleanup.Store(now)
 	}
-	if j.send != nil {
+	if j.send == nil {
+		return nil
+	}
+
+	// SMTP 最长可能占用八秒。轮流选择首队列，避免两个慢投递耗尽整轮时间后长期饿死末队列。
+	queues := [...]struct {
+		name    string
+		deliver func(context.Context, *storage.Store, identity.SendMail, int64) (bool, error)
+	}{
+		{"privacy", identity.DeliverPrivacyNotice},
+		{"security", identity.DeliverSecurityNotice},
+		{"unlink", identity.DeliverUnlinkNotice},
+	}
+	start := j.nextQueue
+	j.nextQueue = (start + 1) % len(queues)
+	for i := range queues {
+		if ctx.Err() != nil {
+			break
+		}
 		if err := checkJobLock(parent, rt); err != nil {
 			return err
 		}
-		if _, err := identity.DeliverSecurityNotice(ctx, rt.Store, j.send, now); err != nil {
+		q := queues[(start+i)%len(queues)]
+		if _, err := q.deliver(ctx, rt.Store, j.send, now); err != nil {
 			rt.stats.mailFailures.Add(1)
-			slog.Warn("账号安全通知投递失败，按队列退避重试")
-		}
-		if err := checkJobLock(parent, rt); err != nil {
-			return err
-		}
-		if _, err := identity.DeliverUnlinkNotice(ctx, rt.Store, j.send, now); err != nil {
-			rt.stats.mailFailures.Add(1)
-			slog.Warn("解绑通知投递失败，按队列退避重试")
+			slog.Warn("通知投递失败，按队列退避重试", "queue", q.name)
 		}
 	}
 	return nil

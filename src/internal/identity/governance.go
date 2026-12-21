@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
@@ -167,9 +166,9 @@ type PrivacyJobs struct {
 
 // Run 每轮最多处置八个主体。到达队尾后从头复查，持续失败的申请不会占满后续轮次。
 // 游标仅在内存中保存，重启从头复查。注销和通知仍以数据库中的记录为准。
-func (j *PrivacyJobs) Run(ctx context.Context, s *storage.Store, send SendMail, now int64) error {
-	if _, err := s.Exec(ctx, "UPDATE privacy_events SET outcome='unknown' WHERE outcome='generated' AND created_at<?", now-120); err != nil {
-		return err
+func (j *PrivacyJobs) Run(ctx context.Context, s *storage.Store, now int64) error {
+	if s.InTx() {
+		return ErrInvalidInput
 	}
 	clock := func() time.Time { return time.Unix(now, 0) }
 	var closureErr error
@@ -195,33 +194,7 @@ func (j *PrivacyJobs) Run(ctx context.Context, s *storage.Store, send SendMail, 
 			closureErr = errors.Join(closureErr, err)
 		}
 	}
-	if send == nil {
-		return closureErr
-	}
-	var event []byte
-	var address, kind string
-	var n int
-	err := s.QueryRow(ctx, "SELECT event_id,address,kind,attempts FROM privacy_outbox o JOIN user_emails e ON e.user_id=o.user_id WHERE available_at<=? AND expires_at>? ORDER BY available_at,event_id LIMIT 1", now, now).Scan(&event, &address, &kind, &n)
-	if storage.IsNoRows(err) {
-		return closureErr
-	}
-	if err != nil {
-		return errors.Join(closureErr, err)
-	}
-	res, err := s.Exec(ctx, "UPDATE privacy_outbox SET attempts=attempts+1,available_at=? WHERE event_id=? AND attempts=?", now+int64(min(3600, 60<<min(n, 6))), event, n)
-	if err != nil {
-		return errors.Join(closureErr, err)
-	}
-	if err = requireOne(res.RowsAffected()); err != nil {
-		return errors.Join(closureErr, err)
-	}
-	body := "账号已进入 15 天注销冷静期。"
-	if kind == "cancelled" {
-		body = "账号注销申请已撤销。"
-	}
-	if err = send(ctx, mailer.Message{To: address, Subject: "GinkgoID 账号安全提醒", Body: body + "如非本人操作请联系管理员。"}); err != nil {
-		return errors.Join(closureErr, err)
-	}
-	_, err = s.Exec(ctx, "DELETE FROM privacy_outbox WHERE event_id=? AND attempts=?", event, n+1)
+	// 导出进程中断后只标记交付结果未知，不能覆盖已经写回的最终结果。
+	_, err := updateByKey(ctx, s, "UPDATE privacy_events SET outcome='unknown'", "privacy_events", "event_id", "outcome='generated' AND created_at<?", "created_at", now-120, 128)
 	return errors.Join(closureErr, err)
 }
