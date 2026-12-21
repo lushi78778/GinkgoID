@@ -49,6 +49,43 @@ func checkJobLock(parent context.Context, rt *coreRuntime) error {
 	return rt.lock.Check(ctx)
 }
 
+// 有积压才追赶。仍用同一截止时间，每批重新核对实例锁，限制写入突发。
+// 首批沿用整轮超时，额外批次只在清理开始三秒内启动，为后续通知留出时间。
+func runCleanup(ctx context.Context, rt *coreRuntime, now int64) error {
+	start := time.Now()
+	m := &rt.stats
+	defer func() { m.cleanupNS.Add(time.Since(start).Nanoseconds()) }()
+	for pass := range 4 {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if pass > 0 && time.Since(start) >= 3*time.Second {
+			break
+		}
+		if err := checkJobLock(ctx, rt); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		result, err := identity.CleanupExpired(ctx, rt.Store, now, 128)
+		m.cleaned.Add(result.Rows)
+		m.cleanupPasses.Add(1)
+		if err != nil {
+			m.cleanupFailures.Add(1)
+			slog.Warn("身份流程清理失败，下一轮重试")
+			return nil
+		}
+		if !result.More {
+			m.backlog.Store(0)
+			break
+		}
+		m.backlog.Store(1)
+	}
+	m.lastCleanup.Store(now)
+	return nil
+}
+
 // 单实例串行处理，每轮限制数据库工作量和邮件数。记录任务类别，不记录收件人或 SMTP 原文。
 func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) error {
 	if !j.enabled {
@@ -66,16 +103,8 @@ func (j *coreJobs) tick(parent context.Context, rt *coreRuntime, now int64) erro
 	if ctx.Err() != nil {
 		return nil
 	}
-	if err := checkJobLock(parent, rt); err != nil {
+	if err := runCleanup(ctx, rt, now); err != nil {
 		return err
-	}
-	deleted, err := identity.CleanupExpired(ctx, rt.Store, now, 128)
-	rt.stats.cleaned.Add(deleted)
-	if err != nil {
-		rt.stats.cleanupFailures.Add(1)
-		slog.Warn("身份流程清理失败，下一轮重试")
-	} else {
-		rt.stats.lastCleanup.Store(now)
 	}
 	if j.send == nil {
 		return nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -163,7 +164,7 @@ func TestJobQueueProgress(t *testing.T) {
 		defer l.Close()
 		w := httptest.NewRecorder()
 		srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-		for _, want := range []string{"ginkgoid_cleanup_rows_total 3", "ginkgoid_cleanup_last_success_timestamp_seconds 22", "ginkgoid_privacy_job_errors_total 0", "ginkgoid_notification_errors_total 3", "ginkgoid_privacy_outbox_due 1", "ginkgoid_closures_due 1"} {
+		for _, want := range []string{"ginkgoid_cleanup_passes_total 3", "ginkgoid_cleanup_backlog 0", "ginkgoid_cleanup_rows_total 3", "ginkgoid_cleanup_last_success_timestamp_seconds 22", "ginkgoid_privacy_job_errors_total 0", "ginkgoid_notification_errors_total 3", "ginkgoid_privacy_outbox_due 1", "ginkgoid_closures_due 1"} {
 			if !strings.Contains(w.Body.String(), want+"\n") {
 				t.Errorf("缺少指标 %s", want)
 			}
@@ -180,6 +181,46 @@ func TestJobQueueProgress(t *testing.T) {
 		}
 		if err := j.tick(ctx, rt, 24); err == nil || sent != 1 {
 			t.Fatal("丢锁后未停止", err, sent)
+		}
+	})
+}
+
+func TestCleanupCatchUp(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s := storagetest.Open(t, d)
+		if err := storage.Init(ctx, s, "https://id.example.org", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := s.AcquireInstanceLock(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Release()
+		rt := &coreRuntime{Store: s, lock: lock}
+		// 513 条同秒过期，另留一条有效记录，覆盖末批和探测多读的一行。
+		args := make([]any, 0, 1028)
+		for i := range 514 {
+			key := make([]byte, 32)
+			binary.BigEndian.PutUint64(key, uint64(i))
+			args = append(args, key, 1+i/513)
+		}
+		q := "INSERT INTO security_budgets(bucket,key_digest,window_start,window_end,count) VALUES " + strings.TrimSuffix(strings.Repeat("('burst',?,0,?,1),", 514), ",")
+		if _, err := s.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+		j := coreJobs{enabled: true}
+		for i := range 2 {
+			if err := j.tick(ctx, rt, 1); err != nil {
+				t.Fatal(err)
+			}
+			if rt.stats.cleaned.Load() != int64(512+i) || rt.stats.cleanupPasses.Load() != int64(4+i) || rt.stats.backlog.Load() != int64(1-i) || rt.stats.cleanupNS.Load() <= 0 {
+				t.Fatal("清理分批或积压状态错误", rt.stats.cleaned.Load(), rt.stats.cleanupPasses.Load(), rt.stats.backlog.Load())
+			}
+		}
+		var left int
+		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM security_budgets WHERE window_end=2").Scan(&left); err != nil || left != 1 {
+			t.Fatal(left, err)
 		}
 	})
 }

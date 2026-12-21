@@ -47,20 +47,20 @@ func TestCleanupBatchCost(t *testing.T) {
 			t.Error("清理预算时扫描了整张预算表")
 		}
 		start := time.Now()
-		for range 16 {
-			if n, err := CleanupExpired(ctx, s, now, 128); err != nil || n != 128 {
-				t.Fatalf("删除 %d: %v", n, err)
+		for i := range 16 {
+			if n, err := CleanupExpired(ctx, s, now, 128); err != nil || n.Rows != 128 || n.More != (i < 15) {
+				t.Fatalf("删除 %+v: %v", n, err)
 			}
 		}
 		t.Logf("测量 16 批各 128 个预算共耗时 %s", time.Since(start))
-		if n, err := CleanupExpired(ctx, s, now, 128); err != nil || n != 0 {
+		if n, err := CleanupExpired(ctx, s, now, 128); err != nil || n.Rows != 0 {
 			t.Fatal("未过期窗口被删除", n, err)
 		}
 		var n int64
 		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM security_budgets WHERE window_end>?", now).Scan(&n); err != nil || n != 2048 {
 			t.Fatal("未过期窗口数量错误", n, err)
 		}
-		if n, err := CleanupExpired(ctx, s, now+1, 256); err != nil || n != 256 {
+		if n, err := CleanupExpired(ctx, s, now+1, 256); err != nil || n.Rows != 256 {
 			t.Fatal("最大批次未按上限清理", n, err)
 		}
 		for _, limit := range []int{0, 257} {
@@ -100,11 +100,11 @@ func TestCleanupBudgetKeySet(t *testing.T) {
 			limit int
 			want  int64
 		}{{1, 1}, {256, 2}, {256, 0}} {
-			if n, err := CleanupExpired(ctx, s, now, tc.limit); err != nil || n != tc.want {
+			if n, err := CleanupExpired(ctx, s, now, tc.limit); err != nil || n.Rows != tc.want || n.More != (tc.limit == 1) {
 				t.Fatal("清理批量或边界错误", n, err)
 			}
 		}
-		if n, err := CleanupExpired(ctx, s, now+1, 256); err != nil || n != 1 {
+		if n, err := CleanupExpired(ctx, s, now+1, 256); err != nil || n.Rows != 1 {
 			t.Fatal("续期后的窗口应在新截止时间清理", n, err)
 		}
 	})

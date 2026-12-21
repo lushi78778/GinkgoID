@@ -160,13 +160,13 @@ func TestExternalSignup(t *testing.T) {
 		if err := st.QueryRow(ctx, `SELECT COUNT(*) FROM signup_agreements a JOIN external_links l ON a.user_id=l.user_id WHERE l.upstream_id=88 AND a.terms_version='terms-v1' AND a.privacy_version='privacy-v1'`).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("登记证据 %d %v", n, err)
 		}
-		if n, err := CleanupExpired(ctx, st, now+599, 1); err != nil || n != 0 {
+		if n, err := CleanupExpired(ctx, st, now+599, 1); err != nil || n.Rows != 0 {
 			t.Fatal(n, err)
 		}
-		if n, err := CleanupExpired(ctx, st, now+600, 1); err != nil || n != 3 {
+		if n, err := CleanupExpired(ctx, st, now+600, 1); err != nil || n.Rows != 3 {
 			t.Fatal(n, err)
 		}
-		if n, err := CleanupExpired(ctx, st, now+600, 256); err != nil || n != 4 {
+		if n, err := CleanupExpired(ctx, st, now+600, 256); err != nil || n.Rows != 4 {
 			t.Fatal(n, err)
 		}
 	})

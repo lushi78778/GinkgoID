@@ -19,6 +19,7 @@ type coreStats struct {
 	draining                              atomic.Bool
 	active, rejected, requests            atomic.Int64
 	limited, failures, writeErrors        atomic.Int64
+	cleanupNS, cleanupPasses, backlog     atomic.Int64
 	cleanupFailures, mailFailures         atomic.Int64
 	cleaned, lastCleanup, privacyFailures atomic.Int64
 	mu                                    sync.Mutex
@@ -133,6 +134,7 @@ ginkgoid_write_probe_errors_total %d
 ginkgoid_cleanup_errors_total %d
 ginkgoid_notification_errors_total %d
 `, m.requests.Load(), m.active.Load(), m.rejected.Load(), m.limited.Load(), m.failures.Load(), db.InUse, db.WaitCount, db.WaitDuration.Seconds(), wal, m.writeErrors.Load(), m.cleanupFailures.Load(), m.mailFailures.Load())
+		fmt.Fprintf(w, "ginkgoid_cleanup_passes_total %d\nginkgoid_cleanup_seconds_total %.6f\nginkgoid_cleanup_backlog %d\n", m.cleanupPasses.Load(), float64(m.cleanupNS.Load())/1e9, m.backlog.Load())
 		fmt.Fprintf(w, "ginkgoid_cleanup_rows_total %d\nginkgoid_cleanup_last_success_timestamp_seconds %d\nginkgoid_privacy_job_errors_total %d\n", m.cleaned.Load(), m.lastCleanup.Load(), m.privacyFailures.Load())
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		defer cancel()
