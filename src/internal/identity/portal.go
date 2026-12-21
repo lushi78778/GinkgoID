@@ -95,6 +95,25 @@ func (o Operator) Apps(ctx context.Context, s *storage.Store, admin bool) ([]App
 
 type TXTLookup func(context.Context, string) ([]string, error)
 
+// checkApplicationQuota 在管理写事务内核对个人门户的待办和有效记录配额。
+// 历史申请及站点自有应用不占个人额度；退回或撤回的申请重新进入待办时须再次核对。
+func checkApplicationQuota(ctx context.Context, tx *storage.Store, owner int64) error {
+	var pending, active int
+	err := tx.QueryRow(ctx, `SELECT COUNT(CASE WHEN p.stage IN ('draft','dns','review') THEN 1 END), COUNT(*)
+ FROM portal_apps p WHERE p.owner_id=? AND p.stage NOT IN ('deleted','rejected','returned','withdrawn')
+ AND NOT EXISTS (SELECT 1 FROM site_owned_apps a WHERE a.app_id=p.app_id)`, owner).Scan(&pending, &active)
+	if err != nil {
+		return err
+	}
+	if pending >= 10 {
+		return FieldError("待处理应用数量已达上限")
+	}
+	if active >= 50 {
+		return FieldError("有效应用及待处理申请数量已达上限")
+	}
+	return nil
+}
+
 // Apply 申请与审核只能按当前修订推进。DNS 查询不占用数据库连接或写锁。
 func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, op string, lookup TXTLookup) (string, error) {
 	review := op == "approve" || op == "return" || op == "reject"
@@ -134,18 +153,8 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 			if err := reserveBudget(ctx, tx, "portal-new", digestKey(strconv.FormatInt(p.id, 10)), 10, 600, now); err != nil {
 				return err
 			}
-			var pending, totalApps int
-			if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=? AND stage IN ('draft','dns','review')", p.id).Scan(&pending); err != nil {
+			if err := checkApplicationQuota(ctx, tx, p.id); err != nil {
 				return err
-			}
-			if pending >= 10 {
-				return FieldError("待处理应用数量已达上限")
-			}
-			if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=?", p.id).Scan(&totalApps); err != nil {
-				return err
-			}
-			if totalApps >= 50 {
-				return FieldError("应用申请记录总数已达上限")
 			}
 			var raw [16]byte
 			if _, err := rand.Read(raw[:]); err != nil {
@@ -175,12 +184,8 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 				return ErrInvalidState
 			}
 			if a.Stage == "returned" || a.Stage == "withdrawn" {
-				var pending int
-				if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM portal_apps WHERE owner_id=? AND stage IN ('draft','dns','review')", p.id).Scan(&pending); err != nil {
+				if err := checkApplicationQuota(ctx, tx, p.id); err != nil {
 					return err
-				}
-				if pending >= 10 {
-					return FieldError("待处理应用数量已达上限")
 				}
 			}
 			if op == "save" {

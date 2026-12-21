@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -136,6 +137,112 @@ func TestPortalManagement(t *testing.T) {
 		}
 		if _, err := SessionUser(ctx, s, shared.Token, shared.Browser, now); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal("旧凭据复活")
+		}
+	})
+}
+
+// 历史记录不占用配额，但重新送审与并发创建必须共享同一业务上限。
+func TestPortalApplicationQuota(t *testing.T) {
+	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
+		ctx := t.Context()
+		s, h, now := newTestStore(t, d), testHasher(t), time.Now().Unix()
+		root, _ := bootstrapPasswordAdmin(t, s, h, "owner", "owner@example.org", now)
+		dev := registerUser(t, s, h, "developer", "dev@example.org", "src", now)
+		owner := loginOperator(t, s, h, dev, "user-password-123")
+		admin := loginOperator(t, s, h, root, "admin-password-123")
+		draft := Application{Title: "配额测试", Domain: "app.example.org", Privacy: "https://app.example.org/privacy", Redirect: "https://app.example.org/cb", Logout: "https://app.example.org/logout"}
+		id, err := owner.Apply(ctx, s, draft, "save", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		get := func(id string) Application {
+			t.Helper()
+			a, err := loadApp(ctx, s, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a
+		}
+		if _, err := owner.Apply(ctx, s, get(id), "submit", nil); err != nil {
+			t.Fatal(err)
+		}
+		pending := get(id)
+		if _, err := owner.Apply(ctx, s, pending, "verify", func(_ context.Context, _ string) ([]string, error) {
+			return []string{"ginkgoid=" + pending.Proof}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.Apply(ctx, s, get(id), "approve", nil); err != nil {
+			t.Fatal(err)
+		}
+
+		// 模拟历史记录及已有应用，不用真实发起数十次 DNS 请求来制造配额边界。
+		seed := func(stage string, count int) {
+			t.Helper()
+			for i := range count {
+				_, err := s.Exec(ctx, `INSERT INTO portal_apps(app_id,owner_id,revision,title,domain,privacy_uri,redirect_uri,logout_uri,offline,introspect,stage,proof,deadline,reason)
+ VALUES(?,?,1,?,?,?,?,?,0,0,?,'',0,'')`, fmt.Sprintf("%s-%d", stage, i), dev.ID, draft.Title, draft.Domain, draft.Privacy, draft.Redirect, draft.Logout, stage)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		seed("active", 48)
+		seed("deleted", 55)
+		seed("rejected", 1)
+		seed("returned", 1)
+		seed("withdrawn", 1)
+		// 站点自有应用可由已交接角色的历史登记人持有，仍属于管理域。
+		seed("dns", 1)
+		if _, err := s.Exec(ctx, "INSERT INTO site_owned_apps(app_id) VALUES('dns-0')"); err != nil {
+			t.Fatal(err)
+		}
+		quota := FieldError("有效应用及待处理申请数量已达上限")
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := owner.Apply(ctx, s, draft, "save", nil); done <- err }()
+		}
+		x, y := <-done, <-done
+		if x != nil {
+			x, y = y, x
+		}
+		if x != nil || !errors.Is(y, quota) {
+			t.Fatal("并发申请越过额度", x, y)
+		}
+		for _, stage := range []string{"returned", "withdrawn"} {
+			if _, err := owner.Apply(ctx, s, get(stage+"-0"), "submit", nil); !errors.Is(err, quota) {
+				t.Fatal("重提越过额度", stage, err)
+			}
+		}
+
+		// 走真实删除入口，保留原应用与审计，并允许一条历史申请重新送审。
+		if _, err := owner.ManageClient(ctx, s, get(id), "delete", false); err != nil {
+			t.Fatal(err)
+		}
+		if get(id).Stage != "deleted" {
+			t.Fatal("删除后历史记录丢失")
+		}
+		var audit int
+		if err := s.QueryRow(ctx, "SELECT COUNT(*) FROM management_events WHERE target=? AND operation='delete'", id).Scan(&audit); err != nil || audit != 1 {
+			t.Fatal(audit, err)
+		}
+		if _, err := owner.Apply(ctx, s, get("returned-0"), "submit", nil); err != nil {
+			t.Fatal("删除后未释放额度", err)
+		}
+		if _, err := owner.Apply(ctx, s, draft, "save", nil); !errors.Is(err, quota) {
+			t.Fatal("重提后额度未占用", err)
+		}
+
+		// 降低有效应用数量，同时填满待办，验证独立的十条上限。
+		if _, err := s.Exec(ctx, "UPDATE portal_apps SET stage='deleted' WHERE owner_id=? AND stage='active'", dev.ID); err != nil {
+			t.Fatal(err)
+		}
+		seed("draft", 8)
+		if _, err := owner.Apply(ctx, s, draft, "save", nil); !errors.Is(err, FieldError("待处理应用数量已达上限")) {
+			t.Fatal(err)
+		}
+		if _, err := owner.Apply(ctx, s, get("withdrawn-0"), "submit", nil); !errors.Is(err, FieldError("待处理应用数量已达上限")) {
+			t.Fatal(err)
 		}
 	})
 }
