@@ -42,6 +42,9 @@ make check
 业务变更沿 `authweb`、`identity`、`provider`、`storage` 入口实现。完整架构见 [README 工程架构](README.md#architecture)。
 
 - HTTP 层明确验证请求来源和参数，以业务服务的结果生成响应。不要在 `authweb` 中直接执行 SQL 或开启事务。新增机器端点时核对协议开关、入口分桶、429 响应、实例锁与 Cookie 隔离。认证、角色、账号策略、客户端归属和修订的最终判断放在领域业务中。
+- 读管理列表时，在同一只读事务里核验操作者并获取数据。发起写操作时重新核验。OIDC 通过 `identity.Operator.Session` 获取正式会话，重新登录策略与令牌声明放在 `provider`。
+- 验证邮件由 `identity` 生成、提交挑战并在事务外投递。HTTP 层只在成功后更新挑战 Cookie，不接触生成的验证码或邮箱占用标记。
+- 生产代码（含命令入口）不引入 `storage/mysqltest` 或 `storage/storagetest`。架构测试检查包依赖，也检查 HTTP 层的 SQL、事务和锁方法引用。修改边界时同步核对 `test/architecture` 的正反例。
 - 优先复用现有领域方法、类型、事务和校验功能。仅在真实共用契约出现时引入抽象；依赖要说明用途、许可与维护成本。
 - 新增包、导出符号和依赖应具备明确的调用者。避免全局可变状态、隐式配置与重复业务实现。
 

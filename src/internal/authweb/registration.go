@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
-	"github.com/lushi78778/GinkgoID/src/internal/mailer"
-	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
 // 本地和上游注册只从已经校验过的表单取值，协议版本始终由服务端指定。
@@ -28,19 +26,13 @@ func (a *handler) register(w http.ResponseWriter, r *http.Request, p *page, brow
 	p.Email = strings.TrimSpace(f("email"))
 	key := a.mac("signup", browser, a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion)
 	if path == "/register/send" {
-		addr, _, err := model.NormalizeEmail(p.Email)
-		if err != nil {
-			return identity.ErrInvalidInput
-		}
-		req, err := identity.RequestRegistrationEmail(ctx, a.st, nil, key, identity.DefaultBudgetLimits(), addr, source, now)
+		handle, err := a.send.Registration(ctx, a.st, key, p.Email, source, now)
 		if err != nil {
 			return err
 		}
-		body := "GinkgoID 注册验证码为 " + req.Code + "，有效期 10 分钟。请勿转发。"
-		if req.Placeholder {
-			body = "该邮箱已关联现有账号，不能重复注册。"
-		}
-		return a.deliverChallenge(w, r, p, mailer.Message{To: addr, Subject: "GinkgoID 注册验证", Body: body}, signupCookie, req.Challenge, "confirm")
+		put(w, signupCookie, handle, int(identity.EmailChallengeTTL))
+		p.Screen = "confirm"
+		return nil
 	}
 	p.Screen = "confirm"
 	_, err := identity.ConfirmWebRegistration(ctx, a.st, a.h, key, read(r, signupCookie), a.cfg.TermsVersion, a.cfg.PrivacyPolicyVersion, signupInput(r, p.Email), currentUnix)
@@ -63,19 +55,13 @@ func (a *handler) forgot(w http.ResponseWriter, r *http.Request, p *page, browse
 	p.Email = strings.TrimSpace(f("email"))
 	key := a.mac("password-reset", browser)
 	if path == "/forgot/send" {
-		addr, _, err := model.NormalizeEmail(p.Email)
-		if err != nil {
-			return identity.ErrInvalidInput
-		}
-		req, err := identity.RequestPasswordReset(ctx, a.st, key, identity.DefaultBudgetLimits(), addr, source, now)
+		handle, err := a.send.PasswordReset(ctx, a.st, key, p.Email, source, now)
 		if err != nil {
 			return err
 		}
-		body := "GinkgoID 密码重置验证码为 " + req.Code + "，有效期 10 分钟。如非本人操作请忽略。"
-		if req.Placeholder {
-			body = "该邮箱未关联可自助重置密码的账号。如非本人操作请忽略。"
-		}
-		return a.deliverChallenge(w, r, p, mailer.Message{To: addr, Subject: "GinkgoID 密码重置验证", Body: body}, resetCookie, req.Challenge, "forgot-confirm")
+		put(w, resetCookie, handle, int(identity.EmailChallengeTTL))
+		p.Screen = "forgot-confirm"
+		return nil
 	}
 	p.Screen = "forgot-confirm"
 	if f("password") != f("repeat") {
@@ -87,15 +73,5 @@ func (a *handler) forgot(w http.ResponseWriter, r *http.Request, p *page, browse
 	p.Screen = ""
 	put(w, resetCookie, "", -1)
 	redirect(w, r, "/login")
-	return nil
-}
-
-// 注册和找回密码共用发送顺序，邮件投递失败时不可覆盖浏览器仍持有的挑战。
-func (a *handler) deliverChallenge(w http.ResponseWriter, r *http.Request, p *page, msg mailer.Message, cookie, challenge, screen string) error {
-	if err := a.send(r.Context(), msg); err != nil {
-		return err
-	}
-	put(w, cookie, challenge, int(identity.EmailChallengeTTL))
-	p.Screen = screen
 	return nil
 }

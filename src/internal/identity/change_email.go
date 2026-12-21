@@ -49,19 +49,19 @@ func (c EmailChange) key(binding []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// Request 校验近期正式会话后扣减账号预算，避免更换地址绕过限制。
-func (c EmailChange) Request(ctx context.Context, s *storage.Store, address, source string) (RegistrationEmail, error) {
+// request 校验近期正式会话后扣减账号预算，避免更换地址绕过限制。
+func (c EmailChange) request(ctx context.Context, s *storage.Store, address, source string) (emailChallenge, error) {
 	now := time.Now().Unix()
 	p, binding, err := c.check(ctx, s, now)
 	if err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
 	if err = s.WithTx(ctx, func(tx *storage.Store) error {
 		return reserveBudget(ctx, tx, "email-change", digestKey(strconv.FormatInt(p.id, 10)), 5, 600, now)
 	}); err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
-	return RequestRegistrationEmail(ctx, s, nil, c.key(binding), DefaultBudgetLimits(), address, source, now)
+	return requestRegistrationEmail(ctx, s, c.key(binding), DefaultBudgetLimits(), address, source, now)
 }
 
 // ConfirmAndRenew 更换邮箱并使其他设备会话失效，同时为当前浏览器续签新会话。

@@ -18,8 +18,8 @@ func TestLayerImports(t *testing.T) {
 	// 每行列出该包允许直接依赖的内部包。装配入口负责连接所有层。
 	allowed := map[string][]string{
 		"provider":   {"identity", "storage", "model", "oidc"},
-		"authweb":    {"provider", "oidc", "config", "identity", "storage", "mailer", "web", "model", "docs", "version", "view"},
-		"storage":    {"config", "model", "migrations"},
+		"authweb":    {"provider", "oidc", "config", "identity", "storage", "web", "model", "docs", "version", "view"},
+		"storage":    {"config", "migrations"},
 		"identity":   {"mailer", "model", "storage", "upstream"},
 		"upstream":   {"model"},
 		"migrations": {},
@@ -39,12 +39,10 @@ func TestLayerImports(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		layer, _, _ := strings.Cut(strings.TrimPrefix(filepath.ToSlash(rel), "internal/"), "/")
-		if layer == "cmd" {
-			return nil
-		}
+		source := strings.TrimPrefix(filepath.ToSlash(rel), "internal/")
+		layer, _, _ := strings.Cut(source, "/")
 		deps, ok := allowed[layer]
-		if !ok {
+		if !ok && layer != "cmd" {
 			t.Errorf("请为新包 %s 声明依赖边界", layer)
 			return nil
 		}
@@ -58,7 +56,9 @@ func TestLayerImports(t *testing.T) {
 			return err
 		}
 		if layer == "authweb" {
-			checkWebCalls(t, files, file)
+			for _, sel := range webStorageAccess(file) {
+				t.Errorf("%s：HTTP 层不应直接访问 %s，请使用领域入口", files.Position(sel.Pos()), sel.Sel.Name)
+			}
 		}
 		for _, spec := range file.Imports {
 			name, err := strconv.Unquote(spec.Path.Value)
@@ -79,7 +79,10 @@ func TestLayerImports(t *testing.T) {
 			target = strings.TrimPrefix(target, "src/")
 			target = strings.TrimPrefix(target, "internal/")
 			other, _, _ := strings.Cut(target, "/")
-			if other != layer && !slices.Contains(deps, other) {
+			if storageTestPath(target) && !storageTestPath(source) {
+				t.Errorf("%s 不应依赖测试辅助包 %s", path, name)
+			}
+			if layer != "cmd" && other != layer && !slices.Contains(deps, other) {
 				t.Errorf("%s 不应依赖 %s", path, name)
 			}
 		}
@@ -90,23 +93,59 @@ func TestLayerImports(t *testing.T) {
 	}
 }
 
-// checkWebCalls 补充 import 无法发现的直接数据库操作。检查调用形式，不扫描
-// 字符串和注释。URL.Query() 不带参数，不能把正常的协议参数解析当成数据库查询。
-func checkWebCalls(t *testing.T, files *token.FileSet, file *ast.File) {
-	t.Helper()
+// 双库测试辅助包可相互引用，业务包和命令入口都不能引入它们。
+func storageTestPath(path string) bool {
+	dir, _, _ := strings.Cut(strings.TrimPrefix(path, "storage/"), "/")
+	return strings.HasPrefix(path, "storage/") && (dir == "mysqltest" || dir == "storagetest")
+}
+
+// webStorageAccess 检查选择器本身，覆盖直接调用、方法值和方法表达式。
+// URL.Query() 是合法的请求解析。只排除直接无参调用，不能放行转交的数据库方法。
+func webStorageAccess(file *ast.File) []*ast.SelectorExpr {
+	var forbidden []*ast.SelectorExpr
+	urlQueries := make(map[*ast.SelectorExpr]bool)
 	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) < 2 {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		switch sel.Sel.Name {
-		case "QueryRow", "Query", "Exec", "WithTx", "WithReadTx", "RetryTx":
-			t.Errorf("%s：HTTP 层不应直接调用 %s，请使用领域入口", files.Position(sel.Pos()), sel.Sel.Name)
+		switch v := n.(type) {
+		case *ast.CallExpr:
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Query" && len(v.Args) == 0 {
+				urlQueries[sel] = true
+			}
+		case *ast.SelectorExpr:
+			if urlQueries[v] {
+				return true
+			}
+			switch v.Sel.Name {
+			case "QueryRow", "Query", "Exec", "WithTx", "WithReadTx", "RetryTx", "LockAdministration", "LockClient", "LockGrant", "LockUser", "AcquireInstanceLock":
+				forbidden = append(forbidden, v)
+			}
 		}
 		return true
 	})
+	return forbidden
+}
+
+func TestWebStorageAccess(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "sample.go", `package sample
+        func handle() {
+            _ = r.URL.Query()
+            _ = "st.Exec(ctx, query)"
+            // st.WithReadTx(ctx, read)
+            query := st.Query
+            query(ctx, sql)
+            run(st.WithTx)
+            (*storage.Store).LockUser(st, ctx, id)
+            st.LockAdministration(ctx)
+            (st.Exec)(ctx, sql)
+            st.QueryRow(ctx, sql)
+        }`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, sel := range webStorageAccess(file) {
+		got = append(got, sel.Sel.Name)
+	}
+	if want := []string{"Query", "WithTx", "LockUser", "LockAdministration", "Exec", "QueryRow"}; !slices.Equal(got, want) {
+		t.Fatalf("数据库访问识别结果 %v，期望 %v", got, want)
+	}
 }

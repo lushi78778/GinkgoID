@@ -3,7 +3,6 @@ package identity
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"strconv"
@@ -44,56 +43,31 @@ func (t resetTarget) codeKey(browserKey []byte) []byte {
 	return m.Sum(nil)
 }
 
-// RequestPasswordReset 为已验证邮箱的活跃个人账号签发密码重置验证码。
+// requestPasswordReset 为已验证邮箱的活跃个人账号签发密码重置验证码。
 // 未注册或不可重置地址同样生成占位挑战，防止通过响应或重发行为枚举邮箱。
-func RequestPasswordReset(ctx context.Context, st *storage.Store, key []byte, limits BudgetLimits, rawAddress, source string, now int64) (RegistrationEmail, error) {
-	if len(key) < 32 || strings.TrimSpace(source) == "" {
-		return RegistrationEmail{}, ErrInvalidInput
+func requestPasswordReset(ctx context.Context, st *storage.Store, key []byte, limits BudgetLimits, rawAddress, source string, now int64) (emailChallenge, error) {
+	if len(key) < 32 {
+		return emailChallenge{}, ErrInvalidInput
 	}
-	addr, _, err := model.NormalizeEmail(rawAddress)
+	c, err := newEmailChallenge(rawAddress, source, now)
 	if err != nil {
-		return RegistrationEmail{}, ErrInvalidInput
+		return emailChallenge{}, err
 	}
-	addrKey := lowerASCII(addr)
-	challenge := NewBrowserToken()
-	challengeHash := digestKey(challenge)
-	code, err := newNumericCode(rand.Reader)
-	if err != nil {
-		return RegistrationEmail{}, err
-	}
-	expiresAt := now + EmailChallengeTTL
-
-	var placeholder bool
 	err = st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := reserveBudget(ctx, tx, "reset-source", digestKey(source), limits.SourceLimit, limits.SourceWindow, now); err != nil {
+		if err := limits.reserveMail(ctx, tx, "reset", source, c.addressKey, now); err != nil {
 			return err
 		}
-		if err := reserveBudget(ctx, tx, "reset-address", digestKey(addrKey), limits.AddressLimit, limits.AddressWindow, now); err != nil {
-			return err
-		}
-		if err := reserveBudget(ctx, tx, "reset-global", digestKey("global"), limits.GlobalLimit, limits.GlobalWindow, now); err != nil {
-			return err
-		}
-		target, err := readResetTarget(ctx, tx, addrKey)
+		target, err := readResetTarget(ctx, tx, c.addressKey)
 		if err != nil {
 			return err
 		}
-		mac := emailCodeMAC(target.codeKey(key), challengeHash, "register", addr, code)
-		placeholder = target.id == 0
-		placeholderInt := 0
-		if placeholder {
-			placeholderInt = 1
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO email_challenges
-			(challenge_hash, purpose, address, address_key, code_mac, placeholder, failed_attempts, issued_at, expires_at)
-			VALUES (?, 'register', ?, ?, ?, ?, 0, ?, ?)`,
-			challengeHash[:], addr, addrKey, mac[:], placeholderInt, now, expiresAt)
-		return err
+		c.Placeholder = target.id == 0
+		return c.save(ctx, tx, target.codeKey(key), now)
 	})
 	if err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
-	return RegistrationEmail{Challenge: challenge, Code: code, ExpiresAt: expiresAt, Placeholder: placeholder}, nil
+	return c, nil
 }
 
 // ConfirmPasswordReset 核销重置验证码后替换密码并抬高安全版本，使全部旧会话失效。

@@ -2,20 +2,18 @@ package identity
 
 // 实现注册邮箱验证与持久化安全预算。
 // 发信预算按来源、地址与全站分别计数并跨重启保留；占用与未占用地址获得同样形态的挑战与响应，
-// 占位挑战不可核销，避免通过重发差异探测邮箱是否已注册。验证码只返回给调用方发信，不得记录或返回终端用户。
+// 占位挑战不可核销，避免通过重发差异探测邮箱是否已注册。验证码仅用于生成邮件，网页只拿到挑战句柄。
 
 import (
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
-	"strings"
 
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
@@ -45,20 +43,6 @@ func DefaultBudgetLimits() BudgetLimits {
 		GlobalLimit: 500, GlobalWindow: 86400,
 	}
 }
-
-// RegistrationEmail 是请求注册验证码的结果。Code 只交给邮件发送方，不得返回给终端用户或写入日志。
-type RegistrationEmail struct {
-	Challenge   string
-	Code        string `json:"-"`
-	ExpiresAt   int64
-	Placeholder bool `json:"-"`
-}
-
-// String 防止调试日志泄露邮件验证码或账户占用状态。
-func (RegistrationEmail) String() string { return "<redacted>" }
-
-// GoString 同时保护调试格式输出。
-func (RegistrationEmail) GoString() string { return "<redacted>" }
 
 func lowerASCII(s string) string {
 	b := []byte(s)
@@ -121,11 +105,8 @@ func emailCodeMAC(key []byte, challengeHash [32]byte, purpose, address, code str
 	return out
 }
 
-func newNumericCode(r io.Reader) (string, error) {
-	if r == nil {
-		r = rand.Reader
-	}
-	n, err := rand.Int(r, big.NewInt(100_000_000))
+func newNumericCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(100_000_000))
 	if err != nil {
 		return "", fmt.Errorf("生成验证码: %w", err)
 	}
@@ -144,64 +125,28 @@ func validCodeFormat(code string) bool {
 	return true
 }
 
-// RequestRegistrationEmail 在预算内创建注册邮箱挑战并返回发信所需的验证码。
-// 地址已被占用时同样创建挑战并返回结果，只是 placeholder=1，调用方应改发安全提醒且该挑战永远不可核销。
-// 验证码与挑战记录在同一事务提交；实际发信由调用方在事务外完成。
-func RequestRegistrationEmail(ctx context.Context, st *storage.Store, r io.Reader, codeKey []byte, limits BudgetLimits, rawEmail, sourceKey string, now int64) (RegistrationEmail, error) {
+// requestRegistrationEmail 给已占用地址签发不可核销的占位挑战，浏览器拿到相同形态的句柄。
+func requestRegistrationEmail(ctx context.Context, st *storage.Store, codeKey []byte, limits BudgetLimits, rawEmail, source string, now int64) (emailChallenge, error) {
 	if len(codeKey) < 32 {
-		return RegistrationEmail{}, errors.New("邮箱验证码密钥至少需要 32 字节")
+		return emailChallenge{}, errors.New("邮箱验证码密钥至少需要 32 字节")
 	}
-	if strings.TrimSpace(sourceKey) == "" {
-		return RegistrationEmail{}, ErrInvalidInput
-	}
-	addr, _, err := model.NormalizeEmail(rawEmail)
+	c, err := newEmailChallenge(rawEmail, source, now)
 	if err != nil {
-		return RegistrationEmail{}, ErrInvalidInput
+		return emailChallenge{}, err
 	}
-	if r == nil {
-		r = rand.Reader
-	}
-	addressKey := lowerASCII(addr)
-
-	handleBytes := make([]byte, 32)
-	if _, err := io.ReadFull(r, handleBytes); err != nil {
-		return RegistrationEmail{}, err
-	}
-	handle := base64.RawURLEncoding.EncodeToString(handleBytes)
-	code, err := newNumericCode(r)
-	if err != nil {
-		return RegistrationEmail{}, err
-	}
-	challengeHash := sha256.Sum256([]byte(handle))
-	codeMAC := emailCodeMAC(codeKey, challengeHash, "register", addr, code)
-	expiresAt := now + EmailChallengeTTL
-
-	var placeholder bool
 	err = st.WithTx(ctx, func(tx *storage.Store) error {
-		if err := reserveBudget(ctx, tx, "email-source", digestKey("source:"+sourceKey), limits.SourceLimit, limits.SourceWindow, now); err != nil {
+		if err := limits.reserveMail(ctx, tx, "email", "source:"+source, "address:"+c.addressKey, now); err != nil {
 			return err
 		}
-		if err := reserveBudget(ctx, tx, "email-address", digestKey("address:"+addressKey), limits.AddressLimit, limits.AddressWindow, now); err != nil {
-			return err
-		}
-		if err := reserveBudget(ctx, tx, "email-global", digestKey("global"), limits.GlobalLimit, limits.GlobalWindow, now); err != nil {
-			return err
-		}
-		var occupied bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_emails WHERE address_key = ?)`, addressKey).Scan(&occupied); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_emails WHERE address_key = ?)`, c.addressKey).Scan(&c.Placeholder); err != nil {
 			return storage.Classify(err)
 		}
-		placeholder = occupied
-		_, err := tx.Exec(ctx,
-			`INSERT INTO email_challenges(challenge_hash, purpose, address, address_key, code_mac, placeholder, failed_attempts, issued_at, expires_at)
-			 VALUES(?, 'register', ?, ?, ?, ?, 0, ?, ?)`,
-			challengeHash[:], addr, addressKey, codeMAC[:], boolInt(placeholder), now, expiresAt)
-		return err
+		return c.save(ctx, tx, codeKey, now)
 	})
 	if err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
-	return RegistrationEmail{Challenge: handle, Code: code, ExpiresAt: expiresAt, Placeholder: placeholder}, nil
+	return c, nil
 }
 
 type registrationChallenge struct {

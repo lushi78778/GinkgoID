@@ -47,16 +47,16 @@ func validateBootstrap(ctx context.Context, st *storage.Store, token string, now
 	return nil
 }
 
-// RequestSetupEmail 核对引导上下文后签发邮件证明。返回的验证码仅供投递。
-func RequestSetupEmail(ctx context.Context, st *storage.Store, key []byte, token, address, source string, now int64) (RegistrationEmail, error) {
+// requestSetupEmail 核对引导上下文后签发邮件证明。返回的验证码仅供投递。
+func requestSetupEmail(ctx context.Context, st *storage.Store, key []byte, token, address, source string, now int64) (emailChallenge, error) {
 	if err := validateBootstrap(ctx, st, token, now); err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
 	k, err := setupKey(key, token)
 	if err != nil {
-		return RegistrationEmail{}, err
+		return emailChallenge{}, err
 	}
-	return RequestRegistrationEmail(ctx, st, nil, k, DefaultBudgetLimits(), address, source, now)
+	return requestRegistrationEmail(ctx, st, k, DefaultBudgetLimits(), address, source, now)
 }
 
 func (p SetupProof) verify(ctx context.Context, st *storage.Store, token, addressKey string, now int64) ([32]byte, error) {

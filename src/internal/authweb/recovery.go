@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
-	"github.com/lushi78778/GinkgoID/src/internal/mailer"
 	"github.com/lushi78778/GinkgoID/src/internal/model"
 )
 
@@ -33,18 +32,11 @@ func (a *handler) setup(w http.ResponseWriter, r *http.Request, p *page, browser
 	}
 	p.Email = addr
 	if r.URL.Path == "/setup/send" {
-		req, err := identity.RequestSetupEmail(ctx, a.st, key, ticket, addr, source, now)
+		handle, err := a.send.AdminSetup(ctx, a.st, key, ticket, addr, source, now)
 		if err != nil {
 			return err
 		}
-		body := "GinkgoID 管理员设置验证码为 " + req.Code + "，有效期最多 10 分钟。请勿转发。"
-		if req.Placeholder {
-			body = "该邮箱已关联现有账号，无法用于初始化。"
-		}
-		if err := a.send(ctx, mailer.Message{To: addr, Subject: "GinkgoID 管理员邮箱验证", Body: body}); err != nil {
-			return err
-		}
-		put(w, setupCookie, req.Challenge, 600)
+		put(w, setupCookie, handle, int(identity.EmailChallengeTTL))
 		p.Screen = "setup-confirm"
 		return nil
 	}

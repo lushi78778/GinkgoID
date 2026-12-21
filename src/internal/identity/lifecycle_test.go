@@ -30,7 +30,7 @@ func newTestStore(t *testing.T, driver storage.Driver) *storage.Store {
 func registerUser(t *testing.T, st *storage.Store, hasher *Hasher, username, email, source string, now int64) User {
 	t.Helper()
 	ctx := context.Background()
-	req, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), email, source, now)
+	req, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), email, source, now)
 	if err != nil {
 		t.Fatalf("请求注册验证码失败: %v", err)
 	}
@@ -345,7 +345,7 @@ func finishSetup(t *testing.T, ctx context.Context, st *storage.Store, h *Hasher
 	if err := ValidatePassword(password); err != nil {
 		return User{}, err
 	}
-	msg, err := RequestSetupEmail(ctx, st, testCodeKey(), token, email, "local", now)
+	msg, err := requestSetupEmail(ctx, st, testCodeKey(), token, email, "local", now)
 	if err != nil {
 		return User{}, err
 	}
@@ -362,7 +362,7 @@ func TestBootstrapRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := RequestSetupEmail(ctx, st, testCodeKey(), old, "owner@example.org", "local", now)
+		msg, err := requestSetupEmail(ctx, st, testCodeKey(), old, "owner@example.org", "local", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,7 +447,7 @@ func TestSetupExpiresAfterHash(t *testing.T) {
 			t.Fatal(err)
 		}
 		const addr = "owner@example.org"
-		msg, err := RequestSetupEmail(ctx, s, testCodeKey(), ticket, addr, "source", now)
+		msg, err := requestSetupEmail(ctx, s, testCodeKey(), ticket, addr, "source", now)
 		if err != nil {
 			t.Fatal(err)
 		}

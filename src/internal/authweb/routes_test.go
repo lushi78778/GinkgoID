@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,9 @@ func TestEmailChallengeDelivery(t *testing.T) {
 	const origin = "https://id.example.org"
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		fail := false
-		app := testApp(t, d, origin, func(context.Context, mailer.Message) error {
+		var mail mailer.Message
+		app := testApp(t, d, origin, func(_ context.Context, msg mailer.Message) error {
+			mail = msg
 			if fail {
 				return errors.New("test-smtp-error")
 			}
@@ -134,7 +137,19 @@ func TestEmailChallengeDelivery(t *testing.T) {
 				t.Helper()
 				return post(page, tc.path+"/send", url.Values{"email": {"visitor@example.org"}}, status)
 			}
-			send(200)
+			mail = mailer.Message{}
+			response := send(200).Body.String()
+			code := regexp.MustCompile(`[0-9]{8}`).FindString(mail.Body)
+			if mail.To != "visitor@example.org" || mail.Body == "" || strings.Contains(response, mail.Body) {
+				t.Fatalf("%s 投递地址错误、正文为空或页面泄露邮件内容", tc.path)
+			}
+			if tc.path == "/register" {
+				if mail.Subject != "GinkgoID 注册验证" || code == "" || strings.Contains(response, code) {
+					t.Fatal("注册邮件缺少验证码或页面泄露了验证码")
+				}
+			} else if mail.Subject != "GinkgoID 密码重置验证" || code != "" || !strings.Contains(mail.Body, "未关联") || strings.Contains(response, "未关联") {
+				t.Fatal("找回密码的占位挑战应仅向收件人发送提示，页面不可透露账号状态")
+			}
 			old := jar[tc.cookie]
 			if old == nil || len(old.Value) != 43 || old.MaxAge != int(identity.EmailChallengeTTL) {
 				t.Fatalf("%s 未返回挑战", tc.path)

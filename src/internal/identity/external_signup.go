@@ -9,13 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lushi78778/GinkgoID/src/internal/mailer"
-	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
-
-// SendMail 由装配层注入 SMTP 发信方法，测试无需连接真实邮箱。
-type SendMail func(context.Context, mailer.Message) error
 
 // ExternalSignup 只在站点开放注册时装配，协议版本由服务端提供。
 type ExternalSignup struct {
@@ -90,11 +85,7 @@ func (s *ExternalSignup) SendCode(ctx context.Context, browser, handle, email, s
 		return err
 	}
 	e := s.provider
-	addr, _, err := model.NormalizeEmail(email)
-	if err != nil {
-		return ErrInvalidInput
-	}
-	req, err := RequestRegistrationEmail(ctx, e.st, nil, s.emailKey(f), DefaultBudgetLimits(), addr, source, e.now())
+	req, err := requestRegistrationEmail(ctx, e.st, s.emailKey(f), DefaultBudgetLimits(), email, source, e.now())
 	if err != nil {
 		return err
 	}
@@ -102,11 +93,8 @@ func (s *ExternalSignup) SendCode(ctx context.Context, browser, handle, email, s
 	if remaining <= 0 {
 		return ErrInvalidCredentials
 	}
-	msg := mailer.Message{To: addr, Subject: "GinkgoID 注册验证", Body: fmt.Sprintf("注册验证码为 %s，有效期最多 %d 秒。请勿转发。", req.Code, remaining)}
-	if req.Placeholder {
-		msg.Body = "该邮箱已关联现有账号，不能重复注册。如非本人操作，请忽略此邮件。"
-	}
-	if err := s.send(ctx, msg); err != nil {
+	body := fmt.Sprintf("注册验证码为 %s，有效期最多 %d 秒。请勿转发。", req.Code, remaining)
+	if _, err := req.deliver(ctx, s.send, "GinkgoID 注册验证", body, "该邮箱已关联现有账号，不能重复注册。如非本人操作，请忽略此邮件。"); err != nil {
 		return err
 	}
 	hash := digestKey(req.Challenge)

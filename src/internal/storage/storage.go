@@ -138,7 +138,7 @@ func OpenReadOnly(ctx context.Context, opts Options) (*Store, error) {
 // Driver 返回当前引擎。
 func (s *Store) Driver() Driver { return s.driver }
 
-// InTx 表示当前 Store 是否绑定写事务。
+// InTx 表示当前 Store 是否绑定读或写事务，不能用它判断是否允许写入。
 func (s *Store) InTx() bool { return s.tx != nil }
 
 // Exec 在绑定的事务或连接池上执行写语句。多步写入必须由 WithTx 提供的事务 Store 调用。

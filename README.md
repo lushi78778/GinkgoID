@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.5">v2.2.5</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.2.6">v2.2.6</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -80,8 +80,8 @@ GinkgoID 主要面向个人开发者、小型团队、自托管应用维护者�
 | 版本信息 | 本次文档草案核对结果 |
 | --- | --- |
 | 2.0 正式基线 | [v2.0.0](https://github.com/lushi78778/GinkgoID/tree/v2.0.0) |
-| 当前标签 | [v2.2.5](https://github.com/lushi78778/GinkgoID/tree/v2.2.5) |
-| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.5`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
+| 当前标签 | [v2.2.6](https://github.com/lushi78778/GinkgoID/tree/v2.2.6) |
+| 程序内嵌版本 | [version.Release](src/internal/version/version.go) 为 `v2.2.6`，具体改动见[变更记录](docs/CHANGELOG.md)。 |
 | 数据库迁移版本 | `16`（SQLite、MySQL 各有 16 个编号迁移） |
 | Go 工具链 | [go.mod](go.mod) 声明 `1.26.12` |
 
@@ -757,7 +757,7 @@ GinkgoID/
 | --- | --- |
 | [src/cmd/ginkgoid](src/cmd/ginkgoid) | `main.go` 分派命令，`core.go`/`core_web.go` 装配服务，`storage.go`/`offline.go` 管理命令，`core_jobs.go` 后台任务。 |
 | [authweb](src/internal/authweb) | `handler.go` 装配和入口分流，`browser.go` 浏览器请求校验，`routes.go` 路径分派，`render.go` 响应与模板。账号、登录、协议和门户的具体入口见下表。 |
-| [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`operator.go` 管理鉴权与事务，`management.go`/`portal.go` 账号和应用，`governance.go` 注销。 |
+| [identity](src/internal/identity) | `login.go`/`password.go` 认证，`mfa.go`/`passkeys.go` 因素，`registration.go`/`password_reset.go` 邮箱流程，`challenge_mail.go` 邮件投递，`operator.go` 正式会话与管理鉴权，`management.go`/`portal.go` 账号和应用，`governance.go` 注销。 |
 | [provider](src/internal/provider) | `grants.go` 授权状态，`decision.go` 确认与签码，`consents.go` 在线同意，`tokens.go` 换码/刷新/撤销，`revision.go` 授权修订，`logout.go` 退出确认与会话清理。 |
 | [storage](src/internal/storage) | `sqlite.go`/`mysql.go` 引擎实现，`storage.go` 事务，`lock.go` 实例锁，`migrate.go` 与 `contract.go` 迁移/结构，`snapshot.go` 备份恢复。 |
 | [src/web](src/web) | `core*.html` 模板、`core*.css`/`core*.js`、`passkeys.js` 与公共静态资源。 |
@@ -781,8 +781,13 @@ GinkgoID/
 
 ### 9.6 关键业务链路
 
+`authweb` 把表单和 Cookie 转成交给业务层的参数。涉及账号权限的页面先由 `identity` 校验操作者。需要同一请求内状态一致的列表使用 `storage.WithReadTx` 提供的只读快照。后续写请求必须在自己的事务中重新鉴权，不能沿用列表页的权限判断。
+
+OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认证时间。首验会话不能用于授权。`provider` 统一判断是否需要再次登录，在签码或创建待办前持锁复核，并在换码时组装 ID Token 声明。`authweb` 负责跳转和响应，刷新令牌时不补发 ID Token。
+
 | 链路 | 实现层 | 一致性约束 |
 | --- | --- | --- |
+| 验证邮件 | `authweb` → `identity/challenge_mail.go` → `mailer` | 先提交预算和挑战，再发信。注册和重置密码分别计数。网页仅在投递成功后更新挑战句柄，占位挑战的提示只发给邮箱。上游注册还要复核父流程的期限和修订。 |
 | 登录 | `authweb/login.go → identity/login.go → storage` | 来源与账号预算独立提交；密码计算在写锁外；发会话时重查账号、密码版本和共享客户端。 |
 | MFA / 会话 | `identity/mfa.go`、`passkeys.go`、`account.go` | 首验凭据与正式会话区分，浏览器、安全版本及因素重放约束。 |
 | 账号与隐私页 | `authweb/account.go`、`privacy.go` → `identity/overview.go` | 每次请求在一个只读快照内校验正式会话、账号策略并读取所需资料。授权清单由 `provider.Applications` 在同一事务读取。受限个人账号仍能撤回授权，共享账号不查询个人授权。 |
@@ -1116,6 +1121,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 | `v2.0.3` → `v2.0.4` | 13 → 15。在线同意和站点自有应用新增独立表，保留原客户端与账号。首次访问重新同意。 |
 | `v2.0.4` → `v2.0.5` | 15 → 16。新增全站及 RP 说明修订，原有同意、旧码及在线、离线令牌失效，账号及有效 OP 会话继续按新策略校验。 |
 | `v2.0.5` → `v2.1.x` | 本地当前 2.1.x 仍为结构 16；需核对认证方式、上游入口、管理流程和公开规则变化。 |
+| `v2.2.5` → `v2.2.6` | 两库结构仍为 16。无新增配置和迁移，沿用原数据库和密钥。升级后核对管理员列表、验证邮件、强制重新登录和静默授权。 |
 | `v2.2.4` → `v2.2.5` | 结构仍为 16。**MySQL 8.0 不再通过启动检查**。先备份，在隔离环境验证升级到 8.4 LTS，使用原程序核对 `doctor` 和登录后再换程序。可在 8.4 上回退到 v2.2.4，勿用旧数据库进程直接打开升级后的数据目录。SQLite 无此步骤。 |
 | `v2.2.3` → `v2.2.4` | 继续使用结构版本 16，按同结构流程换版。核对授权确认、撤回和清理任务，尤其是回调路径大小写与登记值一致。 |
 | `v2.2.2` → `v2.2.3` | 数据库结构仍为 16。没有新增配置、迁移或公开入口变更。按同结构流程换版，重点检查站点地址、账号页、授权撤回和第三方回调。 |
@@ -1258,7 +1264,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、离线刷新与整族撤销、退出隔离、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.2.5
+node test/browser/public-browser.cjs https://id.example.org v2.2.6
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
@@ -1415,15 +1421,26 @@ GinkgoID 的设计取舍是单进程自托管的本地账号与标准 OIDC 网�
 | 2.2.3 | 集中站点来源和协议分流，账号页与隐私页按请求使用只读快照，拆分浏览器校验、路由和渲染。 |
 | 2.2.4 | 授权确认页只读查询，清理过期安全预算时按联合主键批量删除，补充双库执行计划与持锁测试。 |
 | 2.2.5 | MySQL 8.4 LTS 为最低支持系列。统一 OIDC 授权、撤销、退出确认与令牌端点错误处理，覆盖两库精确匹配和并发刷新。 |
+| 2.2.6 | 统一管理只读快照、正式会话与授权重认证判断，集中验证码邮件投递，收紧 HTTP 和存储依赖检查。 |
 
-### 17.2 后续维护方向（讨论项）
+### 17.2 后续治理计划
+
+| 暂定版本 | 专项 | 核对重点 |
+| --- | --- | --- |
+| v2.2.7 | 后台任务与运维可靠性 | 清理、通知、备份恢复、实例锁、指标和容量。核对任务中断、失败重试及恢复后的数据一致性。 |
+| v2.2.8 | 前端与用户体验 | 模板、CSS、JavaScript、交互一致性、移动端和可访问性。用浏览器复核桌面与移动端关键流程。 |
+| v2.2.9 | 全项目复审与稳定化 | 功能回归、权限复审、依赖审视、文档核对及完整验收。 |
+
+以上顺序用于安排维护工作，实际完成情况以变更记录和验收结果为准。
+
+### 17.3 长期维护方向（讨论项）
 
 - 版本、配置、公开文档及自动验收持续对齐；完善实际 GitHub/Gitee、实体通行密钥和各类 RP 的现场验收记录。
 - 持续审视双库 SQL、热点事务、隔离恢复与凭据失效，量化运行容量并记录回归。
 - 依据实际接入需求评估 OIDC 联邦扩展、退出联动、公开客户端和签名算法等协议方向。
 - 根据真实维护需求评估运维自动化、审计可观测性及恢复工具的简化。
 
-当前仓库没有对这些讨论项定义公开交付日期或版本号。项目保持轻量部署目标；多活高可用、跨产品全部协议兼容、承诺 SLA 和固定吞吐等需要独立评估与正式验收。
+长期维护方向尚未指定版本或交付日期。项目保持轻量部署目标；多活高可用、跨产品全部协议兼容、承诺 SLA 和固定吞吐等需要独立评估与正式验收。
 
 <a id="documents"></a>
 ## 18. 文档索引

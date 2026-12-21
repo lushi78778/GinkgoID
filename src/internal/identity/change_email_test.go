@@ -26,8 +26,8 @@ func TestEmailChangeRace(t *testing.T) {
 		a := registerUser(t, st, h, "firstuser", "first@example.org", "src", now)
 		registerUser(t, st, h, "seconduser", "second@example.org", "src", now)
 		c1, c2 := login("firstuser"), login("seconduser")
-		req := func(c EmailChange, address string) RegistrationEmail {
-			r, err := c.Request(ctx, st, address, "source")
+		req := func(c EmailChange, address string) emailChallenge {
+			r, err := c.request(ctx, st, address, "source")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,13 +47,13 @@ func TestEmailChangeRace(t *testing.T) {
 		if _, err := c1.ConfirmAndRenew(ctx, st, h, target, x.Challenge, x.Code, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatal(err)
 		}
-		reg, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), target, "other", now)
+		reg, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), target, "other", now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		start := make(chan struct{})
 		done := make(chan error, 3)
-		for c, r := range map[int]RegistrationEmail{0: x, 1: y} {
+		for c, r := range map[int]emailChallenge{0: x, 1: y} {
 			go func() {
 				<-start
 				_, err := []EmailChange{c1, c2}[c].ConfirmAndRenew(ctx, st, h, target, r.Challenge, r.Code, pw)

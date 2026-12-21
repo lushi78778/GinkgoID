@@ -39,17 +39,17 @@ func TestRegistrationFlow(t *testing.T) {
 		now := fixedNow().Unix()
 
 		// 输入边界。
-		if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "not-an-email", "src-1", now); !errors.Is(err, ErrInvalidInput) {
+		if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "not-an-email", "src-1", now); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("非法邮箱应拒绝，实际 %v", err)
 		}
-		if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "a@example.org", "  ", now); !errors.Is(err, ErrInvalidInput) {
+		if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "a@example.org", "  ", now); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("空来源应拒绝，实际 %v", err)
 		}
-		if _, err := RequestRegistrationEmail(ctx, st, nil, []byte("short"), DefaultBudgetLimits(), "a@example.org", "src-1", now); err == nil {
+		if _, err := requestRegistrationEmail(ctx, st, []byte("short"), DefaultBudgetLimits(), "a@example.org", "src-1", now); err == nil {
 			t.Fatal("过短验证码密钥应拒绝")
 		}
 
-		req, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "Alice@Example.ORG", "src-1", now)
+		req, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "Alice@Example.ORG", "src-1", now)
 		if err != nil {
 			t.Fatalf("请求验证码失败: %v", err)
 		}
@@ -75,7 +75,7 @@ func TestRegistrationFlow(t *testing.T) {
 		}
 
 		// 新挑战正常完成注册。
-		req2, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "Alice@example.org", "src-1", now)
+		req2, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "Alice@example.org", "src-1", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestRegistrationFlow(t *testing.T) {
 			t.Fatalf("已消费挑战重放应失败，实际 %v", err)
 		}
 		// 过期挑战不可核销。
-		req3, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "alice@example.org", "src-1", now)
+		req3, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "alice@example.org", "src-1", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestRegistrationOccupiedAddressSameSemantics(t *testing.T) {
 
 		registerUser(t, st, hasher, "alice", "alice@example.org", "src-1", now)
 		// 已占用地址（大小写不同）返回同样形态的挑战，但标记为占位。
-		req, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "ALICE@example.org", "src-2", now)
+		req, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "ALICE@example.org", "src-2", now)
 		if err != nil {
 			t.Fatalf("占用地址请求应返回同形态结果: %v", err)
 		}
@@ -162,7 +162,7 @@ func TestRegistrationUsernameTakenKeepsChallenge(t *testing.T) {
 		now := fixedNow().Unix()
 
 		registerUser(t, st, hasher, "alice", "alice@example.org", "src-1", now)
-		req, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "bob@example.org", "src-2", now)
+		req, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "bob@example.org", "src-2", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,21 +184,31 @@ func TestRegistrationBudgetSourceWindow(t *testing.T) {
 		now := fixedNow().Unix()
 		limits := BudgetLimits{SourceLimit: 2, SourceWindow: 600, AddressLimit: 100, AddressWindow: 3600, GlobalLimit: 100, GlobalWindow: 86400}
 		for i, addr := range []string{"a@example.org", "b@example.org"} {
-			if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, addr, "src-A", now+int64(i)); err != nil {
+			if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, addr, "src-A", now+int64(i)); err != nil {
 				t.Fatalf("第 %d 次请求应成功: %v", i+1, err)
 			}
 		}
-		_, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "c@example.org", "src-A", now+2)
+		_, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "c@example.org", "src-A", now+2)
 		var budgetErr *BudgetExceededError
 		if !errors.As(err, &budgetErr) || budgetErr.Bucket != "email-source" || budgetErr.RetryAfter <= 0 {
 			t.Fatalf("来源超限应返回 email-source 预算错误，实际 %v", err)
 		}
+		// 同一来源的密码找回单独计数，两个用途不能相互耗尽预算。
+		for i := 0; i < limits.SourceLimit; i++ {
+			if _, err := requestPasswordReset(ctx, st, testCodeKey(), limits, "a@example.org", "src-A", now+2); err != nil {
+				t.Fatalf("注册预算不应影响找回密码: %v", err)
+			}
+		}
+		_, err = requestPasswordReset(ctx, st, testCodeKey(), limits, "a@example.org", "src-A", now+2)
+		if !errors.As(err, &budgetErr) || budgetErr.Bucket != "reset-source" {
+			t.Fatalf("重置来源超限应返回 reset-source，实际 %v", err)
+		}
 		// 其他来源不受影响。
-		if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "c@example.org", "src-B", now+2); err != nil {
+		if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "c@example.org", "src-B", now+2); err != nil {
 			t.Fatalf("其他来源应可发送: %v", err)
 		}
 		// 跨窗口后同一来源恢复。
-		if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "d@example.org", "src-A", now+600); err != nil {
+		if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "d@example.org", "src-A", now+600); err != nil {
 			t.Fatalf("新窗口应允许发送: %v", err)
 		}
 	})
@@ -211,17 +221,17 @@ func TestRegistrationBudgetAddressWindow(t *testing.T) {
 		now := fixedNow().Unix()
 		limits := BudgetLimits{SourceLimit: 100, SourceWindow: 600, AddressLimit: 2, AddressWindow: 3600, GlobalLimit: 100, GlobalWindow: 86400}
 		for i, source := range []string{"src-1", "src-2"} {
-			if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "target@example.org", source, now+int64(i)); err != nil {
+			if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "target@example.org", source, now+int64(i)); err != nil {
 				t.Fatalf("第 %d 次地址请求应成功: %v", i+1, err)
 			}
 		}
-		_, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "TARGET@example.org", "src-3", now+2)
+		_, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "TARGET@example.org", "src-3", now+2)
 		var budgetErr *BudgetExceededError
 		if !errors.As(err, &budgetErr) || budgetErr.Bucket != "email-address" {
 			t.Fatalf("地址超限应返回 email-address 预算错误，实际 %v", err)
 		}
 		// 大小写不同的同一地址共享预算。
-		if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "other@example.org", "src-3", now+2); err != nil {
+		if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "other@example.org", "src-3", now+2); err != nil {
 			t.Fatalf("其他地址应不受影响: %v", err)
 		}
 	})
@@ -236,11 +246,11 @@ func TestRegistrationBudgetGlobalWindow(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			addr := string(rune('a'+i)) + "@example.org"
 			src := string(rune('a'+i)) + "-src"
-			if _, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, addr, src, now+int64(i)); err != nil {
+			if _, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, addr, src, now+int64(i)); err != nil {
 				t.Fatalf("第 %d 次全站请求应成功: %v", i+1, err)
 			}
 		}
-		_, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), limits, "d@example.org", "d-src", now+3)
+		_, err := requestRegistrationEmail(ctx, st, testCodeKey(), limits, "d@example.org", "d-src", now+3)
 		var budgetErr *BudgetExceededError
 		if !errors.As(err, &budgetErr) || budgetErr.Bucket != "email-global" {
 			t.Fatalf("全站超限应返回 email-global 预算错误，实际 %v", err)
@@ -254,7 +264,7 @@ func TestRegistrationConcurrentConfirm(t *testing.T) {
 		st := newTestStore(t, driver)
 		hasher := testHasher(t)
 		now := fixedNow().Unix()
-		req, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "race@example.org", "src-1", now)
+		req, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "race@example.org", "src-1", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,19 +306,19 @@ func TestRegistrationConcurrentEmailConflict(t *testing.T) {
 		st := newTestStore(t, driver)
 		hasher := testHasher(t)
 		now := fixedNow().Unix()
-		req1, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "shared@example.org", "src-1", now)
+		req1, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "shared@example.org", "src-1", now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req2, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), "shared@example.org", "src-2", now)
+		req2, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), "shared@example.org", "src-2", now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		results := make([]error, 2)
 		var wg sync.WaitGroup
-		for i, req := range []RegistrationEmail{req1, req2} {
+		for i, req := range []emailChallenge{req1, req2} {
 			wg.Add(1)
-			go func(idx int, r RegistrationEmail) {
+			go func(idx int, r emailChallenge) {
 				defer wg.Done()
 				_, results[idx] = confirmTestSignup(ctx, st, hasher, "shared@example.org", r.Challenge, r.Code, "user"+string(rune('a'+idx)), "user-password-123", now)
 			}(i, req)
@@ -338,7 +348,7 @@ func TestSignupConsentAndChallenge(t *testing.T) {
 	storagetest.EachDriver(t, func(t *testing.T, driver storage.Driver) {
 		ctx, st, h, now := t.Context(), newTestStore(t, driver), testHasher(t), fixedNow().Unix()
 		const email = "signup@example.org"
-		msg, err := RequestRegistrationEmail(ctx, st, nil, testCodeKey(), DefaultBudgetLimits(), email, "source", now)
+		msg, err := requestRegistrationEmail(ctx, st, testCodeKey(), DefaultBudgetLimits(), email, "source", now)
 		if err != nil {
 			t.Fatal(err)
 		}
