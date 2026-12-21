@@ -18,6 +18,8 @@ import (
 	"github.com/lushi78778/GinkgoID/src/web"
 )
 
+const browserLifetime = 90 * 86400
+
 type handler struct {
 	limits       *protocolLimits
 	lookupTXT    identity.TXTLookup
@@ -113,7 +115,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	actor := identity.Operator{Browser: read(r, browserCookie), Token: read(r, sessionCookie)}
 	if r.Method == http.MethodGet && actor.Browser == "" {
 		actor.Browser = identity.NewBrowserToken()
-		put(w, browserCookie, actor.Browser, 90*86400)
+		put(w, browserCookie, actor.Browser, browserLifetime)
 	}
 
 	p := a.browserPage(r, actor)

@@ -27,24 +27,29 @@ type pendingOP struct {
 	Previous string
 }
 
-func opCallbackURI(uri, state string) *url.URL {
-	u, _ := url.Parse(uri)
+// 仅追加新字段，保持登记地址中固定查询参数的顺序、重复值和原始转义。
+func opCallbackURI(uri, state string, params url.Values) string {
 	if state != "" {
-		q := u.Query()
-		q.Set("state", state)
-		u.RawQuery = q.Encode()
+		params.Set("state", state)
 	}
-	return u
+	extra := params.Encode()
+	if extra == "" {
+		return uri
+	}
+	sep := "?"
+	if strings.Contains(uri, "?") {
+		sep = "&"
+		if strings.HasSuffix(uri, "?") || strings.HasSuffix(uri, "&") {
+			sep = ""
+		}
+	}
+	return uri + sep + extra
 }
 
 // 授权成功和失败都返回 Discovery 的 issuer。退出回调沿用独立协议。
 func (a *handler) authorizationResponse(w http.ResponseWriter, r *http.Request, uri, state, key, value string) {
-	u := opCallbackURI(uri, state)
-	q := u.Query()
-	q.Set(key, value)
-	q.Set("iss", a.origin)
-	u.RawQuery = q.Encode()
-	redirect(w, r, u.String())
+	redirect(w, r, opCallbackURI(uri, state, url.Values{key: {value}, "iss": {a.origin}}))
+
 }
 
 // 未登录时仅保留已校验的授权参数，签名绑定当前浏览器。重认证必须签发不同凭据。
@@ -233,7 +238,7 @@ func (a *handler) endSession(w http.ResponseWriter, r *http.Request, p *page, b 
 	if uri == "" {
 		redirect(w, r, "/login")
 	} else {
-		redirect(w, r, opCallbackURI(uri, state).String())
+		redirect(w, r, opCallbackURI(uri, state, url.Values{}))
 	}
 	return nil
 }

@@ -102,7 +102,15 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 			err := rt.lock.CheckFresh(checkCtx, 500*time.Millisecond)
 			cancel()
 			if err != nil {
-				http.Error(w, "服务不可用", 503)
+				if authweb.IsMachinePath(r.URL.Path) {
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("Retry-After", "1")
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"error":"temporarily_unavailable"}`))
+				} else {
+					http.Error(w, "服务不可用", 503)
+				}
 				return
 			}
 		}

@@ -109,11 +109,13 @@ func (a *handler) passkey(w http.ResponseWriter, r *http.Request, actor identity
 }
 
 func finishLogin(w http.ResponseWriter, r *http.Request, result identity.LoginResult, now int64) {
-	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
+	putLoginCookies(w, r, result, now)
 	if result.FirstOnly {
 		redirect(w, r, "/verify")
 	} else if len(r.CookiesNamed(resumeOP)) == 1 {
-		redirect(w, r, "/resume")
+		// 先结束表单导航。复用同意时 /resume 会直接跨源回跳，不能继承登录页的 form-action 限制。
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/resume"><title>继续授权 · GinkgoID</title><main><a href="/resume">继续授权</a></main></html>`))
 	} else {
 		redirect(w, r, "/account")
 	}
@@ -131,4 +133,14 @@ func (a *handler) verificationPage(ctx context.Context, p *page, actor identity.
 	p.CanEnroll = setup
 	p.Screen = "verify"
 	return nil
+}
+
+// 续签原标识以保留当前浏览器的退出范围，避免标识早于新会话到期。
+func putLoginCookies(w http.ResponseWriter, r *http.Request, result identity.LoginResult, now int64) {
+	if !result.FirstOnly {
+		if id := read(r, browserCookie); id != "" {
+			put(w, browserCookie, id, browserLifetime)
+		}
+	}
+	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
 }

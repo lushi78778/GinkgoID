@@ -37,7 +37,7 @@ let stage='启动';
    const verifier=randomBytes(32).toString('base64url');
    const state=randomBytes(16).toString('hex');
    const q=new URLSearchParams({response_type:'code',client_id:'alpha',redirect_uri:rp+'/cb',state,nonce:state,scope,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
-   if(prompt)q.set('prompt',prompt);
+   if(prompt==='zero')q.set('max_age','0');else if(prompt)q.set('prompt',prompt);
    await nav(op+'/authorize?'+q,target);
    return {verifier,state};
   };
@@ -111,6 +111,20 @@ let stage='启动';
   const beforeRevision=await grant(true,peer,'openid profile');
   const silentBefore=await begin(peer,'openid profile','none');
   assert.ok((await callback('/cb',silentBefore.state,peer)).get('code'));
+  // 已有同意时重新登录必须直接返回 RP，不能被原表单的 CSP 阻断。
+  for(const prompt of ['login','zero','']){
+   if(!prompt)await peer.context().clearCookies({name:'__Host-gid2-session'});
+   const started=await begin(peer,'openid profile',prompt);
+   stage='重新登录并复用同意 '+prompt;
+   await peer.fill('input[name=username]','sample');
+   await peer.click('form[action="/identify"] button');
+   await peer.fill('input[name=password]','sample-pass-229');
+   await peer.click('form[action="/login"] button');
+   assert.ok((await callback('/cb',started.state,peer)).get('code'));
+   const cookie=(await peer.context().cookies(op)).find(c=>c.name==='__Host-gid2-browser');
+   assert.equal(cookie.value,other);
+   assert(cookie.expires>Date.now()/1000+89*86400);
+  }
   stage='发布全站授权修订';
   assert.equal((await api.post(op+'/test/advance-authorization-revision')).status(),204);
   assert.equal(await status(beforeRevision),401);

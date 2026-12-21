@@ -87,6 +87,16 @@ func runTestCrossSiteViewport(t *testing.T, width string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		encoded, err := a.h.HashContext(ctx, "sample-pass-229")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.st.Exec(ctx, "INSERT INTO user_passwords(user_id,encoded_hash,changed_at) VALUES(1,?,?)", encoded, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.st.Exec(ctx, "INSERT INTO user_emails VALUES(1,?,'sample@example.org','sample@example.org',?)", []byte("1234567890abcdef"), time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
 		var switched atomic.Bool
 		op.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 仅在测试实例中驱动修订切换，浏览器仍通过公开 OIDC 端点观察结果。
@@ -161,5 +171,12 @@ func TestSigningRetirement(t *testing.T) {
 	}
 	if len(retired.Public.Keys) != 1 || len(overlap.Public.Keys) != 2 {
 		t.Fatal("退役后的公钥集合错误")
+	}
+}
+
+func TestCallbackPreservesQuery(t *testing.T) {
+	const uri = "https://rp.example/cb?z=1&a=a%20b&a=x"
+	if got := opCallbackURI(uri, "state", map[string][]string{"code": {"ok"}}); got != uri+"&code=ok&state=state" {
+		t.Fatal(got)
 	}
 }

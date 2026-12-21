@@ -74,6 +74,6 @@ func (a *handler) changeCredential(w http.ResponseWriter, r *http.Request, p *pa
 
 // 凭据变更只续签当前浏览器并返回账号页，不消费登录流程的 OIDC 续接意图。
 func renewAccount(w http.ResponseWriter, r *http.Request, result identity.LoginResult, now int64) {
-	put(w, sessionCookie, result.Token, int(result.ExpiresAt-now))
+	putLoginCookies(w, r, result, now)
 	redirect(w, r, "/account")
 }
