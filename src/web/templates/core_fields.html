@@ -3,9 +3,9 @@
 {{define "alert"}}{{if .Message}}<p role="alert" tabindex="-1" class="error-box">{{.Message}}</p>{{end}}{{end}}
 {{define "email"}}<label class="field">邮箱<input name="email" type="email" value="{{.}}" autocomplete="email" required></label>{{end}}
 {{define "emailCode"}}<label class="field">邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label>{{end}}
-{{define "newPassword"}}<label class="field">新密码（至少 12 个字符）<input name="{{.}}" type="password" autocomplete="new-password" minlength="12" required></label>{{end}}
-{{define "repeatPassword"}}<label class="field">再次输入新密码<input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label>{{end}}
-{{define "username"}}<label class="field">用户名<input name="username" autocomplete="username" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label><p class="muted">3–32 位，以字母或数字开头，可包含点、下划线和短横线。</p>{{end}}
+{{define "newPassword"}}<label class="field">新密码（至少 12 个字符）<input name="{{.}}" type="password" data-new-password aria-describedby="password-feedback" autocomplete="new-password" minlength="12" required></label><p class="field-error" id="password-feedback" data-password-status role="status"></p>{{end}}
+{{define "repeatPassword"}}<label class="field">再次输入新密码<input name="repeat" type="password" aria-describedby="password-feedback" autocomplete="new-password" minlength="12" required></label>{{end}}
+{{define "username"}}<label class="field">用户名<input name="username" aria-describedby="username-format" autocapitalize="none" spellcheck="false" autocomplete="username" minlength="3" maxlength="32" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"></label><p id="username-format" class="muted">3–32 位，以字母或数字开头，可包含点、下划线和短横线。</p>{{end}}
 {{define "enroll"}}<form method="post" action="/enroll">{{template "csrf" (call .CSRF "/enroll")}}<button class="btn btn-secondary" type="submit">设置动态验证码</button></form>{{end}}
 {{define "otp"}}<label class="field">动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>{{end}}
 {{define "passkey"}}

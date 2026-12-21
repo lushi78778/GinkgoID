@@ -55,6 +55,57 @@ type page struct {
 	CSRF                                  func(string) string
 }
 
+// BrowserTitle 让键盘和读屏用户区分多步表单。标签页和浏览器历史中不拼接账号或票据。
+func (p *page) BrowserTitle() string {
+	switch p.Screen {
+	case "home":
+		return "GinkgoID"
+	case "article":
+		return p.DocumentTitle
+	case "apps":
+		if p.Admin {
+			return "接入审核与客户端管理 · GinkgoID"
+		}
+		return "开发者门户 · GinkgoID"
+	case "external":
+		if p.Mode == "signup" {
+			return "第三方注册 · GinkgoID"
+		}
+		return "确认绑定 · GinkgoID"
+	}
+	if title := screenTitles[p.Screen]; title != "" {
+		return title + " · GinkgoID"
+	}
+	return "账号中心 · GinkgoID"
+}
+
+var screenTitles = map[string]string{
+	"login":          "登录",
+	"password":       "输入密码",
+	"verify":         "验证身份",
+	"recover":        "恢复双重验证",
+	"register":       "注册账号",
+	"confirm":        "验证邮箱并注册",
+	"forgot":         "重置密码",
+	"forgot-confirm": "设置新密码",
+	"enroll":         "设置动态验证码",
+	"retry":          "设置未完成",
+	"setup":          "初始化管理员",
+	"setup-confirm":  "设置管理员密码",
+	"account":        "我的账号",
+	"email-change":   "验证新邮箱",
+	"security-error": "账号安全",
+	"privacy":        "个人数据与注销",
+	"closure":        "注销进度",
+	"consent":        "确认授权",
+	"end":            "确认退出",
+	"guide":          "开发者接入指南",
+	"users":          "账号管理",
+	"audit":          "操作审计",
+	"secret":         "保存客户端密钥",
+	"manage-error":   "管理操作未完成",
+}
+
 // 已写出重定向、JSON 或下载内容时，处理器会保留空 Screen，避免二次写响应。
 func (a *handler) respondPage(w http.ResponseWriter, r *http.Request, p *page, err error) {
 	hdr := w.Header()

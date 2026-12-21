@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if eq .Screen "home"}}GinkgoID{{else if eq .Screen "article"}}{{.DocumentTitle}}{{else if eq .Screen "guide"}}开发者接入指南 · GinkgoID{{else}}GinkgoID · 账号中心{{end}}</title>
+<title>{{.BrowserTitle}}</title>
 <link rel="icon" type="image/png" href="/static/logo.png">
 <link rel="stylesheet" href="/static/core.css">
 <link rel="stylesheet" href="/static/app.css">
@@ -72,7 +72,7 @@
 {{else if eq .Screen "end"}}
 <h1 class="page-title">确认退出当前浏览器</h1><p>{{.Provider}} 请求退出。当前浏览器的全部本站会话和关联离线授权都将失效，其他浏览器不受影响。</p>
 <form method="post" action="/end-session">{{template "csrf" (call .CSRF "/end-session")}}
-<input type="hidden" name="id_token_hint" value="{{.Hint}}"><input type="hidden" name="post_logout_redirect_uri" value="{{.ReturnURI}}"><input type="hidden" name="state" value="{{.State}}">
+<input type="hidden" name="id_token_hint" data-sensitive value="{{.Hint}}"><input type="hidden" name="post_logout_redirect_uri" value="{{.ReturnURI}}"><input type="hidden" name="state" value="{{.State}}">
 <button name="confirm" value="yes" class="btn btn-primary">确认退出</button></form>
 <a class="link" href="/account">取消退出</a>
 {{else if eq .Screen "privacy"}}
@@ -93,11 +93,10 @@
 <h1 class="page-title">注销进度</h1>
 {{if .Deadline}}<p>撤销截止时间 <time>{{.Deadline}}</time>（UTC）。撤销后请重新登录，原授权不会恢复。</p>
 <form method="post" action="/closure/cancel">{{template "csrf" (call .CSRF "/closure/cancel")}}
-<input type="hidden" name="ticket" value="{{.Receipt}}">
+<input type="hidden" name="ticket" data-sensitive value="{{.Receipt}}">
 <label><input type="checkbox" required name="confirm"> 确认保留账号</label><button class="btn btn-primary">撤销注销</button></form>{{end}}
 <form method="post" action="/closure">{{template "csrf" (call .CSRF "/closure")}}
 <label class="field">撤销票据<input type="password" autocomplete="off" name="ticket" required></label><button class="btn btn-secondary">核对期限</button></form>
-<a href="/login">返回登录</a>
 {{else if eq .Screen "email-change"}}
 <h1 class="page-title">验证新邮箱</h1><p>{{.Email}}</p>
 <form method="post" action="/account/email" class="space-y-4">
@@ -106,7 +105,7 @@
 <label class="field">本站密码<input type="password" name="current" autocomplete="current-password" required></label>
 <button class="btn btn-primary">确认换绑邮箱</button></form>
 <a class="link" href="/account">返回账号页重发或更换地址</a>
-{{else if eq .Screen "security-error"}}<p><a class="link" href="/reauth">重新验证身份</a> · <a class="link" href="/account">返回账号安全设置</a></p>
+{{else if eq .Screen "security-error"}}<h1 class="page-title">账号安全</h1><p><a class="link" href="/reauth">重新验证身份</a> · <a class="link" href="/account">返回账号安全设置</a></p>
 {{else if eq .Screen "verify"}}
 <h1 class="page-title">验证身份</h1>
 {{if .CanEnroll}}<p class="muted">请先登记动态验证码并保存恢复码。完成后重新登录，可在「我的账户」添加设备上的通行密钥。</p>{{template "enroll" .}}{{else}}
@@ -180,8 +179,8 @@
 <form method="post" action="{{.Submit}}" class="space-y-4">{{template "csrf" (call .CSRF .Submit)}}<input type="hidden" name="email" value="{{.Email}}">
 {{template "emailCode"}}
 {{template "username"}}{{template "newPassword" "password"}}
-<p><label><input name="terms" type="checkbox" required> 同意</label> <a class="link" href="/terms" target="_blank" rel="noopener">账号服务协议</a></p>
-<p><label><input name="privacy" type="checkbox" required> 已阅读并同意</label> <a class="link" href="/privacy" target="_blank" rel="noopener">个人信息处理规则</a></p>
+<p><label><input name="terms" aria-label="同意账号服务协议" type="checkbox" required> 同意</label> <a class="link" href="/terms" target="_blank" rel="noopener">账号服务协议</a></p>
+<p><label><input name="privacy" aria-label="已阅读并同意个人信息处理规则" type="checkbox" required> 已阅读并同意</label> <a class="link" href="/privacy" target="_blank" rel="noopener">个人信息处理规则</a></p>
 <button type="submit" class="btn btn-primary">完成注册</button></form>
 {{end}}
 {{if or (eq .Screen "verify") (eq .Screen "enroll") (eq .Screen "retry")}}
@@ -192,8 +191,8 @@
   <div class="shell site-nav text-sm text-muted">
     <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="服务规则">
       <a class="hover:text-brand hover:underline" href="/developers"{{if eq .Screen "guide"}} aria-current="page"{{end}}>开发者文档</a>
-      <a class="hover:text-brand hover:underline" href="/terms">账号服务协议</a>
-      <a class="hover:text-brand hover:underline" href="/privacy">个人信息处理规则</a>
+      <a class="hover:text-brand hover:underline" href="/terms"{{if and (eq .Screen "article") (not .PrivacyDocument)}} aria-current="page"{{end}}>账号服务协议</a>
+      <a class="hover:text-brand hover:underline" href="/privacy"{{if .PrivacyDocument}} aria-current="page"{{end}}>个人信息处理规则</a>
     </nav>
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
       <span>GinkgoID {{.ReleaseVersion}}</span>

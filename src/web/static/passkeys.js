@@ -170,6 +170,12 @@
       }
     });
 
+    // 从历史记录返回后必须重新申请挑战，不能沿用上一轮设备操作的结果。
+    window.addEventListener("pagehide", () => {
+      resetRegistration();
+      form.elements.response.value = "";
+      showStatus("");
+    });
     window.addEventListener("pageshow", () => {
       button.disabled = false;
       form.removeAttribute("aria-busy");

@@ -82,6 +82,8 @@
   fieldset, .field > * { min-width: 0; }
   .field [aria-invalid="true"] { @apply border-red-700; }
   .field textarea { @apply resize-y; }
+  .field-error { @apply text-sm leading-relaxed text-red-800; }
+  .field-error:empty { @apply absolute m-0; }
 
   .notice, .error-box { @apply border-l-2 px-3 py-2 text-sm leading-relaxed; overflow-wrap: anywhere; }
   .notice { @apply border-stroke bg-soft text-brand-dark; }
@@ -125,6 +127,7 @@
   .account-heading { @apply self-start min-w-0; }
   .profile { @apply flex items-center gap-4 lg:items-start lg:flex-col; }
   .profile svg { @apply shrink-0 text-[#53846f] size-14 lg:size-20; }
+  .profile > div { @apply min-w-0; }
   .profile .page-title { @apply text-2xl; }
   .profile .muted { @apply mt-1; }
   .account-links, .admin-links { @apply flex flex-wrap gap-x-4 text-sm lg:grid lg:text-[15px]; }
@@ -151,6 +154,9 @@
     .admin-links { @apply grid grid-cols-2; }
     .admin-links h2 { @apply col-span-full; }
     .management .button-row { @apply gap-x-3; }
+    .management .btn { @apply min-h-11; }
+    .account-heading a, .settings .copy-row .btn { @apply min-h-11; }
+    .main-content label:has(> input[type="checkbox"]) { @apply inline-flex min-h-11 items-center gap-2; }
     .narrow .btn:not([aria-controls]) { @apply w-full; }
   }
 }

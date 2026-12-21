@@ -1,19 +1,19 @@
 {{define "applicationFields"}}
 <label class="field">应用名称 *<input name="title" required maxlength="100" value="{{.Title}}"></label>
-<label class="field">域名 *<input name="domain" required maxlength="243" placeholder="app.example.org" value="{{.Domain}}"></label>
-<label class="field">隐私链接 *<input name="privacy" required type="url" value="{{.Privacy}}" placeholder="https://app.example.org/privacy"></label>
+<label class="field">域名 *<input name="domain" autocapitalize="none" spellcheck="false" required maxlength="243" placeholder="app.example.org" value="{{.Domain}}"></label>
+<label class="field">隐私链接 *<input name="privacy" required type="url" spellcheck="false" value="{{.Privacy}}" placeholder="https://app.example.org/privacy"></label>
 <label><input type="checkbox" name="offline" {{if .Offline}}checked{{end}}> 请求离线刷新</label>
 <label><input type="checkbox" name="introspect" {{if .Introspect}}checked{{end}}> 允许内省本应用访问令牌</label>
 {{template "paths" .}}
 {{end}}
 {{define "paths"}}
-<label class="field">登录回调 *<input name="redirect" type="url" required value="{{.Redirect}}" placeholder="https://app.example.org/callback"></label>
-<label class="field">退出回调 *<input name="logout" type="url" required value="{{.Logout}}" placeholder="https://app.example.org/logout"></label>
+<label class="field">登录回调 *<input name="redirect" type="url" spellcheck="false" required value="{{.Redirect}}" placeholder="https://app.example.org/callback"></label>
+<label class="field">退出回调 *<input name="logout" type="url" spellcheck="false" required value="{{.Logout}}" placeholder="https://app.example.org/logout"></label>
 <p class="muted" aria-live="polite" data-check>链接须使用 HTTPS 和同一域名，不含端口或片段。</p>
 {{end}}
 {{define "management"}}
 <a class="link" href="/account">返回账号</a>
-{{if eq .Screen "manage-error"}}<p><a class="link" href="{{.Path}}">重新加载管理页</a></p>
+{{if eq .Screen "manage-error"}}<h1 class="page-title">管理操作未完成</h1><p><a class="link" href="{{.Path}}">重新加载管理页</a></p>
 {{else if eq .Screen "secret"}}
 <h1 class="page-title">保存客户端密钥</h1><p>仅显示本次，请立即保存到安全位置。遗失后需重新轮换。</p>
 <code data-sensitive>{{.Secret}}</code><p><a class="link" href="/developer">返回开发者门户</a></p>
@@ -78,7 +78,7 @@
 {{end}}{{end}}
 {{define "applicationCard"}}
 <section class="panel space-y-4">
-<h2>{{.Title}} · {{stageName .Stage}}</h2>
+<h3>{{.Title}} · {{stageName .Stage}}</h3>
 {{if .SiteOwned}}<p class="muted">站点自有应用{{if eq .Stage "dns"}} · 待本地运维启用{{end}}</p>{{end}}
 <p>{{.Domain}} · 修订 {{.Revision}}</p><code>{{.ID}}</code>
 <p>隐私链接 {{.Privacy}}</p><p>登录回调 {{.Redirect}}</p><p>退出回调 {{.Logout}}</p>
@@ -117,9 +117,10 @@
 {{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}{{template "paths" .}}
 <button name="op" value="paths" class="btn btn-secondary">保存回调</button></form></details>{{end}}
 {{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}
-<details><summary>发布授权说明修订</summary><form method="post" action="{{.Path}}" class="space-y-4">
+<details><summary>发布授权说明修订</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">
 {{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}
-<label class="field">隐私链接<input name="privacy" required type="url" value="{{.Privacy}}"></label>
+<label class="field">隐私链接 *<input name="privacy" required type="url" spellcheck="false" value="{{.Privacy}}"></label>
+<p class="muted" aria-live="polite" data-check>链接须与申请域名一致。</p>
 <label><input type="checkbox" name="confirm" required> 确认该应用的旧授权失效，用户需要重新同意</label>
 <button name="op" value="notice" class="btn btn-secondary">发布修订</button></form></details>
 <details><summary>处置密钥泄露</summary><form method="post" action="{{.Path}}" class="space-y-4">

@@ -1,4 +1,4 @@
 .main-content select {padding:.6rem;font:inherit;color:inherit;background:inherit}
 .main-content summary {font-weight:600}
-.main-content input:invalid:not(:placeholder-shown):focus {outline:2px solid #b65c26}
+.management input[aria-invalid="true"]:focus {outline:2px solid #b65c26}
 .main-content [data-proof], .main-content [data-sensitive] {display:block;user-select:all}

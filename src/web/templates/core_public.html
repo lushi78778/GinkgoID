@@ -19,13 +19,13 @@
     <dl class="guide-endpoints">
       <div><dt class="muted">Issuer</dt><dd class="copy-row" data-copy-group>
         <code id="guide-issuer">{{.Issuer}}</code>
-        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-issuer" hidden>复制</button>
+        <button class="btn btn-secondary btn-small" type="button" aria-label="复制 Issuer" data-copy="guide-issuer" hidden>复制</button>
         <span class="sr-only" role="status"></span>
       </dd></div>
       {{if .OIDCEnabled}}
       <div><dt class="muted">Discovery 元数据</dt><dd class="copy-row" data-copy-group>
         <a class="link" href="{{.Issuer}}/.well-known/openid-configuration" id="guide-discovery">{{.Issuer}}/.well-known/openid-configuration</a>
-        <button class="btn btn-secondary btn-small" type="button" data-copy="guide-discovery" hidden>复制</button>
+        <button class="btn btn-secondary btn-small" type="button" aria-label="复制 Discovery 元数据地址" data-copy="guide-discovery" hidden>复制</button>
         <span class="sr-only" role="status"></span>
       </dd></div>
       {{else}}<div><dt class="muted">协议服务</dt><dd>本站暂未启用 OIDC</dd></div>{{end}}

@@ -19,6 +19,9 @@ function otp(secret) {
  try {
   const page = await browser.newPage({ignoreHTTPSErrors:true, viewport:{width:Number(process.env.GINKGOID_VIEWPORT || 390),height:844}});
   page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  const watchErrors = pg => pg.on('pageerror', error => pageErrors.push(error.name));
+  watchErrors(page);
   page.on('response', r => {
     if (r.request().isNavigationRequest() || r.status() >= 400) console.log(new URL(r.url()).pathname, r.status());
   });
@@ -28,7 +31,23 @@ function otp(secret) {
   const click = name => page.getByRole('button',{name,exact:true}).click();
   const fill = (name,value) => page.locator('input[name='+name+']:visible').fill(value);
   const wait = path => page.waitForURL(origin+path);
-  const fits = async () => assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const fits = async (pg = page) => assert(await pg.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  // 在两个常规视口之外复核最窄布局，随后恢复尺寸，避免影响后续桌面断言。
+  const narrow = async (pg = page) => {
+    const viewport = pg.viewportSize();
+    await pg.setViewportSize({...viewport,width:320});
+    try {
+      await fits(pg);
+      assert(await pg.evaluate(() => {
+        const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
+        const descriptions = [...document.querySelectorAll('[aria-describedby]')];
+        return new Set(ids).size === ids.length &&
+          descriptions.every(el => el.getAttribute('aria-describedby').split(/\s+/).every(id => document.getElementById(id)));
+      }));
+    } finally {
+      await pg.setViewportSize(viewport);
+    }
+  };
   let password='local-only-password';
   const login=async()=>{
     await fill('username','webuser');await click('下一步');
@@ -48,6 +67,7 @@ function otp(secret) {
   for(const [path,title] of [['/terms','GinkgoID 账号服务协议'],['/privacy','GinkgoID 个人信息处理规则']]){
     await page.goto(origin+path);
     assert.equal(await page.title(),title);
+    assert.equal(await page.locator('footer [aria-current="page"]').getAttribute('href'),path);
     const article=page.locator('main > article');
     await article.getByRole('heading',{name:title,exact:true}).waitFor();
     const grid=article.locator('dl.details-grid');
@@ -61,16 +81,28 @@ function otp(secret) {
   await page.getByRole('heading', {name:'登录 GinkgoID',exact:true}).waitFor();
   assert.equal(await page.locator('main').getAttribute('data-page'), 'login');
   assert.equal(await page.locator('main .brand-mark').isVisible(), true);
+  assert.equal(await page.title(),'登录 · GinkgoID');
+  await narrow();
   await fits();
   await page.goto(origin+'/register');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').getAttribute('href'),'#main');
   await page.keyboard.press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'),'main');
   await fill('email','bad');await click('发送验证码');
   assert(await page.locator('[name=email]:invalid').count());
   await fill('email','webuser@example.org');await page.keyboard.press('Enter');
   await page.waitForSelector('[name=code]');await fill('code',(await lines.next()).value);
-  await fill('username','webuser');await fill('password',password);
+  await fill('username','webuser');
+  // 6 个非 BMP 字符在原生 minlength 中占 12 个 UTF-16 单元，服务端按 6 个字符处理。
+  await fill('password','🌱'.repeat(6));
+  assert.match(await page.locator('[data-password-status]').innerText(),/12/);
+  await fill('password','杏'.repeat(342));
+  assert.match(await page.locator('[data-password-status]').innerText(),/1024/);
+  await fill('password',password);
+  assert.equal(await page.locator('[data-new-password]').getAttribute('aria-invalid'),null);
+  assert.equal(await page.getByRole('checkbox',{name:'同意账号服务协议'}).count(),1);
+  await narrow();
   await page.check('[name=terms]');await page.check('[name=privacy]');await fits();
   await click('完成注册');await wait('/login');await login();await wait('/account');
   await page.getByRole('heading', {name:'我的账号',exact:true}).waitFor();
@@ -97,9 +129,18 @@ function otp(secret) {
   await page.check('form[action="/account/passkey/remove"] [name=confirm]');
   await click('移除通行密钥');await page.locator('form[action="/account/passkey/remove"]').waitFor({state:'detached'});
   assert.strictEqual(await page.locator('form[action="/account/passkey/remove"]').count(),0);
-  await page.getByText('修改密码',{exact:true}).click();
+  await page.locator('#account-password > summary').focus();
+  await page.keyboard.press('Enter');
+  assert(await page.locator('#account-password').evaluate(el => el.open));
+  await narrow();
   await fill('current',password);password='updated-local-only-password';
-  await fill('next',password);await fill('repeat',password);await fits();
+  await fill('next',password);await fill('repeat','mismatched-password');
+  await click('保存新密码');
+  assert.equal(await page.locator(':focus').getAttribute('name'),'repeat');
+  assert.match(await page.locator('[data-password-status]').innerText(),/不一致/);
+  await fill('repeat',password);
+  assert.equal(await page.locator('[data-password-status]').textContent(),'');
+  await fits();
   await click('保存新密码');await page.getByRole('heading',{name:'我的账号',exact:true}).waitFor();
   console.log('Chromium: passkey removal and password replacement OK');
   await page.getByText('更换邮箱',{exact:true}).click();
@@ -131,6 +172,16 @@ function otp(secret) {
   await page.check('form[action="/account/close"] [name=confirm]');
   await click('进入注销冷静期');await wait('/closure');
   await page.locator('time').waitFor();await fits();
+  assert.equal(await page.getByRole('link',{name:'返回登录',exact:true}).count(),1);
+  // 合成历史缓存事件，只检查清理钩子，不依赖当前浏览器是否缓存 no-store 响应。
+  assert(await page.evaluate(() => {
+    const ticket = document.querySelector('input[type=hidden][name=ticket]');
+    const box = document.querySelector('input[name=confirm]');
+    if (!ticket?.value || !box) return false;
+    box.checked = true;
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    return !ticket.value && !box.checked;
+  }));
   assert.equal((await page.reload()).request().method(),'GET');
   await page.locator('time').waitFor();
   await page.goto(origin+'/account');await wait('/login');
@@ -221,11 +272,26 @@ function otp(secret) {
   await click('使用通行密钥登录');await wait('/account');
   console.log('Chromium: activated administrator can sign in with a passkey');
   const act=async (pg,name)=>pg.getByRole('button',{name,exact:true}).click();
+  watchErrors(successor);
   await successor.goto(origin+'/developer');
   await successor.getByText('申请接入',{exact:true}).click();
   for(const [k,v] of Object.entries({title:'测试门户',domain:'demo.example.org',privacy:'https://demo.example.org/privacy',redirect:'https://demo.example.org/callback',logout:'https://demo.example.org/logout'})){
     await successor.fill('[name='+k+']',v);
   }
+  const callback = successor.locator('[name=redirect]:visible');
+  const domain = successor.locator('[name=domain]:visible');
+  await domain.fill('demo.example.123');
+  assert.equal(await domain.getAttribute('aria-invalid'),'true');
+  await domain.fill('demo.example.org');
+  for (const url of ['https://demo.example.org:443/cb','https://other.example.org/cb','https://demo.example.org/回调','https://demo.example.org/cb?%73tate=1']) {
+    await callback.fill(url);
+    assert.equal(await callback.getAttribute('aria-invalid'),'true');
+  }
+  await act(successor,'保存草稿');
+  assert.equal(await successor.locator(':focus').getAttribute('name'),'redirect');
+  await callback.fill('https://demo.example.org/callback');
+  assert.equal(await callback.getAttribute('aria-invalid'),null);
+  await narrow(successor);
   await act(successor,'保存草稿');
   await act(successor,'提交申请');
   await act(successor,'验证并送审');
@@ -235,6 +301,9 @@ function otp(secret) {
   await fill('reason','请修改应用名');await act(page,'退回修改');
   await successor.reload();
   await successor.getByText('修改申请',{exact:true}).click();
+  await narrow(successor);
+  const hints = await successor.locator('[data-check]').evaluateAll(nodes => nodes.map(node => node.id));
+  assert(hints.length>=2 && new Set(hints).size===hints.length);
   await successor.fill('input[name=title]:visible','测试门户新版');
   await act(successor,'保存修改');await act(successor,'提交申请');await act(successor,'验证并送审');
   await page.reload();await act(page,'批准接入');
@@ -258,6 +327,7 @@ function otp(secret) {
   await page.reload();await act(pausedRP,'恢复应用');
   await page.goto(origin+'/admin/users');
   await page.getByText(subject,{exact:true}).waitFor();
+  await narrow();
   await page.check('form[action="/admin/download"] [name=confirm]');
   await download('下载账号清单','users.csv');
   await page.goto(origin+'/admin/audit');
@@ -311,6 +381,7 @@ function otp(secret) {
   await page.goto(origin+'/developer');
   assert.equal(await page.getByText('站点自有示例',{exact:false}).count(),0);
   await successor.close();
+  assert.deepEqual(pageErrors,[]);
   console.log('Chromium: last administrator transfer, session invalidation and site RP ownership OK');
   console.log('Chromium: TOTP, first-only isolation, logout, mobile and desktop widths OK');
  } finally {await browser.close();}

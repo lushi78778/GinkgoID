@@ -33,7 +33,35 @@ window.addEventListener('pagehide', (event) => {
     if ('value' in el) el.value = '';
     el.textContent = '';
   }
+  // 浏览器恢复历史页时，高风险操作需要用户重新勾选确认。
+  for (const box of document.querySelectorAll('input[type="checkbox"][name="confirm"]')) box.checked = false;
   for (const el of document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"], input[name="saved"]')) {
     el.value = '';
   }
 });
+
+// 与服务端一致，长度下限按 Unicode 码点、上限按 UTF-8 字节数计算。只提示，不截断输入。
+for (const field of document.querySelectorAll('[data-new-password]')) {
+  const repeat = field.form.elements.namedItem('repeat');
+  const status = field.form.querySelector('[data-password-status]');
+  const validate = () => {
+    const value = field.value;
+    let message = '';
+    if (value && [...value].length < 12) message = '新密码至少需要 12 个字符';
+    else if (new TextEncoder().encode(value).length > 1024) message = '新密码不能超过 1024 个 UTF-8 字节';
+    const mismatch = repeat?.value && repeat.value !== value ? '两次输入的新密码不一致' : '';
+    field.setCustomValidity(message);
+    if (repeat) repeat.setCustomValidity(mismatch);
+    for (const input of [field, repeat]) {
+      if (!input) continue;
+      if (input.validity.customError) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+    const text = message || mismatch;
+    if (status.textContent !== text) status.textContent = text;
+  };
+  field.addEventListener('input', validate);
+  repeat?.addEventListener('input', validate);
+  // 从浏览器历史恢复后按当前表单值重算，避免旧错误阻止再次提交。
+  window.addEventListener('pageshow', validate);
+}

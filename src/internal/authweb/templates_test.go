@@ -69,3 +69,22 @@ func TestPageAssetsAndFields(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserTitle(t *testing.T) {
+	for _, tc := range []struct {
+		p    page
+		want string
+	}{
+		{page{Screen: "article", DocumentTitle: "GinkgoID 账号服务协议"}, "GinkgoID 账号服务协议"},
+		{page{Screen: "apps"}, "开发者门户 · GinkgoID"},
+		{page{Screen: "apps", Admin: true}, "接入审核与客户端管理 · GinkgoID"},
+		{page{Screen: "external", Mode: "signup"}, "第三方注册 · GinkgoID"},
+		{page{Screen: "external", Mode: "bind"}, "确认绑定 · GinkgoID"},
+		{page{Screen: "password", Name: "private-user"}, "输入密码 · GinkgoID"},
+		{page{Screen: "consent", Hint: "private-hint"}, "确认授权 · GinkgoID"},
+	} {
+		if got := tc.p.BrowserTitle(); got != tc.want {
+			t.Errorf("页面 %s 的标题为 %q，预期 %q", tc.p.Screen, got, tc.want)
+		}
+	}
+}
