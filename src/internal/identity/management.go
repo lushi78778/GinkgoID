@@ -123,6 +123,15 @@ func (o Operator) ManageUser(ctx context.Context, s *storage.Store, subject stri
 			if status != StatusDisabled {
 				return ErrInvalidState
 			}
+			if policy.ClientMode == ClientModeAllowlist {
+				var hasPassword bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM user_passwords WHERE user_id=?)", id).Scan(&hasPassword); err != nil {
+					return err
+				}
+				if !hasPassword {
+					return FieldError("已退役的共享账号不能启用")
+				}
+			}
 			err = setStatus(ctx, tx, id, status, StatusActive)
 			if err == nil && admin {
 				var ok bool

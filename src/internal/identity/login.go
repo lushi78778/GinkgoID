@@ -29,7 +29,7 @@ func NewBrowserToken() string {
 
 // 公开共享权限需在扣减预算和签发会话时使用同一条件。其他账号均使用个人账号额度。
 const sharedLoginPolicy = `a.client_mode='allowlist' AND a.can_edit_identity=0 AND a.can_bind_external=0
- AND a.can_close_account=0 AND a.can_export_data=0 AND a.require_mfa=0
+ AND a.can_close_account=0 AND a.can_export_data=0 AND a.require_mfa=0 AND NOT EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id)
  AND NOT EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id)
  AND EXISTS(SELECT 1 FROM account_allowed_clients ac WHERE ac.user_id=u.id)`
 

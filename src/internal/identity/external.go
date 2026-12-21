@@ -258,7 +258,7 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
  EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id),
  EXISTS(SELECT 1 FROM login_totp t WHERE t.user_id=u.id AND t.recovery_hash IS NULL)
  FROM users u JOIN external_links l ON l.user_id=u.id JOIN account_policies a ON a.user_id=u.id JOIN user_emails m ON m.user_id=u.id
- WHERE l.provider=? AND l.upstream_id=? AND u.id=? AND u.status='active' AND u.security_version=?`, e.provider, upID, id, version).Scan(&required, &registered, &active)
+ WHERE a.client_mode='all' AND l.provider=? AND l.upstream_id=? AND u.id=? AND u.status='active' AND u.security_version=?`, e.provider, upID, id, version).Scan(&required, &registered, &active)
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}

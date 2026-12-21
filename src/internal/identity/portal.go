@@ -220,6 +220,9 @@ func (o Operator) Apply(ctx context.Context, s *storage.Store, in Application, o
 				if err := editable(ctx, tx, a.Owner); err != nil {
 					return err
 				}
+				if a.Owner == p.id {
+					reason = "管理员审批本人申请"
+				}
 				a.Stage = "unclaimed"
 				reserved = a.Domain
 				// 未领取前保持暂停，随机占位摘要没有可用的明文。

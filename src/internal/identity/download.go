@@ -159,6 +159,12 @@ func (o Operator) Download(parent context.Context, s *storage.Store, admin bool,
 	downloads.busy[p.id] = true
 	downloads.Unlock()
 	defer func() { downloads.Lock(); delete(downloads.busy, p.id); downloads.Unlock() }()
+	// 预算按生成尝试计费，打包失败也不返还。交付前仍须重新核对资格。
+	if err := s.WithTx(ctx, func(tx *storage.Store) error {
+		return reserveBudget(ctx, tx, "privacy-export", digestKey(strconv.FormatInt(p.id, 10)), 3, 600, time.Now().Unix())
+	}); err != nil {
+		return err
+	}
 	data, err := packageExport(ctx, s, p.id, admin)
 	if err != nil {
 		return err
@@ -173,9 +179,6 @@ func (o Operator) Download(parent context.Context, s *storage.Store, admin bool,
 			return ErrForbidden
 		}
 		if err := check(tx); err != nil {
-			return err
-		}
-		if err := reserveBudget(ctx, tx, "privacy-export", digestKey(strconv.FormatInt(p.id, 10)), 3, 600, now); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO privacy_events VALUES(?,?,?,'generated',?)", event[:], p.id, kind, now)

@@ -11,7 +11,7 @@ import (
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
-// siteOwner 仅供持有独占实例锁的运维命令使用。在线申请人与审核人仍须分离。
+// siteOwner 仅供持有独占实例锁的运维命令使用。在线自审单独记录审计原因。
 func siteOwner(ctx context.Context, tx *storage.Store, name string) (int64, error) {
 	var id int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", name).Scan(&id); err != nil {
@@ -149,4 +149,59 @@ func ActivateSiteApp(ctx context.Context, st *storage.Store, h *Hasher, owner, a
 		return "", err
 	}
 	return secret, nil
+}
+
+// MaintainShared 仅供独占运维命令使用。退役保留主体及审计，移除密码和绑定，不影响 RP 本身。
+func MaintainShared(ctx context.Context, s *storage.Store, h *Hasher, admin, name, password string, retire bool) error {
+	var encoded string
+	if !retire {
+		if h == nil || ValidatePassword(password) != nil {
+			return ErrInvalidInput
+		}
+		var err error
+		encoded, err = h.HashContext(ctx, password)
+		if err != nil {
+			return err
+		}
+	}
+	return s.WithTx(ctx, func(tx *storage.Store) error {
+		actor, err := siteOwner(ctx, tx, admin)
+		if err != nil {
+			return err
+		}
+		var id int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE username_key=?", name).Scan(&id); err != nil {
+			return err
+		}
+		if err := tx.LockUser(ctx, id); err != nil {
+			return err
+		}
+		u, err := UserByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		var eligible bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN account_policies a ON a.user_id=u.id JOIN user_passwords p ON p.user_id=u.id WHERE u.id=? AND u.status IN ('active','disabled') AND `+sharedLoginPolicy+")", id).Scan(&eligible); err != nil {
+			return err
+		}
+		if !eligible || u.Username != name {
+			return ErrForbidden
+		}
+		now := time.Now().Unix()
+		op := "shared_rotate"
+		if retire {
+			op = "shared_retire"
+			for _, q := range []string{"UPDATE users SET status='disabled' WHERE id=?", "DELETE FROM user_passwords WHERE user_id=?", "DELETE FROM account_allowed_clients WHERE user_id=?"} {
+				if _, err := tx.Exec(ctx, q, id); err != nil {
+					return err
+				}
+			}
+		} else if _, err := tx.Exec(ctx, "UPDATE user_passwords SET encoded_hash=?,changed_at=? WHERE user_id=?", encoded, now, id); err != nil {
+			return err
+		}
+		if err := bumpSecurityVersion(ctx, tx, id); err != nil {
+			return err
+		}
+		return auditManagement(ctx, tx, actor, u.Subject, op, "本地独占维护共享账号", now)
+	})
 }

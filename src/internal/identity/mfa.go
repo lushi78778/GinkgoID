@@ -91,6 +91,12 @@ func withProof(ctx context.Context, s *storage.Store, token, browser string, clo
 // 密码计算等耗时操作完成后，复用读预检的目标，在同一账号锁下重新验证凭据。
 func withLockedProof(ctx context.Context, s *storage.Store, pre factorProof, token, browser string, clock func() int64, fn func(*storage.Store, factorProof, int64) error) error {
 	return s.WithTx(ctx, func(tx *storage.Store) error {
+		// 管理员因素恢复会暂时改变可用资格，与交接和注销按相同顺序串行。
+		if pre.admin {
+			if err := tx.LockAdministration(ctx); err != nil {
+				return err
+			}
+		}
 		if err := tx.LockUser(ctx, pre.id); err != nil {
 			return err
 		}

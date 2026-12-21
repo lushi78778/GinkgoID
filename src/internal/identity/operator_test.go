@@ -34,6 +34,12 @@ func TestManagementReadSnapshot(t *testing.T) {
 			}
 		}
 		denied(b, ErrForbidden)
+		key := digestKey(a.Token)
+		if _, err := st.Exec(ctx, "UPDATE login_credentials SET auth_method='external' WHERE token_hash=?", key[:]); err != nil {
+			t.Fatal(err)
+		}
+		denied(a, ErrForbidden)
+		a = loginOperator(t, st, h, owner, "admin-password-123")
 		denied(Operator{a.Token, NewBrowserToken()}, ErrInvalidCredentials)
 		if err := a.ManageUser(ctx, st, next.Subject, securityVersion(t, st, next.ID), "promote", "准备交接", ""); err != nil {
 			t.Fatal(err)

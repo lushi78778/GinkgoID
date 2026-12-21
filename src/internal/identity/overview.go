@@ -96,7 +96,7 @@ func (o Operator) Account(ctx context.Context, st *storage.Store, now int64, app
 		if err != nil {
 			return err
 		}
-		if p.admin {
+		if p.admin && p.method == "verified" {
 			out.Admin, err = IsUsableAdmin(ctx, tx, p.id)
 			if err != nil {
 				return err

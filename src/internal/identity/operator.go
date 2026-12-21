@@ -57,6 +57,10 @@ func (o Operator) actor(ctx context.Context, s *storage.Store, admin, strong boo
 		return p, ErrForbidden
 	}
 	if admin {
+		// 管理列表也要求本站验证。写入仍由 strong 单独限制五分钟时效。
+		if p.method != "verified" {
+			return p, ErrForbidden
+		}
 		ok, err := IsUsableAdmin(ctx, s, p.id)
 		if err != nil {
 			return p, err

@@ -122,6 +122,24 @@ func TestSiteAppProvisioning(t *testing.T) {
 		if _, err := LoginPassword(ctx, s, h, "demo", "public-password-123", "resume-demo", NewBrowserToken(), now); err != nil {
 			t.Fatal("恢复唯一绑定后可以重新登录", err)
 		}
+		if err := MaintainShared(ctx, s, h, root.Username, root.Username, "another-password", false); !errors.Is(err, ErrForbidden) {
+			t.Fatal(err)
+		}
+		if err := MaintainShared(ctx, s, h, root.Username, "demo", "another-password", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := shared.Session(ctx, s, now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatal(err)
+		}
+		if _, err := LoginPassword(ctx, s, h, "demo", "another-password", "rotate", NewBrowserToken(), now); err != nil {
+			t.Fatal(err)
+		}
+		if err := MaintainShared(ctx, s, nil, root.Username, "demo", "", true); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.ManageUser(ctx, s, u.Subject, securityVersion(t, s, id), "enable", "test", ""); err == nil {
+			t.Fatal("已退役账号被重新启用")
+		}
 		manual, err := PrepareSiteApp(ctx, s, root.Username, Application{Title: "Demo 2", Domain: "other.example.org", Privacy: "https://other.example.org/terms", Redirect: "https://other.example.org/callback", Logout: "https://other.example.org/"}, now)
 		if err != nil {
 			t.Fatal(err)

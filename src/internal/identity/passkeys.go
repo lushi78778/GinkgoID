@@ -276,7 +276,7 @@ func (k *Passkeys) FinishLogin(ctx context.Context, browser string, response []b
  EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='admin'),
  EXISTS(SELECT 1 FROM login_totp t JOIN login_recovery_codes c ON c.user_id=t.user_id WHERE t.user_id=u.id AND t.recovery_hash IS NULL)
  FROM users u JOIN account_policies a ON a.user_id=u.id JOIN user_emails e ON e.user_id=u.id JOIN login_passkeys k ON k.user_id=u.id
- WHERE u.id=? AND u.status='active' AND u.security_version=? AND k.key_hash=? AND k.frozen_at IS NULL`, u.id, version, hash[:]).Scan(&current, &required, &p.admin, &ready)
+ WHERE a.client_mode='all' AND u.id=? AND u.status='active' AND u.security_version=? AND k.key_hash=? AND k.frozen_at IS NULL`, u.id, version, hash[:]).Scan(&current, &required, &p.admin, &ready)
 		if storage.IsNoRows(err) {
 			return ErrInvalidCredentials
 		}
