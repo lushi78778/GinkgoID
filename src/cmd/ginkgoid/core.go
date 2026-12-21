@@ -16,8 +16,9 @@ import (
 
 type coreRuntime struct {
 	*storage.Store
-	lock  *storage.Lock
-	stats coreStats
+	lock          *storage.Lock
+	stats         coreStats
+	passwordStats func() identity.HashStats
 }
 
 // openRuntime 先锁定实例再校验结构。服务入口不初始化或升级业务库。

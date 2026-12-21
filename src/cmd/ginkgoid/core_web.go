@@ -92,6 +92,7 @@ func coreHandler(ctx context.Context, rt *coreRuntime, jobs coreJobs, lookup fun
 	if err != nil {
 		return nil, err
 	}
+	rt.passwordStats = app.PasswordStats
 	rateLimitEnabled, err := loadIngressRateLimitEnabled(lookup)
 	if err != nil {
 		return nil, err

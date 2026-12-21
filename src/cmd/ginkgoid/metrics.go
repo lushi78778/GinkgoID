@@ -107,6 +107,17 @@ func (rt *coreRuntime) metrics(addr string) (net.Listener, *http.Server, error) 
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		if rt.passwordStats != nil {
+			h := rt.passwordStats()
+			fmt.Fprintf(w, `ginkgoid_hash_active %d
+ginkgoid_hash_waiting %d
+ginkgoid_hash_wait_total %d
+ginkgoid_hash_wait_seconds_total %.6f
+ginkgoid_hash_queue_full_total %d
+ginkgoid_hash_timeouts_total %d
+ginkgoid_hash_canceled_total %d
+`, h.Active, h.Waiting, h.Waits, h.WaitTime.Seconds(), h.Full, h.TimedOut, h.Canceled)
+		}
 		db, wal := rt.PoolStats()
 		m := &rt.stats
 		fmt.Fprintf(w, `ginkgoid_http_requests_total %d

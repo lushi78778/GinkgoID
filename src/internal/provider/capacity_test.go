@@ -121,11 +121,13 @@ func TestCapacity(t *testing.T) {
 								lat[i] = time.Since(start)
 							})
 						}
+						initial := hasher.Stats()
 						before, _ := s.PoolStats()
 						start := time.Now()
 						close(gate)
 						wg.Wait()
 						elapsed := time.Since(start)
+						final := hasher.Stats()
 						after, wal := s.PoolStats()
 						stats, err := summarizeCapacity(lat, errs)
 						must(err)
@@ -138,12 +140,12 @@ func TestCapacity(t *testing.T) {
 						timed := capacityPercentiles(stats.timed)
 						var mem runtime.MemStats
 						runtime.ReadMemStats(&mem)
-						t.Logf("CAP %s %d %d %s %d completed=%d qps=%.2f success_p50_us=%d success_p95_us=%d success_p99_us=%d rejected=%d rejected_p50_us=%d rejected_p95_us=%d rejected_p99_us=%d timed=%d timed_p50_us=%d timed_p95_us=%d timed_p99_us=%d elapsed_us=%d pool_wait_count=%d pool_wait_us=%d wal_bytes=%d mem_sys_bytes=%d",
+						t.Logf("CAP %s %d %d %s %d completed=%d qps=%.2f success_p50_us=%d success_p95_us=%d success_p99_us=%d rejected=%d rejected_p50_us=%d rejected_p95_us=%d rejected_p99_us=%d timed=%d timed_p50_us=%d timed_p95_us=%d timed_p99_us=%d elapsed_us=%d pool_wait_count=%d pool_wait_us=%d wal_bytes=%d mem_sys_bytes=%d hash_wait_us=%d hash_full=%d hash_timeout=%d",
 							d, size, c, kind, round,
 							len(stats.success), float64(len(stats.success))/elapsed.Seconds(), success.p50, success.p95, success.p99,
 							len(stats.rejected), rejected.p50, rejected.p95, rejected.p99,
 							len(stats.timed), timed.p50, timed.p95, timed.p99,
-							elapsed.Microseconds(), after.WaitCount-before.WaitCount, (after.WaitDuration - before.WaitDuration).Microseconds(), wal, mem.Sys)
+							elapsed.Microseconds(), after.WaitCount-before.WaitCount, (after.WaitDuration - before.WaitDuration).Microseconds(), wal, mem.Sys, (final.WaitTime - initial.WaitTime).Microseconds(), final.Full-initial.Full, final.TimedOut-initial.TimedOut)
 					}
 				}
 			}

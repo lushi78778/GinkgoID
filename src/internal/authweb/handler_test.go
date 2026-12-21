@@ -564,3 +564,13 @@ func TestPortalBoundaries(t *testing.T) {
 		post(html, "/developer", url.Values{"op": {"save"}, "revision": {"0"}, "title": {"demo"}, "domain": {"demo.example.org"}, "privacy": {"https://demo.example.org/privacy"}, "redirect": {"https://demo.example.org/cb"}, "logout": {"https://demo.example.org/logout"}}, 403)
 	})
 }
+
+func TestPasswordBusyResponse(t *testing.T) {
+	r := httptest.NewRequest("POST", "/login", nil)
+	r.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	new(handler).respondPage(w, r, new(page), identity.ErrHasherBusy)
+	if w.Code != 503 || w.Header().Get("Retry-After") != "1" || !strings.Contains(w.Body.String(), "繁忙") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

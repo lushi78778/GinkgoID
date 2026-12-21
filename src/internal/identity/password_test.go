@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testHasher(t *testing.T) *Hasher {
@@ -152,5 +153,46 @@ func TestDummyNeverAuthenticates(t *testing.T) {
 	h := testHasher(t)
 	if ok, err := h.Verify(context.Background(), "", "ginkgoid-dummy-password-for-timing"); err != nil || ok {
 		t.Fatal("虚拟摘要不能通过身份验证", err)
+	}
+}
+
+func TestHasherQueue(t *testing.T) {
+	h := testHasher(t)
+	for range cap(h.sem) {
+		h.sem <- struct{}{}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, cap(h.queue))
+	for range cap(h.queue) {
+		go func() { _, err := h.Verify(ctx, "", "dummy"); done <- err }()
+	}
+	deadline := time.Now().Add(800 * time.Millisecond)
+	for h.Stats().Waiting != cap(h.queue) {
+		if time.Now().After(deadline) {
+			t.Fatal(h.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := h.HashContext(t.Context(), "queue saturated"); !errors.Is(err, ErrHasherBusy) {
+		t.Fatal(err)
+	}
+	cancel()
+	for range cap(h.queue) {
+		if !errors.Is(<-done, context.Canceled) {
+			t.Fatal("等待未取消")
+		}
+	}
+	if _, err := h.Verify(t.Context(), "", "dummy"); !errors.Is(err, ErrHasherBusy) {
+		t.Fatal(err)
+	}
+	for range cap(h.sem) {
+		h.release()
+	}
+	if _, err := h.HashContext(ctx, "already canceled"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if s := h.Stats(); s.Waiting != 0 || s.Active != 0 || s.Full != 1 || s.TimedOut != 1 || s.Canceled != 21 || s.Waits != 21 || s.WaitTime < time.Second {
+		t.Fatal(s)
 	}
 }

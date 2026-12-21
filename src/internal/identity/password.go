@@ -13,6 +13,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -83,10 +84,12 @@ func validatePasswordEncoding(raw string) error {
 
 // Hasher 绑定密码参数、并发许可与随机源。Hash/Verify 通过同一信号量限制同时进行的 Argon2id 计算。
 type Hasher struct {
-	params PasswordParams
-	sem    chan struct{}
-	rand   io.Reader
-	dummy  string
+	params                                  PasswordParams
+	sem                                     chan struct{}
+	queue                                   chan struct{}
+	waits, waitNS, full, timedOut, canceled atomic.Int64
+	rand                                    io.Reader
+	dummy                                   string
 }
 
 // NewHasher 校验参数并预生成同成本虚拟摘要，使未知账号或未设密码时的校验耗时与真实账号一致。
@@ -100,7 +103,7 @@ func NewHasher(params PasswordParams, maxConcurrency int, r io.Reader) (*Hasher,
 	if r == nil {
 		r = rand.Reader
 	}
-	h := &Hasher{params: params, sem: make(chan struct{}, maxConcurrency), rand: r}
+	h := &Hasher{params: params, sem: make(chan struct{}, maxConcurrency), queue: make(chan struct{}, 10*maxConcurrency), rand: r}
 	dummy, err := h.HashContext(context.Background(), "ginkgoid-dummy-password-for-timing")
 	if err != nil {
 		return nil, err
@@ -148,22 +151,56 @@ func (h *Hasher) Verify(ctx context.Context, encoded, password string) (bool, er
 	return subtle.ConstantTimeCompare(computed, key) == 1 && !missing, nil
 }
 
+// HashStats 只记录调度结果，启动时生成的虚拟摘要不产生等待样本。
+type HashStats struct {
+	Active, Waiting                 int
+	Waits, Full, TimedOut, Canceled int64
+	WaitTime                        time.Duration
+}
+
+// Stats 无需暂停散列任务，各计数独立采样。
+func (h *Hasher) Stats() HashStats {
+	return HashStats{Active: len(h.sem), Waiting: len(h.queue), Waits: h.waits.Load(), Full: h.full.Load(), TimedOut: h.timedOut.Load(), Canceled: h.canceled.Load(), WaitTime: time.Duration(h.waitNS.Load())}
+}
+
+// 每个计算槽最多允许十个候选排队，避免慢请求占满全站 HTTP 并发。
+// 已经进入 Argon2id 的计算不能被取消，必须持有许可直至计算结束。
 func (h *Hasher) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		h.canceled.Add(1)
+		return err
+	}
 	select {
 	case h.sem <- struct{}{}:
-		return nil
 	default:
+		select {
+		case h.queue <- struct{}{}:
+		default:
+			h.full.Add(1)
+			return ErrHasherBusy
+		}
+		start := time.Now()
+		h.waits.Add(1)
+		defer func() { <-h.queue; h.waitNS.Add(time.Since(start).Nanoseconds()) }()
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		select {
+		case h.sem <- struct{}{}:
+		case <-timer.C:
+			h.timedOut.Add(1)
+			return ErrHasherBusy
+		case <-ctx.Done():
+			h.canceled.Add(1)
+			return ctx.Err()
+		}
 	}
-	timer := time.NewTimer(time.Second)
-	defer timer.Stop()
-	select {
-	case h.sem <- struct{}{}:
-		return nil
-	case <-timer.C:
-		return ErrHasherBusy
-	case <-ctx.Done():
-		return ctx.Err()
+	// 取消与许可可能同时就绪，开始分配内存前再检查一次。
+	if err := ctx.Err(); err != nil {
+		h.release()
+		h.canceled.Add(1)
+		return err
 	}
+	return nil
 }
 
 func (h *Hasher) release() { <-h.sem }

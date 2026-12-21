@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lushi78778/GinkgoID/src/internal/identity"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 	"github.com/lushi78778/GinkgoID/src/internal/storage/storagetest"
 )
@@ -26,6 +27,9 @@ func TestOperationalHealth(t *testing.T) {
 		}
 		defer lock.Release()
 		rt := &coreRuntime{Store: s, lock: lock}
+		rt.passwordStats = func() identity.HashStats {
+			return identity.HashStats{Waiting: 3, WaitTime: 1500 * time.Millisecond, Full: 2}
+		}
 		probe := coreProbe(rt)
 		check := func(path string, status int) {
 			t.Helper()
@@ -114,6 +118,11 @@ func TestOperationalHealth(t *testing.T) {
 		w = httptest.NewRecorder()
 		srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
 		data, _ := io.ReadAll(w.Result().Body)
+		for _, want := range []string{"ginkgoid_hash_waiting 3", "ginkgoid_hash_wait_seconds_total 1.500000", "ginkgoid_hash_queue_full_total 2"} {
+			if !strings.Contains(string(data), want) {
+				t.Error("缺少指标", want)
+			}
+		}
 		if strings.Contains(string(data), "sensitive") || !strings.Contains(string(data), "ginkgoid_http_rejected_total 1") || !strings.Contains(string(data), "ginkgoid_write_probe_errors_total 2") {
 			t.Fatal("指标错误")
 		}

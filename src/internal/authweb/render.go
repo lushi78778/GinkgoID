@@ -136,6 +136,10 @@ func (a *handler) respondPage(w http.ResponseWriter, r *http.Request, p *page, e
 		case errors.Is(err, identity.ErrForbidden) && p.Path != "":
 			status = 403
 			p.Message = "权限不足或强认证已过期，请在五分钟内完成操作。"
+		case errors.Is(err, identity.ErrHasherBusy):
+			status = http.StatusServiceUnavailable
+			hdr.Set("Retry-After", "1")
+			p.Message = "密码验证繁忙，请稍后重试。"
 		case errors.As(err, &budget):
 			status = 429
 			hdr.Set("Retry-After", strconv.FormatInt(budget.RetryAfter, 10))

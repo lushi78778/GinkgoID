@@ -36,8 +36,16 @@ type handler struct {
 	tmpl         *template.Template
 }
 
+// Application 对装配层仅公开 HTTP 入口和无敏感信息的调度统计。
+type Application interface {
+	http.Handler
+	PasswordStats() identity.HashStats
+}
+
+func (a *handler) PasswordStats() identity.HashStats { return a.h.Stats() }
+
 // New 只从已校验的实例读取来源。站点密钥须跨重启保留，不能与邮件验证码密钥共用。
-func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emailKey []byte, send identity.SendMail) (http.Handler, error) {
+func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emailKey []byte, send identity.SendMail) (Application, error) {
 	if len(emailKey) < 32 || hmac.Equal(mfaKey, emailKey) || cfg.AllowRegistration && send == nil {
 		return nil, errors.New("请配置独立密钥和注册邮件通道")
 	}
