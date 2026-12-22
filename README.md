@@ -10,11 +10,11 @@
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white" alt="Go 1.26.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue" alt="Apache License 2.0"></a>
   <a href="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml"><img src="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml/badge.svg" alt="OP CI"></a>
-  <a href="https://github.com/lushi78778/GinkgoID/tags"><img src="https://img.shields.io/github/v/tag/lushi78778/GinkgoID?label=Release&sort=semver" alt="Release tags on GitHub"></a>
+  <a href="https://github.com/lushi78778/GinkgoID/releases/latest"><img src="https://img.shields.io/github/v/release/lushi78778/GinkgoID?label=Release" alt="GitHub 正式版"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/tree/v2.3.3">v2.3.3</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3">v2.3.3 正式版</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -23,7 +23,7 @@
   <a href="CONTRIBUTING.md">参与开发</a>
 </p>
 
-[界面预览](#preview) · [快速开始](#quickstart) · [接入网站](#oidc) · [工程架构](#architecture) · [配置](#configuration) · [部署运维](#operations) · [故障排查](#faq)
+[下载](#downloads) · [界面预览](#preview) · [快速开始](#quickstart) · [接入网站](#oidc) · [工程架构](#architecture) · [配置](#configuration) · [部署运维](#operations) · [故障排查](#faq)
 
 > **维护状态**　目前没有持续开发或定期发版计划。只有实际业务需要时，维护者才会考虑继续开发。自行部署前，请评估你能否独立承担日常运维和安全更新。
 
@@ -99,15 +99,32 @@ GinkgoID 是身份提供方（OP），负责验证用户身份和管理授权。
 <a id="quickstart"></a>
 ## 4. 快速开始
 
-[Docker Compose](#compose-start) · [Go 源码](#go-start) · [MySQL 8.4](#mysql-start) · [初始化管理员](#first-admin)
+[预编译下载](#downloads) · [Docker Compose](#compose-start) · [Go 源码](#go-start) · [MySQL 8.4](#mysql-start) · [初始化管理员](#first-admin)
 
 第一次搭建建议使用 Docker Compose 和 SQLite。先验证数据库和探针，再接入 HTTPS、配置发信、创建管理员。只想给已有站点接入登录，可以直接看 [OIDC 接入](#oidc)。
+
+<a id="downloads"></a>
+
+### 正式版下载
+
+v2 系列首个 GitHub 正式版为 **v2.3.3**。各平台压缩包均含服务程序、配置示例、LICENSE 和 NOTICE。
+
+| 系统 | AMD64（x86-64） | ARM64 |
+| --- | --- | --- |
+| macOS | [Intel Mac](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-darwin-amd64.tar.gz) | [Apple Silicon](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-darwin-arm64.tar.gz) |
+| Windows | [Windows x64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-windows-amd64.zip) | [Windows ARM64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-windows-arm64.zip) |
+| Linux | [Linux x86-64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-linux-amd64.tar.gz) | [Linux AArch64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-linux-arm64.tar.gz) |
+
+[完整源码包](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-source.tar.gz) · [SHA-256 校验清单](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/SHA256SUMS) · [正式版特性说明](https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3)
+
+解压后，参考[从 Go 源码运行](#go-start)中的配置与初始化步骤，跳过编译命令。随后[初始化首位管理员](#first-admin)。Windows 包已完成交叉编译，正式版发布时尚无原生 Windows 运行验收记录。
 
 ### 4.1 前置条件与运行方式
 
 | 运行方式 | 前置条件 | 数据库 |
 | --- | --- | --- |
 | Docker Compose（推荐） | 支持 Compose 的 Docker、持久卷、HTTPS 反代 | SQLite 或外部 MySQL 8.4 |
+| 预编译程序 | 上表对应系统及架构的压缩包、可信 HTTPS 入口 | SQLite 或 MySQL 8.4 |
 | Go 源码 | [go.mod](go.mod) 指定的 Go 工具链、Linux/macOS、可信 HTTPS 入口 | SQLite 或 MySQL 8.4 |
 | 开发测试 | Go；界面构建另需 Node.js/npm；浏览器测试另需 Playwright 和 Chromium | 默认测试 SQLite，按配置测试真实 MySQL |
 
