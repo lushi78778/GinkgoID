@@ -78,7 +78,7 @@ func TestWebRouteContract(t *testing.T) {
 				t.Errorf("%s 引用策略不符", path)
 			}
 		}
-		for _, provider := range []string{"github", "gitee"} {
+		for _, provider := range []string{"github", "gitee", "huawei"} {
 			w := get(origin+"/auth/"+provider+"/callback?code=mock", 404)
 			if w.Header().Get("Referrer-Policy") != "no-referrer" {
 				t.Error("上游回调不应透出引用地址")

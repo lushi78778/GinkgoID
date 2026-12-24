@@ -481,3 +481,6 @@ CREATE TABLE historical_recoveries (
  completed_at BIGINT NULL,
  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+-- migration 0018_external_subject | 支持上游字符串账号标识
+ALTER TABLE external_links MODIFY COLUMN upstream_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL;
+ALTER TABLE external_flows MODIFY COLUMN upstream_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL;

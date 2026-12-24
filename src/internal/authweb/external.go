@@ -40,6 +40,13 @@ func (a *handler) initProviders(site identity.Site) error {
 	return nil
 }
 
+func externalName(name string) string {
+	if name == "huawei" {
+		return "华为账号"
+	}
+	return name
+}
+
 // 同一浏览器只保留最近一次发起的意图。回调参数不能选择绑定目标或改变操作类型。
 func (a *handler) intent(actor identity.Operator, name, mode, state string) string {
 	return base64.RawURLEncoding.EncodeToString(a.mac("external", actor.Browser, actor.Token, name, mode, state))

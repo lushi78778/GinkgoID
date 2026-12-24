@@ -104,13 +104,13 @@
       {{if $bound}}
       <form method="post" action="/auth/{{$name}}/unbind/remove">
         {{template "csrf" (call $.CSRF (printf "/auth/%s/unbind/remove" $name))}}
-        <label><input type="checkbox" name="confirm" required> 确认解除 {{$name}} 关联</label>
+        <label><input type="checkbox" name="confirm" required> 确认解除 {{externalName $name}} 关联</label>
         <button class="btn btn-secondary">解除绑定</button>
       </form>
       {{else}}
       <form method="post" action="/auth/{{$name}}/bind/start">
         {{template "csrf" (call $.CSRF (printf "/auth/%s/bind/start" $name))}}
-        <button class="btn btn-secondary">绑定 {{$name}}</button>
+        <button class="btn btn-secondary">绑定 {{externalName $name}}</button>
       </form>
       {{end}}
       {{end}}

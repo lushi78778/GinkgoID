@@ -438,3 +438,36 @@ CREATE TABLE historical_recoveries (
  completed_at INTEGER,
  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 ) STRICT;
+-- migration 0018_external_subject | 支持上游字符串账号标识
+CREATE TABLE external_links_next (
+    provider TEXT NOT NULL,
+    upstream_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    bound_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, upstream_id),
+    UNIQUE (user_id, provider),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) STRICT;
+INSERT INTO external_links_next(provider, upstream_id, user_id, bound_at)
+    SELECT provider, CAST(upstream_id AS TEXT), user_id, bound_at FROM external_links;
+DROP TABLE external_links;
+ALTER TABLE external_links_next RENAME TO external_links;
+
+CREATE TABLE external_flows_next (
+    scope_hash BLOB NOT NULL PRIMARY KEY,
+    browser_hash BLOB NOT NULL,
+    handle_hash BLOB NOT NULL,
+    stage TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    security_version INTEGER NOT NULL,
+    upstream_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    email_hash BLOB NULL,
+    mail_revision INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT INTO external_flows_next(scope_hash, browser_hash, handle_hash, stage, user_id, security_version, upstream_id, expires_at, email_hash, mail_revision)
+    SELECT scope_hash, browser_hash, handle_hash, stage, user_id, security_version, CAST(upstream_id AS TEXT), expires_at, email_hash, mail_revision FROM external_flows;
+DROP TABLE external_flows;
+ALTER TABLE external_flows_next RENAME TO external_flows;
+CREATE INDEX external_expiry_idx ON external_flows(expires_at);
+CREATE INDEX external_browser_idx ON external_flows(browser_hash);

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -51,9 +52,37 @@ func (e *External) scope(in ExternalContext) [32]byte {
 	return sha256.Sum256(b)
 }
 
-// GitHub 使用 S256。验证串由平台密钥和一次性 state 派生，不在数据库额外保存。
+// 华为 Web 授权限制 state 的字符集，使用同样的 32 字节随机量并以十六进制传输。
+func (e *External) newState() string {
+	state := NewBrowserToken()
+	if e.provider == "huawei" {
+		b, _ := decodeToken32(state)
+		return hex.EncodeToString(b[:])
+	}
+	return state
+}
+
+func (e *External) validState(state string) bool {
+	if e.provider == "huawei" {
+		b, err := hex.DecodeString(state)
+		return err == nil && len(b) == 32 && state == hex.EncodeToString(b)
+	}
+	_, ok := decodeToken32(state)
+	return ok
+}
+
+func (e *External) nonce(state string) string {
+	if e.provider != "huawei" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(e.secret))
+	mac.Write([]byte("ginkgoid-huawei-nonce-v1:" + state))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// GitHub 与华为使用 S256。验证串由平台密钥和一次性 state 派生，不在数据库额外保存。
 func (e *External) verifier(state string) string {
-	if e.provider != "github" {
+	if e.provider != "github" && e.provider != "huawei" {
 		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(e.secret))
@@ -107,7 +136,7 @@ func (e *External) Begin(ctx context.Context, in ExternalContext, source string)
 			return "", ErrForbidden
 		}
 	}
-	state := NewBrowserToken()
+	state := e.newState()
 	scope, bh, sh := e.scope(in), digestKey(in.Browser), digestKey(state)
 	err := e.st.WithTx(ctx, func(tx *storage.Store) error {
 		if err := reserveBudget(ctx, tx, "external-start", digestKey(source), 30, 900, now); err != nil {
@@ -116,7 +145,7 @@ func (e *External) Begin(ctx context.Context, in ExternalContext, source string)
 		if _, err := tx.Exec(ctx, "DELETE FROM external_flows WHERE scope_hash=?", scope[:]); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO external_flows(scope_hash,browser_hash,handle_hash,stage,user_id,security_version,upstream_id,expires_at) VALUES(?,?,?,'state',?,?,0,?)`, scope[:], bh[:], sh[:], p.id, p.version, now+600)
+		_, err := tx.Exec(ctx, `INSERT INTO external_flows(scope_hash,browser_hash,handle_hash,stage,user_id,security_version,upstream_id,expires_at) VALUES(?,?,?,'state',?,?,'0',?)`, scope[:], bh[:], sh[:], p.id, p.version, now+600)
 		return err
 	})
 	if err != nil {
@@ -124,6 +153,10 @@ func (e *External) Begin(ctx context.Context, in ExternalContext, source string)
 	}
 	endpoint, permissions, _ := upstream.Authorization(e.provider)
 	q := url.Values{"client_id": {e.id}, "response_type": {"code"}, "redirect_uri": {e.callback}, "state": {state}, "scope": {permissions}}
+	if nonce := e.nonce(state); nonce != "" {
+		q.Set("display", "page")
+		q.Set("nonce", nonce)
+	}
 	if v := e.verifier(state); v != "" {
 		digest := digestKey(v)
 		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(digest[:]))
@@ -144,7 +177,7 @@ func requireOne(n int64, err error) error {
 
 // Callback 先抢占一次性 state，再在写事务外换码。退出或重新发起后，旧回调不能恢复确认记录。
 func (e *External) Callback(ctx context.Context, in ExternalContext, state, code string) (string, error) {
-	if _, ok := decodeToken32(state); !ok || code == "" || len(code) > 4096 {
+	if !e.validState(state) || code == "" || len(code) > 4096 {
 		return "", ErrInvalidCredentials
 	}
 	scope, sh := e.scope(in), digestKey(state)
@@ -155,7 +188,7 @@ func (e *External) Callback(ctx context.Context, in ExternalContext, state, code
 	if err := requireOne(res.RowsAffected()); err != nil {
 		return "", err
 	}
-	x, err := upstream.Exchange(ctx, e.transport, e.provider, e.id, e.secret, e.callback, code, e.verifier(state))
+	x, err := upstream.Exchange(ctx, e.transport, e.provider, e.id, e.secret, e.callback, code, e.verifier(state), e.nonce(state))
 	if err != nil {
 		return "", err
 	}
@@ -204,7 +237,8 @@ func (e *External) Confirm(ctx context.Context, in ExternalContext, handle, pass
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	scope, hh := e.scope(in), digestKey(handle)
-	var id, version, upID int64
+	var id, version int64
+	var upID string
 	err := e.st.QueryRow(ctx, `SELECT user_id,security_version,upstream_id FROM external_flows WHERE scope_hash=? AND handle_hash=? AND stage='confirm' AND expires_at>?`, scope[:], hh[:], e.now()).Scan(&id, &version, &upID)
 	if storage.IsNoRows(err) {
 		return LoginResult{}, ErrInvalidCredentials

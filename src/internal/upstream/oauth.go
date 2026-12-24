@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ type oauthEndpoints struct{ authorize, token, user, scope, issuer string }
 var upstreams = map[string]oauthEndpoints{
 	"github": {"https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "https://api.github.com/user", "read:user", "https://github.com/login/oauth"},
 	"gitee":  {"https://gitee.com/oauth/authorize", "https://gitee.com/oauth/token", "https://gitee.com/api/v5/user", "user_info", ""},
+	"huawei": {huaweiOAuth + "/authorize", huaweiOAuth + "/token", "", "openid", huaweiIssuer},
 }
 
 // Issuer 返回平台回调中可选的 RFC 9207 iss 预期值；空字符串表示该平台不声明 iss。
@@ -35,7 +37,7 @@ func Authorization(provider string) (string, string, bool) {
 }
 
 // Exchange 只接受已配置平台，禁止重定向、限制响应大小，错误不携带请求参数及原始正文。
-func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, secret, callback, code, verifier string) (model.ExternalIdentity, error) {
+func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, secret, callback, code, verifier, nonce string) (model.ExternalIdentity, error) {
 	var x model.ExternalIdentity
 	ep, ok := upstreams[provider]
 	if !ok || id == "" || secret == "" || code == "" {
@@ -82,10 +84,16 @@ func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, se
 		form.Set("code_verifier", verifier)
 	}
 	var token struct {
-		Access string `json:"access_token"`
+		Access  string `json:"access_token"`
+		IDToken string `json:"id_token"`
 	}
 	if call(ep.token, form, "", &token) != nil || token.Access == "" {
 		return x, ErrUnavailable
+	}
+	if provider == "huawei" {
+		return huaweiIdentity(token.IDToken, id, nonce, func(dst any) error {
+			return call(huaweiOAuth+"/certs", nil, "", dst)
+		})
 	}
 	var profile struct {
 		ID    int64
@@ -94,6 +102,6 @@ func Exchange(ctx context.Context, transport http.RoundTripper, provider, id, se
 	if call(ep.user, nil, token.Access, &profile) != nil || profile.ID <= 0 || profile.Login == "" || len(profile.Login) > 128 {
 		return x, ErrUnavailable
 	}
-	x = model.ExternalIdentity{Provider: provider, ID: profile.ID, Login: profile.Login}
+	x = model.ExternalIdentity{ID: strconv.FormatInt(profile.ID, 10)}
 	return x, nil
 }

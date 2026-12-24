@@ -27,7 +27,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 17 || len(plan.Pending) != 17 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 18 || len(plan.Pending) != 18 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -38,7 +38,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 17 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 18 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -58,7 +58,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 17 || baseline != 1 {
+		if rows != 18 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -534,7 +534,7 @@ func TestUpgradeFromV2210(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan, err := Plan(ctx, st)
-		if err != nil || plan.Current != 16 || len(plan.Pending) != 1 || plan.Pending[0].Version != 17 {
+		if err != nil || plan.Current != 16 || len(plan.Pending) != 2 || plan.Pending[0].Version != 17 {
 			t.Fatal(plan, err)
 		}
 		if err = Apply(ctx, st, issuer, now); err != nil {
@@ -550,6 +550,57 @@ func TestUpgradeFromV2210(t *testing.T) {
 		}
 		if err = st.QueryRow(ctx, "SELECT detail FROM offline_guards WHERE purpose='hold'").Scan(&hold); err != nil || hold != "1" {
 			t.Fatal(hold, err)
+		}
+	})
+}
+
+func TestUpgradeExternalSubject(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx, now := t.Context(), fixedNow()
+		st := openTestStore(t, driver)
+		migrations, err := loadMigrations(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.createMigrationTable(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range migrations[:17] {
+			if err := st.applyMigration(ctx, m, m.Version == 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const issuer = "https://id.example.org"
+		if _, err := st.Exec(ctx, "INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES(1,?,?,?)", []byte("0123456789abcdef"), issuer, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec(ctx, "INSERT INTO users(id,subject,username,username_key,status,created_at) VALUES(1,?,'visitor','visitor','active',1)", []byte("0123456789abcdef")); err != nil {
+			t.Fatal(err)
+		}
+		key := make([]byte, 32)
+		if _, err := st.Exec(ctx, "INSERT INTO external_flows(scope_hash,browser_hash,handle_hash,stage,user_id,security_version,upstream_id,expires_at,email_hash,mail_revision) VALUES(?,?,?,'signup',0,0,9223372036854775807,42,?,3)", key, key, key, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec(ctx, "INSERT INTO external_links(provider,upstream_id,user_id,bound_at) VALUES('github',9223372036854775807,1,1)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := Apply(ctx, st, issuer, now); err != nil {
+			t.Fatal(err)
+		}
+		const oldID = "9223372036854775807"
+		var userID, mailRevision int64
+		if err := st.QueryRow(ctx, "SELECT user_id FROM external_links WHERE provider='github' AND upstream_id=?", oldID).Scan(&userID); err != nil || userID != 1 {
+			t.Fatal(userID, err)
+		}
+		if err := st.QueryRow(ctx, "SELECT mail_revision FROM external_flows WHERE upstream_id=? AND email_hash IS NOT NULL", oldID).Scan(&mailRevision); err != nil || mailRevision != 3 {
+			t.Fatal(mailRevision, err)
+		}
+		if _, err := st.Exec(ctx, "INSERT INTO external_links(provider,upstream_id,user_id,bound_at) VALUES('huawei',?,1,1)", "AbCd"); err != nil {
+			t.Fatal(err)
+		}
+		var exists bool
+		if err := st.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM external_links WHERE provider='huawei' AND upstream_id=?)", "abcd").Scan(&exists); err != nil || exists {
+			t.Fatal(exists, err)
 		}
 	})
 }

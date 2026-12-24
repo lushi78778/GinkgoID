@@ -386,9 +386,23 @@ func (fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestExternalBrowser(t *testing.T) {
-	original := http.DefaultTransport
-	http.DefaultTransport = fakeTransport{}
-	t.Cleanup(func() { http.DefaultTransport = original })
+	for _, name := range []string{"github", "huawei"} {
+		t.Run(name, func(t *testing.T) {
+			original := http.DefaultTransport
+			var mock *huaweiTransport
+			http.DefaultTransport = fakeTransport{}
+			if name == "huawei" {
+				mock = newHuaweiTransport(t)
+				http.DefaultTransport = mock
+			}
+			t.Cleanup(func() { http.DefaultTransport = original })
+			testExternalBrowser(t, name, mock)
+		})
+	}
+}
+
+func testExternalBrowser(t *testing.T, name string, mock *huaweiTransport) {
+	prefix := "GINKGOID_" + strings.ToUpper(name) + "_CLIENT"
 	storagetest.EachDriver(t, func(t *testing.T, d storage.Driver) {
 		const origin = "https://id.example.org"
 		var code string
@@ -396,12 +410,12 @@ func TestExternalBrowser(t *testing.T) {
 			code = regexp.MustCompile("[0-9]{8}").FindString(msg.Body)
 			return nil
 		}
-		env := map[string]string{"GINKGOID_GITHUB_CLIENT_ID": "demo", "GINKGOID_ALLOW_REGISTRATION": "true"}
+		env := map[string]string{prefix + "_ID": "demo", "GINKGOID_ALLOW_REGISTRATION": "true"}
 		lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
 		if _, err := config.CoreBrowserConfig(lookup); err == nil {
 			t.Fatal("接受了不完整的应用凭据")
 		}
-		env["GINKGOID_GITHUB_CLIENT_SECRET"] = "demo-secret"
+		env[prefix+"_SECRET"] = "demo-secret"
 		cfg, err := config.CoreBrowserConfig(lookup)
 		if err != nil {
 			t.Fatal(err)
@@ -410,45 +424,82 @@ func TestExternalBrowser(t *testing.T) {
 		_, get, post, _ := browserRequests(t, app, origin)
 		authorize := func(mode, html string) string {
 			t.Helper()
-			base := "/auth/github/" + mode
+			base := "/auth/" + name + "/" + mode
 			resp := post(html, base+"/start", url.Values{}, 303)
 			loc := resp.Header().Get("Location")
-			m := regexp.MustCompile("state=([A-Za-z0-9_-]{43})").FindStringSubmatch(loc)
-			if m == nil || strings.Contains(loc, "demo-secret") {
-				t.Fatal("授权链接错误")
+			endpoint, err := url.Parse(loc)
+			if err != nil || strings.Contains(loc, "demo-secret") {
+				t.Fatal("授权链接错误", err)
 			}
-			cb := "/auth/github/callback?code=mock&state=" + m[1]
+			q := endpoint.Query()
+			state := q.Get("state")
+			if name == "huawei" {
+				mock.start(q)
+				if endpoint.Host != "oauth-login.cloud.huawei.com" || endpoint.Path != "/oauth2/v3/authorize" ||
+					q.Get("scope") != "openid" || q.Get("display") != "page" ||
+					!regexp.MustCompile("^[0-9a-f]{64}$").MatchString(state) ||
+					!regexp.MustCompile("^[0-9a-f]{64}$").MatchString(q.Get("nonce")) ||
+					q.Get("code_challenge_method") != "S256" {
+					t.Fatal("华为授权链接错误")
+				}
+			}
+			cb := "/auth/" + name + "/callback?code=mock&state=" + url.QueryEscape(state)
 			get(cb+"&state=again", 400)
 			get(cb+"&iss=https%3A%2F%2Fevil.example", 400)
-			get(cb+"&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth", 303)
+			if name == "huawei" {
+				_, _, _, other := browserRequests(t, app, origin)
+				other(cb, "", "", "", 400)
+				get(cb, 303)
+			} else {
+				get(cb+"&iss="+url.QueryEscape("https://github.com/login/oauth"), 303)
+			}
 			get(cb, 400)
-			get("/auth/github/other/confirm", 400)
+			get("/auth/"+name+"/other/confirm", 400)
 			if mode == "login" {
 				return ""
 			}
 			return get(base+"/confirm", 200)
 		}
+		if name == "huawei" {
+			login := get("/login", 200)
+			if !strings.Contains(login, "使用 华为账号 登录") {
+				t.Fatal("缺少华为登录入口")
+			}
+			start := post(login, "/auth/huawei/login/start", url.Values{}, 303)
+			u, err := url.Parse(start.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			invalid := u.Query()
+			invalid.Set("nonce", "wrong-nonce")
+			mock.start(invalid)
+			loginCallback := "/auth/huawei/callback?code=mock&state=" + url.QueryEscape(u.Query().Get("state"))
+			get(loginCallback, 503)
+			// 身份核验失败后的旧回调不能重试换码。
+			mock.start(u.Query())
+			get(loginCallback, 400)
+		}
 		signup := authorize("signup", get("/register", 200))
 		v := url.Values{"email": {"sample@example.org"}}
-		confirm := post(signup, "/auth/github/signup/send", v, 200).Body.String()
+		confirm := post(signup, "/auth/"+name+"/signup/send", v, 200).Body.String()
 		const password = "local-example-password"
 		v.Set("code", code)
 		v.Set("username", "example")
 		v.Set("password", password)
-		post(confirm, "/auth/github/signup/confirm", v, 400)
+		post(confirm, "/auth/"+name+"/signup/confirm", v, 400)
 		v.Set("terms", "on")
 		v.Set("privacy", "on")
-		post(confirm, "/auth/github/signup/confirm", v, 303)
+		post(confirm, "/auth/"+name+"/signup/confirm", v, 303)
 		authorize("login", get("/login", 200))
 		account := get("/account", 200)
-		post(account, "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 400)
+		post(account, "/auth/"+name+"/unbind/remove", url.Values{"confirm": {"on"}}, 400)
 		post(account, "/logout", url.Values{}, 303)
 		local := func() {
 			t.Helper()
-			name := url.Values{"username": {"example"}}
-			page := post(get("/login", 200), "/identify", name, 200).Body.String()
-			name.Set("password", password)
-			post(page, "/login", name, 303)
+			credentials := url.Values{"username": {"example"}}
+			page := post(get("/login", 200), "/identify", credentials, 200).Body.String()
+			credentials.Set("password", password)
+			post(page, "/login", credentials, 303)
 		}
 		local()
 		enroll := post(get("/account", 200), "/enroll", url.Values{}, 200).Body.String()
@@ -461,11 +512,27 @@ func TestExternalBrowser(t *testing.T) {
 		step := time.Now().Unix() / 30
 		post(enroll, "/activate", url.Values{"saved": {saved}, "packet": {packet}, "code": {model.TOTPCode(secret, step-1)}}, 303)
 		// 账户页启用 TOTP 后保持当前登录态，可直接操作解绑和绑定。
-		post(get("/account", 200), "/auth/github/unbind/remove", url.Values{"confirm": {"on"}}, 303)
+		post(get("/account", 200), "/auth/"+name+"/unbind/remove", url.Values{"confirm": {"on"}}, 303)
 		// 解绑和绑定不再强制登出，原会话应继续有效。
 		bind := authorize("bind", get("/account", 200))
-		post(bind, "/auth/github/bind/confirm", url.Values{"password": {"wrong"}}, 400)
-		post(bind, "/auth/github/bind/confirm", url.Values{"password": {password}}, 303)
+		post(bind, "/auth/"+name+"/bind/confirm", url.Values{"password": {"wrong"}}, 400)
+		post(bind, "/auth/"+name+"/bind/confirm", url.Values{"password": {password}}, 303)
+		if name == "huawei" {
+			_, otherGet, otherPost, otherRequest := browserRequests(t, app, origin)
+			start := otherPost(otherGet("/login", 200), "/auth/huawei/login/start", url.Values{}, 303)
+			u, err := url.Parse(start.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mock.start(u.Query())
+			cb := "/auth/huawei/callback?code=mock&state=" + url.QueryEscape(u.Query().Get("state"))
+			if w := otherRequest(cb, "", "", "", 303); w.Header().Get("Location") != "/verify" {
+				t.Fatal("启用 TOTP 后华为登录必须继续验证")
+			}
+			code := model.TOTPCode(secret, time.Now().Unix()/30)
+			otherPost(otherGet("/verify", 200), "/verify", url.Values{"code": {code}}, 303)
+			otherGet("/account", 200)
+		}
 		acct := get("/account", 200)
 		// 测试关闭动态验证码：错密码拒绝，正确密码关闭并续签会话，退出后可直接密码登录。
 		post(acct, "/account/totp/remove", url.Values{"password": {"wrong"}, "confirm": {"on"}}, 400)

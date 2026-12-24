@@ -174,7 +174,7 @@ func (v ExternalClient) LogValue() slog.Value { return slog.StringValue(v.String
 
 func externalClients(lookup func(string) (string, bool)) (map[string]ExternalClient, error) {
 	clients := map[string]ExternalClient{}
-	for _, p := range []string{"github", "gitee"} {
+	for _, p := range []string{"github", "gitee", "huawei"} {
 		prefix := "GINKGOID_" + strings.ToUpper(p) + "_CLIENT_"
 		id, _ := lookup(prefix + "ID")
 		secret, _ := lookup(prefix + "SECRET")

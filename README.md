@@ -90,7 +90,7 @@ GinkgoID 是身份提供方（OP），负责验证用户身份和管理授权。
 | 共享演示账号 | 唯一允许的活动 RP、来源预算、8 小时最长会话、身份资料与个人治理受限。 |
 | 开发者门户 | 草稿、送审、退回及修改、DNS TXT 验证、批准后领密。 |
 | 客户端管理 | 暂停、恢复、删除、修改回调、应用修订发布、常规轮换及泄露轮换。 |
-| 上游 OAuth | GitHub、Gitee 分别启用，已有绑定直接登录，独立注册与站内主动绑定/解绑。 |
+| 上游 OAuth | GitHub、Gitee、华为账号分别启用，已有绑定直接登录，独立注册与站内主动绑定/解绑。 |
 | 管理后台及审计 | 账号及应用管理、角色与策略变更、近期管理事件查询、受控账号 CSV。 |
 | 个人资料治理 | 个人 ZIP 导出、15 天注销冷静期、主动撤销、到期匿名化和去关联处置事实。 |
 
@@ -506,7 +506,7 @@ ginkgoid site-app prepare owner 'Demo' demo.example.org \
 
 共享账号启用前实测允许的 Demo RP 和另一活动客户端的拒绝路径。应用暂停则停止为共享账号签发新的会话，对应既有授权失效。
 
-### 5.9 上游登录（GitHub / Gitee）
+### 5.9 上游登录（GitHub / Gitee / 华为账号）
 
 OP 可作为两家平台的 OAuth 客户端。每家分别在平台创建应用，使用同一 OP issuer 配置回调：
 
@@ -514,8 +514,11 @@ OP 可作为两家平台的 OAuth 客户端。每家分别在平台创建应用�
 | --- | --- | --- |
 | GitHub | `https://id.example.org/auth/github/callback` | `GINKGOID_GITHUB_CLIENT_ID`、`GINKGOID_GITHUB_CLIENT_SECRET` |
 | Gitee | `https://id.example.org/auth/gitee/callback` | `GINKGOID_GITEE_CLIENT_ID`、`GINKGOID_GITEE_CLIENT_SECRET` |
+| 华为账号 | `https://id.example.org/auth/huawei/callback` | `GINKGOID_HUAWEI_CLIENT_ID`、`GINKGOID_HUAWEI_CLIENT_SECRET` |
 
-一组 ID 与 Secret 同时配置才启用对应平台。登录、注册与绑定各有独立发起路径；GitHub/Gitee 账号已在 OP 绑定后，从登录入口完成授权回调可直接建立适用的登录凭据，已启用 TOTP 的账号继续第二因素。尚未绑定时通过提示选择注册或已有账号绑定。注册仍需本站验证邮箱、设定本地密码并同意规则；邮箱相同不会自动合并身份。绑定需从账户中心通过近期本地认证发起，回调后确认本站密码。解绑后发送安全通知并按当前安全版本续签当前会话。
+一组 ID 与 Secret 同时配置才启用对应平台。登录、注册与绑定各有独立发起路径；第三方账号已在 OP 绑定后，从登录入口完成授权回调可直接建立适用的登录凭据，已启用 TOTP 的账号继续第二因素。尚未绑定时通过提示选择注册或已有账号绑定。注册仍需本站验证邮箱、设定本地密码并同意规则；邮箱相同不会自动合并身份。绑定需从账户中心通过近期本地认证发起，回调后确认本站密码。解绑后发送安全通知并按当前安全版本续签当前会话。
+
+华为账号使用 Web OAuth 2.0 客户端。将上表的示例域名替换为实际站点的 HTTPS issuer，在华为开发者控制台为服务器应用登记完整回调地址，并将应用凭据填入私有配置。华为登录只请求 `openid`，以通过验证的 ID Token 中的 `sub`（华为 UnionID）识别账号。已有数据库先应用迁移 `0018`。 [华为 Web 应用开发准备](https://developer.huawei.com/consumer/cn/doc/HMS-Guides/account-web-preparation/) · [华为 OAuth 2.0 接入文档](https://developer.huawei.com/consumer/cn/doc/hmscore-guides/open-platform-oauth-0000001053629189/)
 
 实际配置需核对平台应用后台的回调、原凭据及 HTTPS 来源，完成真实账号授权、首次注册、绑定、解绑、再次登录及 TOTP 验收。[GitHub OAuth 文档](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) · [Gitee OAuth 文档](https://gitee.com/api/v5/oauth_doc)。
 
@@ -674,7 +677,7 @@ flowchart LR
     end
     E --> C
     S --> D[("SQLite / MySQL 8.4")]
-    I --> M["SMTP / DNS / GitHub / Gitee"]
+    I --> M["SMTP / DNS / GitHub / Gitee / 华为"]
     C --> Metrics["回环指标"]
 ~~~
 
@@ -716,14 +719,14 @@ GinkgoID/
 │   │   ├── storage/         # 双数据库、事务、锁与迁移
 │   │   ├── config/          # 配置解析与校验
 │   │   ├── oidc/            # 签名、验签公钥和协议基础逻辑
-│   │   ├── upstream/        # GitHub / Gitee OAuth HTTP 适配
+│   │   ├── upstream/        # GitHub / Gitee / 华为 OAuth HTTP 适配
 │   │   ├── mailer/          # SMTP
 │   │   ├── model/           # 公共校验、协议与页面辅助类型
 │   │   ├── view/            # 页面共用渲染辅助
 │   │   └── version/         # 程序版本
 │   ├── migrations/
-│   │   ├── sqlite.sql       # SQLite 0001–0017
-│   │   └── mysql.sql        # MySQL 0001–0017
+│   │   ├── sqlite.sql       # SQLite 0001–0018
+│   │   └── mysql.sql        # MySQL 0001–0018
 │   └── web/                 # 内嵌 HTML、CSS、JavaScript、Logo
 ├── docs/                    # 指南、协议、隐私规则、变更记录
 │   ├── images/              # README 界面截图
@@ -820,7 +823,7 @@ OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认�
 
 ### 7.8 迁移文件与启动结构检查
 
-每个引擎维护一个 SQL 文件，[SQLite](src/migrations/sqlite.sql) 与 [MySQL](src/migrations/mysql.sql) 均按标题分段，从 `0001` 至 `0017`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
+每个引擎维护一个 SQL 文件，[SQLite](src/migrations/sqlite.sql) 与 [MySQL](src/migrations/mysql.sql) 均按标题分段，从 `0001` 至 `0018`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
 
 新增结构时追加两个引擎对应的迁移，并更新 [contract.go](src/internal/storage/contract.go) 及有关测试。已经发布的迁移保持字节一致，`migrate plan` 只做规划检查，`migrate apply` 持有独占锁执行待应用迁移。实际操作见[升级与恢复](#upgrade)。
 
@@ -945,6 +948,7 @@ openssl base64 -A -in signing-key.pem -out signing-key.b64
 | `GINKGOID_SMTP_PASSWORD_B64` | SMTP 密码的标准 Base64 |
 | `GINKGOID_GITHUB_CLIENT_ID` / `GINKGOID_GITHUB_CLIENT_SECRET` | GitHub OAuth 应用凭据 |
 | `GINKGOID_GITEE_CLIENT_ID` / `GINKGOID_GITEE_CLIENT_SECRET` | Gitee OAuth 应用凭据 |
+| `GINKGOID_HUAWEI_CLIENT_ID` / `GINKGOID_HUAWEI_CLIENT_SECRET` | 华为 Web OAuth 应用凭据 |
 
 邮件任务直接使用上述 SMTP 参数。上游登录每家配置一整组有效凭据，详见[上游登录](#oidc)。
 
@@ -979,7 +983,7 @@ openssl base64 -A -in signing-key.pem -out signing-key.b64
 | 运维 | `GINKGOID_RATE_LIMIT`、`GINKGOID_METRICS_ADDR`、`GINKGOID_OIDC_AUTHORIZATION_REVISION` |
 | 密钥 | `GINKGOID_MFA_KEY_B64`、`GINKGOID_NEXT_MFA_KEY_B64`、`GINKGOID_BACKUP_KEY_B64`、`GINKGOID_EMAIL_HMAC_KEY_B64`、`GINKGOID_SIGNING_KEY_B64`、`GINKGOID_JWKS_EXTRA_PEMS_B64` |
 | SMTP | `GINKGOID_SMTP_ADDR`、`GINKGOID_SMTP_USER`、`GINKGOID_SMTP_FROM`、`GINKGOID_SMTP_PASSWORD_B64` |
-| OAuth 上游 | `GINKGOID_GITHUB_CLIENT_ID`、`GINKGOID_GITHUB_CLIENT_SECRET`、`GINKGOID_GITEE_CLIENT_ID`、`GINKGOID_GITEE_CLIENT_SECRET` |
+| OAuth 上游 | `GINKGOID_GITHUB_CLIENT_ID`、`GINKGOID_GITHUB_CLIENT_SECRET`、`GINKGOID_GITEE_CLIENT_ID`、`GINKGOID_GITEE_CLIENT_SECRET`、`GINKGOID_HUAWEI_CLIENT_ID`、`GINKGOID_HUAWEI_CLIENT_SECRET` |
 | 备案与披露 | `GINKGOID_ICP_RECORD_NUMBER`、`GINKGOID_PSB_RECORD_NUMBER`、`GINKGOID_PRIVACY_CONTROLLER_NAME`、`GINKGOID_PRIVACY_CONTACT_EMAIL`、`GINKGOID_LEGAL_EFFECTIVE_DATE`、`GINKGOID_PRIVACY_STORAGE`、`GINKGOID_PRIVACY_MAIL_DELIVERY`、`GINKGOID_PRIVACY_DISTRIBUTION` |
 
 配置文件选择器 `GINKGOID_CONFIG_FILE` 来自进程环境。测试专用变量见[开发与测试](#development)，它们无需写入生产站点配置。
@@ -1028,7 +1032,7 @@ OP 校验的发行方与原始 Host 必须一致。反代负责终止 TLS、覆�
 | SQLite 数据目录 / MySQL 库 | 持久化、限制访问、独占写入及一致备份 |
 | 签名密钥和验签公钥 | 私有备份，独立轮换计划，公网 JWKS 仅发布公钥 |
 | MFA / 邮件 HMAC / 备份密钥 | 每类独立随机材料，记录引用与对应快照 |
-| SMTP、GitHub、Gitee 凭据 | 私有配置，部署环境单独管理 |
+| SMTP、第三方登录凭据 | 私有配置，部署环境单独管理 |
 | 运营者、备案、个人信息披露 | 以核实的站点公开信息配置，换版核对展示 |
 
 修改配置后用原项目名及原持久卷重建 OP 容器，例如 `docker compose -p ginkgoid-v2 up -d --no-deps --force-recreate ginkgoid`。新容器重新加载只读配置挂载。
@@ -1078,7 +1082,7 @@ OP 校验的发行方与原始 Host 必须一致。反代负责终止 TLS、覆�
 - [ ] 外部 HTTPS 证书、页脚版本、备案、首页、账号、协议及开发者页面正确。
 - [ ] 探针健康、指标仅在受控回环监听、访问日志脱敏。
 - [ ] 真实收件邮箱确认邮件验证码可达。
-- [ ] 实际启用的本地密码、TOTP、通行密钥、GitHub/Gitee 和 OIDC 核心路径逐项验收。
+- [ ] 实际启用的本地密码、TOTP、通行密钥、第三方登录和 OIDC 核心路径逐项验收。
 - [ ] 首次授权、静默续接、撤权与旧令牌失效、账号和应用策略拒绝路径符合预期。
 - [ ] 将站点部署证据与软件版本验收证据分开记录。
 
@@ -1367,7 +1371,7 @@ npm run build:css
 | 双数据库 | 空库、迁移、事务失败、并发登录、授权/换码、身份与客户端管理 |
 | OIDC | Discovery/JWKS、正常与异常授权、回调、换码、验签、刷新、撤回、内省、退出 |
 | 实际浏览器 | 登录、再认证、注册、账号中心、TOTP、通行密钥、管理页、跨站授权、静默续接、共享账号边界 |
-| 生产现场 | 公网健康、版本、备案、邮件送达、真实 GitHub/Gitee 授权回调与绑定（启用时）、配置备份 |
+| 生产现场 | 公网健康、版本、备案、邮件送达、真实第三方授权回调与绑定（启用时）、配置备份 |
 | Linux 与运维 | 部署权限、实例锁冲突、数据库断连、慢盘、结构回退和恢复隔离 |
 
 软件定版记录应注明版本、提交哈希、运行环境、命令与结果。生产部署记录应注明实际镜像/程序、引擎、站点实际开关、备份标识与现场操作结果。合成测试账号与真实生产账号的证据分别注明，禁止将秘密写进记录。
@@ -1430,7 +1434,7 @@ GINKGOID_TEST_CAPACITY=1 go test -count=1 -v -run '^TestCapacity$' ./src/interna
 | 登录后反复回到登录页面 | 核对实际 HTTPS、Host 与发行方、浏览器 Cookie、认证要求和账号状态。 |
 | 邮件无送达 | 检查 `CORE_JOBS=cleanup-mail`、SMTP 地址、TLS、发件认证以及真实邮箱垃圾邮件，确认限额和投递结果。 |
 | OIDC Discovery/JWKS 不存在 | 检查 Web、OIDC 功能开关及签名材料，验证服务启动日志。 |
-| 回调 400 | 确认登记字符串、必需参数和是否重复、state、nonce 与 S256 verifier。上游 GitHub/Gitee 回调由各自应用核对。 |
+| 回调 400 | 确认登记字符串、必需参数和是否重复、state、nonce 与 S256 verifier。上游第三方登录回调由各自应用核对。 |
 | 授权后每次仍显示同意 | 是否使用 `prompt=consent`、请求 `offline_access`、扩权、客户端或全站修订变更、账号安全版本变化或共享账号新会话。 |
 | 刷新失败 | 客户端归属、授权期限、是否已消费旧令牌、账号/应用处置或用户撤回。 |
 | 密钥轮换后换码失败 | 核对 RP 当前客户端配置，签名轮换后检查新 `kid` 与验签缓存。 |
@@ -1438,7 +1442,7 @@ GINKGOID_TEST_CAPACITY=1 go test -count=1 -v -run '^TestCapacity$' ./src/interna
 | MySQL 实例锁冲突 | 查是否同时运行旧 OP 或离线写命令，确认锁绑定连接和数据库名。 |
 | 迁移校验和或结构异常 | 保持隔离，用 `migrate plan` 和 `doctor` 核对版本及实际结构，检查完整备份。 |
 | 共享账号无法给另一 RP 登录 | 核对唯一活动客户端白名单、账号策略和绑定应用状态。 |
-| GitHub/Gitee 按钮不存在 | 核对实际生效的私有配置中该平台 ID 与 Secret 均已设置，重建容器，注册入口需开启公开注册。 |
+| 第三方登录按钮不存在 | 核对实际生效的私有配置中该平台 ID 与 Secret 均已设置，重建容器，注册入口需开启公开注册。 |
 | 上游已登录但 GinkgoID 报未绑定 | 从注册入口独立验证邮箱建号，或登录已有个人账号后在账户页主动绑定。 |
 | 端点被限流 | 遵循 429 `Retry-After`，区分内置入口桶和业务安全预算。 |
 

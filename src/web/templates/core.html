@@ -39,17 +39,17 @@
 {{template "passkey" .}}
 {{if .Providers}}<div class="provider-buttons">
 {{range $name, $_ := .Providers}}
-<form method="post" action="/auth/{{$name}}/login/start">{{template "csrf" (call $.CSRF (printf "/auth/%s/login/start" $name))}}<button class="btn btn-secondary" type="submit">使用 {{$name}} 登录</button></form>{{end}}
+<form method="post" action="/auth/{{$name}}/login/start">{{template "csrf" (call $.CSRF (printf "/auth/%s/login/start" $name))}}<button class="btn btn-secondary" type="submit">使用 {{externalName $name}} 登录</button></form>{{end}}
 </div>{{end}}
 </div>
 <p class="muted text-center">{{if .Registration}}<a class="link" href="/register">注册新账号</a> · {{end}}{{if .CanChangeEmail}}<a class="link" href="/forgot">忘记密码</a> · {{end}}<a class="link" href="/closure">核对或撤销注销</a></p>
 {{else if eq .Screen "external"}}
 {{if eq .Mode "signup"}}
-<h1 class="page-title">通过 {{.Provider}} 注册</h1><p>请验证自己的邮箱。注册成功后会关联此次授权的账号。</p>
+<h1 class="page-title">通过 {{externalName .Provider}} 注册</h1><p>请验证自己的邮箱。注册成功后会关联此次授权的账号。</p>
 <form method="post" action="/auth/{{.Provider}}/signup/send">{{template "csrf" (call .CSRF (printf "/auth/%s/signup/send" .Provider))}}
 {{template "email" .Email}}<button class="btn btn-primary">发送验证码</button></form>
 {{else}}
-<h1 class="page-title">确认绑定 {{.Provider}}</h1>
+<h1 class="page-title">确认绑定 {{externalName .Provider}}</h1>
 <form method="post" action="{{.Submit}}" class="space-y-4">{{template "csrf" (call .CSRF .Submit)}}
 <p>绑定后此第三方账号可用于登录。</p><label class="field">本站密码<input type="password" name="password" autocomplete="current-password" required></label>
 <button class="btn btn-primary">确认绑定</button></form>{{end}}
@@ -178,7 +178,7 @@
 <form method="post" action="/register/send" class="space-y-4">{{template "csrf" (call .CSRF "/register/send")}}
 {{template "email" .Email}}
 <button type="submit" class="btn btn-primary">发送验证码</button></form>
-{{range $name,$_:=.Providers}}<form method="post" action="/auth/{{$name}}/signup/start">{{template "csrf" (call $.CSRF (printf "/auth/%s/signup/start" $name))}}<button class="btn btn-secondary">使用 {{$name}} 注册</button></form>{{end}}
+{{range $name,$_:=.Providers}}<form method="post" action="/auth/{{$name}}/signup/start">{{template "csrf" (call $.CSRF (printf "/auth/%s/signup/start" $name))}}<button class="btn btn-secondary">使用 {{externalName $name}} 注册</button></form>{{end}}
 {{else if eq .Screen "confirm"}}
 <h1 class="page-title">验证邮箱并注册</h1><p>{{.Email}} · <a class="link" href="{{.Resend}}">重新发送或更换邮箱</a></p>
 <form method="post" action="{{.Submit}}" class="space-y-4">{{template "csrf" (call .CSRF .Submit)}}<input type="hidden" name="email" value="{{.Email}}">

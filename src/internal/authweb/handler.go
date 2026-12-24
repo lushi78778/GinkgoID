@@ -73,7 +73,7 @@ func New(ctx context.Context, st *storage.Store, cfg config.Config, mfaKey, emai
 	if err = a.initProviders(site); err != nil {
 		return nil, err
 	}
-	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime}).ParseFS(web.FS, "templates/core*.html"); err != nil {
+	if a.tmpl, err = template.New("core.html").Funcs(template.FuncMap{"stageName": stageName, "actionName": actionName, "localTime": localTime, "externalName": externalName}).ParseFS(web.FS, "templates/core*.html"); err != nil {
 		return nil, err
 	}
 	if a.signing != nil {
@@ -94,7 +94,7 @@ func (a *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
 	path := r.URL.Path
-	callback := r.Method == http.MethodGet && (path == "/auth/github/callback" || path == "/auth/gitee/callback")
+	callback := r.Method == http.MethodGet && (path == "/auth/github/callback" || path == "/auth/gitee/callback" || path == "/auth/huawei/callback")
 	if callback {
 		hdr.Set("Referrer-Policy", "no-referrer")
 	}

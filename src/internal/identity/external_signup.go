@@ -47,9 +47,10 @@ func (s *ExternalSignup) Callback(ctx context.Context, browser, state, code stri
 }
 
 type signupFlow struct {
-	scope, handle               [32]byte
-	email                       []byte
-	upstream, expires, revision int64
+	scope, handle     [32]byte
+	email             []byte
+	upstream          string
+	expires, revision int64
 }
 
 func (s *ExternalSignup) load(ctx context.Context, browser, handle string) (signupFlow, error) {
