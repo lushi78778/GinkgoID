@@ -34,7 +34,7 @@ sequenceDiagram
 
 - **仅支持机密客户端：** GinkgoID 支持授权码模式（Authorization Code）、强制 `S256` PKCE 与 `client_secret_basic` 认证。RP 必须具备可安全保管 `client_secret` 的后端；SPA 或移动端应通过自有后端完成换码并管理本站会话。
 - **按 `(iss, sub)` 关联用户：** 按原样联合保存 `iss` 与 `sub`。`sub` 为不透明稳定标识，用户名可能变更，不得以用户名作为唯一主键。
-- **最小化权限范围：** 首次联调建议使用 `openid`。需展示用户名时请求 `openid profile`，并从 UserInfo 读取 `preferred_username`。个人邮箱与第三方绑定信息仅限 OP 站内使用，**不向 RP 提供**；RP 如需联系邮箱应按自身业务另行采集与验证。
+- **最小化权限范围：** 首次联调建议使用 `openid`。需展示用户名时请求 `openid profile`，并从 UserInfo 读取 `preferred_username`。确需邮箱的应用可向管理员提交接收方名称、联系邮箱、用途与处理方式，获批后请求 `openid email`。用户单独同意时，UserInfo 返回本站已验证邮箱和 `email_verified: true`。第三方账号标识及绑定信息仅限 OP 站内使用。
 - **高级能力单独审批：** 需脱离 OP 在线会话继续访问时申请离线刷新（`offline_access`，仅对个人非受限账号开放）；需由 RP 后端实时校验 Access Token 状态时申请内省（Introspection）。两种能力须在接入申请中分别审批。
 
 ## 3. 申请应用并领取密钥
@@ -104,7 +104,7 @@ Discovery 与 JWKS 响应缓存 300 秒。验签时按 `kid` 匹配可信公钥�
    | --- | --- |
    | `response_type` | `code` |
    | `client_id`、`redirect_uri` | 已启用应用的 `client_id` 与精确登记的登录回调 |
-   | `scope` | 空格分隔，必含 `openid`，可选 `profile` 或获批的 `offline_access` |
+   | `scope` | 空格分隔，必含 `openid`，可选 `profile`、获批的 `email` 或 `offline_access` |
    | `state`、`nonce` | 本次随机值，长度上限分别为 512 与 256 字节 |
    | `code_challenge`、`code_challenge_method` | `BASE64URL-NOPAD(SHA256(verifier))` 与 `S256` |
    | `prompt` | 可省略，或取 `login`、`consent`、`login consent`、`none` |
@@ -149,7 +149,7 @@ grant_type=authorization_code&code=<授权码>&redirect_uri=<表单编码后的�
 ```
 
 1. 使用标准 OIDC 库验证 ID Token 的 RS256 签名，核对 `iss`、`aud`、`exp`、`iat` 与原 `nonce`；请求携带 `max_age` 时同时校验 `auth_time`。
-2. 按需携带 `Authorization: Bearer <access_token>` 调用 `/userinfo`（URL 不带查询参数），核对返回 `sub` 与 ID Token 一致，获准 `profile` 时可读取 `preferred_username`。
+2. 按需携带 `Authorization: Bearer <access_token>` 调用 `/userinfo`（URL 不带查询参数），核对返回 `sub` 与 ID Token 一致，获准 `profile` 时可读取 `preferred_username`。以令牌响应中的实际 `scope` 为准。首次授权未获用户邮箱同意，或账号没有可提供的本站已验证邮箱时，该响应不含 `email` 范围，UserInfo 省略邮箱字段，RP 仍以 `iss` 和 `sub` 识别用户。
 3. 按 `(iss, sub)` 映射本站用户并建立 RP 自己的安全会话。RP 日志中禁止记录认证头、Cookie、授权查询串、表单体或任何令牌明文。
 4. 授权码重放会触发 OP 撤销对应授权族。若换码请求因网络超时导致结果未知，应直接引导用户重新发起登录，切勿盲目重试兑换旧码。
 

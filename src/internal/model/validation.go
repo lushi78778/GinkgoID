@@ -22,7 +22,7 @@ var (
 		"error_uri":         {},
 		"iss":               {},
 	}
-	knownScopesOrder = []string{"openid", "profile", "offline_access"}
+	knownScopesOrder = []string{"openid", "profile", "email", "offline_access"}
 )
 
 // NormalizeUsername 校验并规范化用户名：仅允许 ASCII、转小写且符合 ^[a-z0-9][a-z0-9._-]{2,31}$，不去除空白。

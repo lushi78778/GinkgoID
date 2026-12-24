@@ -179,7 +179,7 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b ide
 			return identity.ErrInvalidInput
 		}
 	}
-	result, err := provider.Decide(r.Context(), a.st, b, read(r, flowOP), decision, a.cfg.PrivacyPolicyVersion)
+	result, err := provider.DecideWithEmail(r.Context(), a.st, b, read(r, flowOP), decision, a.cfg.PrivacyPolicyVersion, r.PostForm.Get("share_email") == "on")
 	if err != nil {
 		put(w, flowOP, "", -1)
 		return err
@@ -190,6 +190,7 @@ func (a *handler) consent(w http.ResponseWriter, r *http.Request, p *page, b ide
 		p.Offline = model.HasScope(result.Scope, "offline_access")
 		p.Screen, p.Provider, p.Scope = "consent", result.Title, result.Scope
 		p.ApplicationPrivacy, p.ReturnURI = result.Privacy, result.Redirect
+		p.EmailRecipient, p.EmailContact, p.EmailPurpose = result.EmailRecipient, result.EmailContact, result.EmailPurpose
 		return nil
 	}
 	put(w, flowOP, "", -1)

@@ -19,6 +19,7 @@ import (
 // Application 是接入申请及审批后的应用记录，站点自有应用的管理权随管理员角色交接。
 type Application struct {
 	ID, Title, Domain, Privacy, Redirect, Logout, Stage, Proof, Reason string
+	EmailRecipient, EmailContact, EmailPurpose                         string
 	Owner, Revision, Deadline                                          int64
 	Offline, Introspect, Own, SiteOwned                                bool
 }
@@ -46,11 +47,12 @@ func (a *Application) validate() error {
 }
 
 const appSelect = `SELECT p.app_id,p.owner_id,p.revision,p.title,p.domain,p.privacy_uri,p.redirect_uri,p.logout_uri,p.offline,p.introspect,p.stage,p.proof,p.deadline,p.reason,
- a.app_id IS NOT NULL FROM portal_apps p LEFT JOIN site_owned_apps a ON a.app_id=p.app_id`
+ a.app_id IS NOT NULL,COALESCE(o.email_recipient,''),COALESCE(o.email_contact,''),COALESCE(o.email_purpose,'')
+ FROM portal_apps p LEFT JOIN site_owned_apps a ON a.app_id=p.app_id LEFT JOIN op_clients o ON o.client_id=p.app_id`
 
 func scanApp(row interface{ Scan(...any) error }) (Application, error) {
 	var a Application
-	err := row.Scan(&a.ID, &a.Owner, &a.Revision, &a.Title, &a.Domain, &a.Privacy, &a.Redirect, &a.Logout, &a.Offline, &a.Introspect, &a.Stage, &a.Proof, &a.Deadline, &a.Reason, &a.SiteOwned)
+	err := row.Scan(&a.ID, &a.Owner, &a.Revision, &a.Title, &a.Domain, &a.Privacy, &a.Redirect, &a.Logout, &a.Offline, &a.Introspect, &a.Stage, &a.Proof, &a.Deadline, &a.Reason, &a.SiteOwned, &a.EmailRecipient, &a.EmailContact, &a.EmailPurpose)
 	if storage.IsNoRows(err) {
 		return a, ErrNotFound
 	}
@@ -363,6 +365,16 @@ func (o Operator) ManageClient(ctx context.Context, s *storage.Store, in Applica
 				return err
 			}
 			if _, err := tx.Exec(ctx, "UPDATE op_clients SET redirect_uri=?,logout_uri=? WHERE client_id=?", a.Redirect, a.Logout, a.ID); err != nil {
+				return err
+			}
+		case "email_scope":
+			if !admin {
+				return ErrForbidden
+			}
+			if a.Stage != "active" {
+				return ErrInvalidState
+			}
+			if err := updateEmailScope(ctx, tx, a, in); err != nil {
 				return err
 			}
 		case "notice":

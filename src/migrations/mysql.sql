@@ -484,3 +484,7 @@ CREATE TABLE historical_recoveries (
 -- migration 0018_external_subject | 支持上游字符串账号标识
 ALTER TABLE external_links MODIFY COLUMN upstream_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL;
 ALTER TABLE external_flows MODIFY COLUMN upstream_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL;
+-- migration 0019_rp_email | 按应用审批邮箱共享范围
+ALTER TABLE op_clients ADD COLUMN email_recipient VARCHAR(100) NOT NULL DEFAULT '';
+ALTER TABLE op_clients ADD COLUMN email_contact VARCHAR(254) NOT NULL DEFAULT '';
+ALTER TABLE op_clients ADD COLUMN email_purpose VARCHAR(500) NOT NULL DEFAULT '';

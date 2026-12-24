@@ -144,6 +144,12 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 		err = o.ManageUser(ctx, a.st, f("subject"), rev, op, f("reason"), f("client"))
 	} else {
 		in := identity.Application{ID: f("id"), Revision: rev, Title: f("title"), Domain: f("domain"), Privacy: f("privacy"), Redirect: f("redirect"), Logout: f("logout"), Offline: f("offline") == "on", Introspect: f("introspect") == "on", Reason: f("reason")}
+		if op == "email_scope" && f("email_enabled") == "on" {
+			in.EmailRecipient, in.EmailContact, in.EmailPurpose = f("email_recipient"), f("email_contact"), f("email_purpose")
+			if strings.TrimSpace(in.EmailPurpose) == "" {
+				return identity.FieldError("请填写邮箱用途和处理方式")
+			}
+		}
 		switch op {
 		case "approve", "return", "reject":
 			if !admin {
@@ -155,8 +161,8 @@ func (a *handler) management(w http.ResponseWriter, r *http.Request, p *page, o 
 				return identity.ErrForbidden
 			}
 			_, err = o.Apply(ctx, a.st, in, op, a.lookupTXT)
-		case "pause", "resume", "delete", "paths", "claim", "rotate", "rotate_revoke", "notice":
-			if (op == "delete" || op == "rotate" || op == "rotate_revoke" || op == "notice") && f("confirm") != "on" {
+		case "pause", "resume", "delete", "paths", "claim", "rotate", "rotate_revoke", "notice", "email_scope":
+			if (op == "delete" || op == "rotate" || op == "rotate_revoke" || op == "notice" || op == "email_scope") && f("confirm") != "on" {
 				return identity.FieldError("请先勾选确认")
 			}
 			var secret string
@@ -188,7 +194,7 @@ var managementActionNames = map[string]string{
 	"save": "保存接入申请", "submit": "提交接入申请", "verify": "验证域名",
 	"approve": "批准接入", "return": "退回修改", "reject": "拒绝接入", "withdraw": "撤回接入申请",
 	"claim": "领取客户端密钥", "rotate": "轮换客户端密钥", "paths": "修改回调",
-	"rotate_revoke": "轮换密钥并撤销现有授权", "notice": "发布授权说明修订",
+	"rotate_revoke": "轮换密钥并撤销现有授权", "notice": "发布授权说明修订", "email_scope": "审批邮箱共享范围",
 	"pause": "暂停应用", "resume": "恢复应用", "delete": "删除应用",
 	"disable": "停用账号", "enable": "启用账号", "revoke": "撤销会话",
 	"restrict": "限制身份修改", "shared": "设为共享账号", "standard": "解除账号限制",

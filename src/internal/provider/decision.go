@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lushi78778/GinkgoID/src/internal/identity"
+	"github.com/lushi78778/GinkgoID/src/internal/model"
 	"github.com/lushi78778/GinkgoID/src/internal/storage"
 )
 
@@ -13,7 +14,7 @@ import (
 const pendingConsentSQL = `SELECT g.user_id,g.client_id,g.redirect_uri,g.scope,g.nonce,g.rp_state,g.challenge,
  g.security_version,g.expires_at,g.authorization_revision,a.client_mode='allowlist',
  COALESCE(s.expires_at,0),c.client_id,o.redirect_uri,o.logout_uri,o.notice_revision,
- COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,''),
+ COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,''),o.email_recipient,o.email_contact,o.email_purpose,
  (g.phase='pending' AND ` + active + ` AND s.token_hash IS NOT NULL AND s.expires_at>?)
  FROM op_grants g` + joins + `
  LEFT JOIN login_credentials s ON ` + sessionBinding + `
@@ -35,7 +36,7 @@ func readPending(ctx context.Context, s *storage.Store, b identity.Operator, key
 	err := s.QueryRow(ctx, pendingConsentSQL, now, key, hash(b.Browser), hash(b.Token), now).Scan(
 		&p.user, &v.Client, &v.Redirect, &v.Scope, &v.Nonce, &v.State, &v.Challenge,
 		&session.version, &p.deadline, &session.authorizationRevision, &session.shared, &session.expires,
-		&c.ID, &c.Redirect, &c.Logout, &c.noticeRevision, &c.Title, &c.Privacy, &p.allowed)
+		&c.ID, &c.Redirect, &c.Logout, &c.noticeRevision, &c.Title, &c.Privacy, &c.EmailRecipient, &c.EmailContact, &c.EmailPurpose, &p.allowed)
 	if storage.IsNoRows(err) {
 		return pendingConsent{}, ErrGrant
 	}
@@ -51,6 +52,9 @@ func readPending(ctx context.Context, s *storage.Store, b identity.Operator, key
 			return pendingConsent{}, ErrClient
 		}
 		v.Title, v.Privacy = c.Title, c.Privacy
+		if model.HasScope(v.Scope, "email") {
+			v.EmailRecipient, v.EmailContact, v.EmailPurpose = c.EmailRecipient, c.EmailContact, c.EmailPurpose
+		}
 	}
 	return p, nil
 }
@@ -58,6 +62,11 @@ func readPending(ctx context.Context, s *storage.Store, b identity.Operator, key
 // Decide 空决定只查看。有效待办由一次只读查询完成，提交或结束失效流程
 // 才获取写锁。锁外结果仅用于定位，持锁后重新取时并核对当前绑定和修订。
 func Decide(ctx context.Context, s *storage.Store, b identity.Operator, handle, decision, policyVersion string) (Consent, error) {
+	return DecideWithEmail(ctx, s, b, handle, decision, policyVersion, false)
+}
+
+// DecideWithEmail 只有用户单独勾选邮箱共享时，才为交互授权保留 email 范围。
+func DecideWithEmail(ctx context.Context, s *storage.Store, b identity.Operator, handle, decision, policyVersion string, shareEmail bool) (Consent, error) {
 	if decision != "" && decision != "allow" && decision != "deny" {
 		return Consent{}, ErrGrant
 	}
@@ -104,6 +113,9 @@ func Decide(ctx context.Context, s *storage.Store, b identity.Operator, handle, 
 		phase := "revoked"
 		var digest, consentAt any
 		if !out.Denied {
+			if !shareEmail {
+				out.Scope = model.RemoveScope(out.Scope, "email")
+			}
 			phase = "code"
 			out.Code = identity.NewBrowserToken()
 			digest, consentAt = hash(out.Code), now
@@ -111,7 +123,7 @@ func Decide(ctx context.Context, s *storage.Store, b identity.Operator, handle, 
 				return err
 			}
 		}
-		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(p.deadline, now+codeLifetime), key)
+		res, err := tx.Exec(ctx, "UPDATE op_grants SET phase=?,code_hash=?,consent_at=?,expires_at=?,scope=? WHERE grant_hash=? AND phase IN ('pending','denied')", phase, digest, consentAt, min(p.deadline, now+codeLifetime), out.Scope, key)
 		if err != nil {
 			return err
 		}

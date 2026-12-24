@@ -53,6 +53,8 @@ type page struct {
 	PrivacyStorage, PrivacyMail           string
 	PrivacyDistribution                   string
 	CSRF                                  func(string) string
+
+	EmailRecipient, EmailContact, EmailPurpose string
 }
 
 // BrowserTitle 让键盘和读屏用户区分多步表单。标签页和浏览器历史中不拼接账号或票据。

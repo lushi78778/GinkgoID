@@ -12,7 +12,7 @@
 <ul>
 <li><strong>仅支持机密客户端：</strong> GinkgoID 支持授权码模式（Authorization Code）、强制 <code>S256</code> PKCE 与 <code>client_secret_basic</code> 认证。RP 必须具备可安全保管 <code>client_secret</code> 的后端；SPA 或移动端应通过自有后端完成换码并管理本站会话。</li>
 <li><strong>按 <code>(iss, sub)</code> 关联用户：</strong> 按原样联合保存 <code>iss</code> 与 <code>sub</code>。<code>sub</code> 为不透明稳定标识，用户名可能变更，不得以用户名作为唯一主键。</li>
-<li><strong>最小化权限范围：</strong> 首次联调建议使用 <code>openid</code>。需展示用户名时请求 <code>openid profile</code>，并从 UserInfo 读取 <code>preferred_username</code>。个人邮箱与第三方绑定信息仅限 OP 站内使用，<strong>不向 RP 提供</strong>；RP 如需联系邮箱应按自身业务另行采集与验证。</li>
+<li><strong>最小化权限范围：</strong> 首次联调建议使用 <code>openid</code>。需展示用户名时请求 <code>openid profile</code>，并从 UserInfo 读取 <code>preferred_username</code>。确需邮箱的应用可向管理员提交接收方名称、联系邮箱、用途与处理方式，获批后请求 <code>openid email</code>。用户单独同意时，UserInfo 返回本站已验证邮箱和 <code>email_verified: true</code>。第三方账号标识及绑定信息仅限 OP 站内使用。</li>
 <li><strong>高级能力单独审批：</strong> 需脱离 OP 在线会话继续访问时申请离线刷新（<code>offline_access</code>，仅对个人非受限账号开放）；需由 RP 后端实时校验 Access Token 状态时申请内省（Introspection）。两种能力须在接入申请中分别审批。</li>
 </ul>
 <h2 id="3-">3. 申请应用并领取密钥</h2>
@@ -161,7 +161,7 @@ id_token_signed_response_alg = RS256
 </tr>
 <tr>
 <td><code>scope</code></td>
-<td>空格分隔，必含 <code>openid</code>，可选 <code>profile</code> 或获批的 <code>offline_access</code></td>
+<td>空格分隔，必含 <code>openid</code>，可选 <code>profile</code>、获批的 <code>email</code> 或 <code>offline_access</code></td>
 </tr>
 <tr>
 <td><code>state</code>、<code>nonce</code></td>
@@ -215,7 +215,7 @@ grant_type=authorization_code&amp;code=&lt;授权码&gt;&amp;redirect_uri=&lt;�
 </code></pre>
 <ol>
 <li>使用标准 OIDC 库验证 ID Token 的 RS256 签名，核对 <code>iss</code>、<code>aud</code>、<code>exp</code>、<code>iat</code> 与原 <code>nonce</code>；请求携带 <code>max_age</code> 时同时校验 <code>auth_time</code>。</li>
-<li>按需携带 <code>Authorization: Bearer &lt;access_token&gt;</code> 调用 <code>/userinfo</code>（URL 不带查询参数），核对返回 <code>sub</code> 与 ID Token 一致，获准 <code>profile</code> 时可读取 <code>preferred_username</code>。</li>
+<li>按需携带 <code>Authorization: Bearer &lt;access_token&gt;</code> 调用 <code>/userinfo</code>（URL 不带查询参数），核对返回 <code>sub</code> 与 ID Token 一致，获准 <code>profile</code> 时可读取 <code>preferred_username</code>。以令牌响应中的实际 <code>scope</code> 为准。首次授权未获用户邮箱同意，或账号没有可提供的本站已验证邮箱时，该响应不含 <code>email</code> 范围，UserInfo 省略邮箱字段，RP 仍以 <code>iss</code> 和 <code>sub</code> 识别用户。</li>
 <li>按 <code>(iss, sub)</code> 映射本站用户并建立 RP 自己的安全会话。RP 日志中禁止记录认证头、Cookie、授权查询串、表单体或任何令牌明文。</li>
 <li>授权码重放会触发 OP 撤销对应授权族。若换码请求因网络超时导致结果未知，应直接引导用户重新发起登录，切勿盲目重试兑换旧码。</li>
 </ol>

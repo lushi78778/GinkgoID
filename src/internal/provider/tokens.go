@@ -189,8 +189,8 @@ func issue(ctx context.Context, s *storage.Store, c Client, raw, uri, verifier s
 }
 
 type Info struct {
-	Subject, Username, Scope, Client string
-	Expires                          int64
+	Subject, Username, Scope, Client, Email string
+	Expires                                 int64
 }
 
 // Inspect 传入调用方时执行内省权限及归属检查。空调用方只用于 Bearer UserInfo。
@@ -202,8 +202,10 @@ func Inspect(ctx context.Context, s *storage.Store, raw string, caller *Client) 
 	var sub, digest []byte
 	var allowed, online bool
 	now := time.Now().Unix()
-	err := s.QueryRow(ctx, `SELECT u.subject,u.username,g.scope,g.client_id,t.expires_at,c.secret_digest,o.introspection,`+live+`
- FROM op_tokens t JOIN op_grants g ON g.grant_hash=t.grant_hash`+joins+` WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>? AND g.phase='issued' AND g.expires_at>? AND `+active, now, hash(raw), now, now).Scan(&sub, &i.Username, &i.Scope, &i.Client, &i.Expires, &digest, &allowed, &online)
+	err := s.QueryRow(ctx, `SELECT u.subject,u.username,g.scope,g.client_id,t.expires_at,c.secret_digest,o.introspection,`+live+`,
+ CASE WHEN ?=1 AND INSTR(CONCAT(' ',g.scope,' '),' email ')>0
+ THEN COALESCE((SELECT e.address FROM user_emails e WHERE e.user_id=u.id AND e.verified_at>0),'') ELSE '' END
+ FROM op_tokens t JOIN op_grants g ON g.grant_hash=t.grant_hash`+joins+` WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>? AND g.phase='issued' AND g.expires_at>? AND `+active, now, caller == nil, hash(raw), now, now).Scan(&sub, &i.Username, &i.Scope, &i.Client, &i.Expires, &digest, &allowed, &online, &i.Email)
 	if storage.IsNoRows(err) {
 		return Info{}, ErrGrant
 	}

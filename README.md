@@ -457,12 +457,12 @@ RP 先销毁本站会话。需要联动 OP 时，导航至 Discovery 的 `end_se
 | `/jwks.json` | GET | RS256 验签公钥 |
 | `/authorize` | GET | 授权码流程入口 |
 | `/token` | POST | 换码与刷新，`client_secret_basic` |
-| `/userinfo` | GET 或空请求体 POST | Bearer Access Token，`sub`、获准的 `preferred_username` |
+| `/userinfo` | GET 或空请求体 POST | Bearer Access Token，`sub`、获准的 `preferred_username` 或 `email` 和 `email_verified` |
 | `/revoke` | POST | RFC 7009 风格令牌撤销，限制客户端归属 |
 | `/introspect` | POST | 获批客户端内省自己的 Access Token |
 | `/end-session` | GET（随后确认 POST） | RP 发起退出 |
 
-当前 `response_type=code`，`response_mode=query`，`client_secret_basic`、`S256` 和 `RS256`。公有 SPA / 移动端应通过 RP 后端接入。现有实现未提供 SAML、LDAP、SCIM、动态客户端注册、客户端凭据授权、设备码、公开客户端或 OIDC Back-Channel Logout。个人邮箱留在 OP，不提供 `email` / `email_verified` scope。完整合规测试或第三方 OIDC 认证状态以实际取得的证据为准。
+当前 `response_type=code`，`response_mode=query`，`client_secret_basic`、`S256` 和 `RS256`。公有 SPA / 移动端应通过 RP 后端接入。现有实现未提供 SAML、LDAP、SCIM、动态客户端注册、客户端凭据授权、设备码、公开客户端或 OIDC Back-Channel Logout。`email` 默认关闭。管理员可在「应用管理 → 邮箱共享审批」为指定 RP 登记接收方、联系邮箱及用途。用户单独同意后，UserInfo 才返回本站已验证邮箱。完整合规测试或第三方 OIDC 认证状态以实际取得的证据为准。
 
 ### 5.7 令牌有效期及离线授权
 
@@ -725,8 +725,8 @@ GinkgoID/
 │   │   ├── view/            # 页面共用渲染辅助
 │   │   └── version/         # 程序版本
 │   ├── migrations/
-│   │   ├── sqlite.sql       # SQLite 0001–0018
-│   │   └── mysql.sql        # MySQL 0001–0018
+│   │   ├── sqlite.sql       # SQLite 0001–0019
+│   │   └── mysql.sql        # MySQL 0001–0019
 │   └── web/                 # 内嵌 HTML、CSS、JavaScript、Logo
 ├── docs/                    # 指南、协议、隐私规则、变更记录
 │   ├── images/              # README 界面截图
@@ -823,7 +823,7 @@ OIDC 授权通过 `identity.Operator.Session` 读取正式会话的用户和认�
 
 ### 7.8 迁移文件与启动结构检查
 
-每个引擎维护一个 SQL 文件，[SQLite](src/migrations/sqlite.sql) 与 [MySQL](src/migrations/mysql.sql) 均按标题分段，从 `0001` 至 `0018`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
+每个引擎维护一个 SQL 文件，[SQLite](src/migrations/sqlite.sql) 与 [MySQL](src/migrations/mysql.sql) 均按标题分段，从 `0001` 至 `0019`。`schema_migrations` 记录迁移编号、引擎、名称、校验和、状态与时间。启动校验 issuer、实例标识、迁移一致性及实际结构契约；未知版本、校验和变化、未完成迁移或模型不匹配阻止继续启动。
 
 新增结构时追加两个引擎对应的迁移，并更新 [contract.go](src/internal/storage/contract.go) 及有关测试。已经发布的迁移保持字节一致，`migrate plan` 只做规划检查，`migrate apply` 持有独占锁执行待应用迁移。实际操作见[升级与恢复](#upgrade)。
 

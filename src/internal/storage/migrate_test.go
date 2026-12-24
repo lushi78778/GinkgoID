@@ -27,7 +27,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("空库计划失败: %v", err)
 		}
-		if plan.Initialized || plan.Latest != 18 || len(plan.Pending) != 18 || len(plan.ForeignTables) != 0 {
+		if plan.Initialized || plan.Latest != 19 || len(plan.Pending) != 19 || len(plan.ForeignTables) != 0 {
 			t.Fatalf("空库计划不符: %+v", plan)
 		}
 
@@ -38,7 +38,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("初始化后计划失败: %v", err)
 		}
-		if !plan.Initialized || plan.Current != 18 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
+		if !plan.Initialized || plan.Current != 19 || len(plan.Pending) != 0 || plan.InstanceIssuer != "https://id.example.org" {
 			t.Fatalf("初始化后计划不符: %+v", plan)
 		}
 		if len(plan.InstanceID) != 16 {
@@ -58,7 +58,7 @@ func TestInitAndPlan(t *testing.T) {
 		if err := st.read().QueryRowContext(ctx, `SELECT COUNT(*), SUM(baseline) FROM schema_migrations`).Scan(&rows, &baseline); err != nil {
 			t.Fatalf("读取迁移记录失败: %v", err)
 		}
-		if rows != 18 || baseline != 1 {
+		if rows != 19 || baseline != 1 {
 			t.Fatalf("迁移记录不符: rows=%d baseline=%d", rows, baseline)
 		}
 	})
@@ -534,7 +534,7 @@ func TestUpgradeFromV2210(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan, err := Plan(ctx, st)
-		if err != nil || plan.Current != 16 || len(plan.Pending) != 2 || plan.Pending[0].Version != 17 {
+		if err != nil || plan.Current != 16 || len(plan.Pending) != 3 || plan.Pending[0].Version != 17 {
 			t.Fatal(plan, err)
 		}
 		if err = Apply(ctx, st, issuer, now); err != nil {
@@ -605,18 +605,58 @@ func TestUpgradeExternalSubject(t *testing.T) {
 	})
 }
 
-// 固定 v2.3.1 原始分文件的编号、名称与 SHA-256 清单，后续追加版本不能改写前 17 段。
+func TestUpgradeRPEmailScope(t *testing.T) {
+	eachDriver(t, func(t *testing.T, driver Driver) {
+		ctx, now := t.Context(), fixedNow()
+		st := openTestStore(t, driver)
+		steps, err := loadMigrations(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.createMigrationTable(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range steps[:18] {
+			if err := st.applyMigration(ctx, step, step.Version == 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec := func(query string, args ...any) {
+			t.Helper()
+			if _, err := st.Exec(ctx, query, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const issuer = "https://id.example.org"
+		exec("INSERT INTO instance_meta(id,instance_id,issuer,created_at) VALUES(1,?,?,?)", []byte("0123456789abcdef"), issuer, now.Unix())
+		exec("INSERT INTO clients(client_id,secret_digest,created_at) VALUES('alpha',?,?)", make([]byte, 32), now.Unix())
+		exec("INSERT INTO op_clients(client_id,redirect_uri,logout_uri,introspection,offline,notice_revision) VALUES('alpha','https://alpha.example.org/cb','https://alpha.example.org/logout',1,1,3)")
+		if err := Apply(ctx, st, issuer, now); err != nil {
+			t.Fatal(err)
+		}
+		var redirect, recipient, contact, purpose string
+		var introspection, offline bool
+		var revision int
+		err = st.QueryRow(ctx, "SELECT redirect_uri,introspection,offline,notice_revision,email_recipient,email_contact,email_purpose FROM op_clients WHERE client_id='alpha'").
+			Scan(&redirect, &introspection, &offline, &revision, &recipient, &contact, &purpose)
+		if err != nil || redirect != "https://alpha.example.org/cb" || !introspection || !offline || revision != 3 || recipient != "" || contact != "" || purpose != "" {
+			t.Fatal("升级应保留现有客户端权限，且邮箱共享默认关闭", err)
+		}
+	})
+}
+
+// 固定已上线的前 18 段迁移编号、名称和 SHA-256 清单。
 func TestPublishedMigrationDigests(t *testing.T) {
 	for driver, want := range map[Driver]string{
-		DriverMySQL:  "aa489474f26ce8b1fe8955af19ad0d24672fa7c546032df0ddf8b897c82cca08",
-		DriverSQLite: "a3043cad59d9bc54f283b3b0db6e604c07a6c745e541d18aafa943b810751b7b",
+		DriverMySQL:  "49e8f49e5be04ac7863ed006eca22f1af3fa0d71713ba44cc05498a9bf71bc44",
+		DriverSQLite: "63c5eb5cb191e14d7bef907fd189913f2747027630dc55651a3f254e6c5f09c9",
 	} {
 		steps, err := loadMigrations(driver)
-		if err != nil || len(steps) < 17 {
+		if err != nil || len(steps) < 18 {
 			t.Fatal(driver, err)
 		}
 		h := sha256.New()
-		for _, m := range steps[:17] {
+		for _, m := range steps[:18] {
 			fmt.Fprintf(h, "%04d_%s %s\n", m.Version, m.Name, m.Checksum)
 		}
 		if fmt.Sprintf("%x", h.Sum(nil)) != want {

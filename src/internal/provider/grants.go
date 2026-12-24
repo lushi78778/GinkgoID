@@ -27,10 +27,11 @@ var (
 
 // Client 只使用服务器登记的精确地址和独立权限。
 type Client struct {
-	ID, Redirect, Logout, Title, Privacy string
-	Introspect, Offline                  bool
-	noticeRevision                       int64
-	digest                               []byte
+	ID, Redirect, Logout, Title, Privacy       string
+	Introspect, Offline                        bool
+	EmailRecipient, EmailContact, EmailPurpose string
+	noticeRevision                             int64
+	digest                                     []byte
 }
 
 func (c Client) String() string   { return c.ID }
@@ -41,8 +42,8 @@ func encode(b []byte) string      { return base64.RawURLEncoding.EncodeToString(
 // Lookup 对 MySQL 非二进制排序规则额外核对原始客户端编号。
 func Lookup(ctx context.Context, s *storage.Store, id string) (Client, error) {
 	var c Client
-	err := s.QueryRow(ctx, `SELECT c.client_id,c.secret_digest,o.redirect_uri,o.logout_uri,o.introspection,o.offline,COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,''),o.notice_revision
-	 FROM clients c JOIN op_clients o ON c.client_id=o.client_id LEFT JOIN portal_apps p ON p.app_id=c.client_id WHERE c.client_id=? AND c.status='active'`, id).Scan(&c.ID, &c.digest, &c.Redirect, &c.Logout, &c.Introspect, &c.Offline, &c.Title, &c.Privacy, &c.noticeRevision)
+	err := s.QueryRow(ctx, `SELECT c.client_id,c.secret_digest,o.redirect_uri,o.logout_uri,o.introspection,o.offline,COALESCE(p.title,c.client_id),COALESCE(p.privacy_uri,''),o.notice_revision,o.email_recipient,o.email_contact,o.email_purpose
+	 FROM clients c JOIN op_clients o ON c.client_id=o.client_id LEFT JOIN portal_apps p ON p.app_id=c.client_id WHERE c.client_id=? AND c.status='active'`, id).Scan(&c.ID, &c.digest, &c.Redirect, &c.Logout, &c.Introspect, &c.Offline, &c.Title, &c.Privacy, &c.noticeRevision, &c.EmailRecipient, &c.EmailContact, &c.EmailPurpose)
 	if storage.IsNoRows(err) {
 		return Client{}, ErrClient
 	}
@@ -65,7 +66,7 @@ func (c Client) AllowsScopes(scopes []string) bool {
 		return false
 	}
 	for _, v := range scopes {
-		if v != "openid" && v != "profile" && !(v == "offline_access" && c.Offline) {
+		if v != "openid" && v != "profile" && !(v == "offline_access" && c.Offline) && !(v == "email" && c.EmailPurpose != "" && c.EmailRecipient != "" && c.EmailContact != "") {
 			return false
 		}
 	}
@@ -116,8 +117,9 @@ const (
 
 type Consent struct {
 	Request
-	Code, Title, Privacy string
-	Denied               bool
+	Code, Title, Privacy                       string
+	EmailRecipient, EmailContact, EmailPurpose string
+	Denied                                     bool
 }
 
 // Authorization 返回待确认流程句柄或已签发的一次性授权码。
@@ -130,7 +132,9 @@ const active = `u.status='active' AND u.security_version=g.security_version AND 
  AND g.authorization_revision=i.authorization_revision AND g.notice_revision=o.notice_revision
  AND HEX(c.client_id)=HEX(g.client_id) AND HEX(o.redirect_uri)=HEX(g.redirect_uri)
  AND (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=g.client_id)))
- AND (INSTR(CONCAT(' ',g.scope,' '),' offline_access ')=0 OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))`
+ AND (INSTR(CONCAT(' ',g.scope,' '),' offline_access ')=0 OR (o.offline=1 AND a.client_mode='all' AND a.can_edit_identity=1))
+ AND (INSTR(CONCAT(' ',g.scope,' '),' email ')=0 OR (o.email_purpose<>'' AND o.email_recipient<>'' AND o.email_contact<>'' AND a.client_mode='all'
+ AND EXISTS(SELECT 1 FROM user_emails e WHERE e.user_id=u.id AND e.verified_at>0 AND e.address<>'')))`
 const joins = ` JOIN users u ON u.id=g.user_id JOIN account_policies a ON a.user_id=u.id
  JOIN clients c ON c.client_id=g.client_id JOIN op_clients o ON o.client_id=c.client_id JOIN instance_meta i ON i.id=1 `
 const sessionBinding = `s.token_hash=g.session_hash AND s.browser_hash=g.browser_hash AND s.user_id=g.user_id AND s.purpose='session' AND s.security_version=g.security_version`
@@ -177,12 +181,13 @@ func Start(ctx context.Context, s *storage.Store, r Request, b identity.Operator
 		}
 		now := time.Now().Unix()
 		var session consentSession
-		var authorized, canEdit bool
+		var authorized, canEdit, hasEmail bool
 		err = tx.QueryRow(ctx, `SELECT s.security_version,s.issued_at,s.expires_at,i.authorization_revision,a.client_mode='allowlist',a.can_edit_identity,
+ EXISTS(SELECT 1 FROM user_emails e WHERE e.user_id=u.id AND e.verified_at>0 AND e.address<>''),
  (a.client_mode='all' OR (a.client_mode='allowlist' AND EXISTS(SELECT 1 FROM account_allowed_clients l WHERE l.user_id=u.id AND l.client_id=?)))
  FROM login_credentials s JOIN users u ON u.id=s.user_id JOIN account_policies a ON a.user_id=u.id JOIN instance_meta i ON i.id=1
  WHERE s.token_hash=? AND s.browser_hash=? AND s.user_id=? AND s.purpose='session' AND s.expires_at>?
- AND s.issued_at<=? AND s.security_version=u.security_version AND u.status='active'`, c.ID, hash(b.Token), hash(b.Browser), ctxUser, now, now).Scan(&session.version, &session.issued, &session.expires, &session.authorizationRevision, &session.shared, &canEdit, &authorized)
+ AND s.issued_at<=? AND s.security_version=u.security_version AND u.status='active'`, c.ID, hash(b.Token), hash(b.Browser), ctxUser, now, now).Scan(&session.version, &session.issued, &session.expires, &session.authorizationRevision, &session.shared, &canEdit, &hasEmail, &authorized)
 		if storage.IsNoRows(err) {
 			return ErrLogin
 		}
@@ -199,6 +204,10 @@ func Start(ctx context.Context, s *storage.Store, r Request, b identity.Operator
 		offline := slices.Contains(scopes, "offline_access")
 		if !authorized || offline && (session.shared || !canEdit) {
 			return ErrAccessDenied
+		}
+		// 没有可披露的本站邮箱时，忽略该可选范围并继续处理登录。
+		if session.shared || !hasEmail {
+			scopes = slices.DeleteFunc(scopes, func(scope string) bool { return scope == "email" })
 		}
 		remembered := false
 		var acceptedAt int64

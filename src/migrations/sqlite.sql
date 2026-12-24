@@ -471,3 +471,7 @@ DROP TABLE external_flows;
 ALTER TABLE external_flows_next RENAME TO external_flows;
 CREATE INDEX external_expiry_idx ON external_flows(expires_at);
 CREATE INDEX external_browser_idx ON external_flows(browser_hash);
+-- migration 0019_rp_email | 按应用审批邮箱共享范围
+ALTER TABLE op_clients ADD COLUMN email_recipient TEXT NOT NULL DEFAULT '';
+ALTER TABLE op_clients ADD COLUMN email_contact TEXT NOT NULL DEFAULT '';
+ALTER TABLE op_clients ADD COLUMN email_purpose TEXT NOT NULL DEFAULT '';

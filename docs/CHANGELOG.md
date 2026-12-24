@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增默认关闭的 OIDC `email` 范围。管理员按应用审批，用户单独同意后 UserInfo 才返回本站已验证邮箱。SQLite 和 MySQL 迁移 `0019` 为现有 RP 保持关闭。
 - 支持华为账号登录、注册、绑定和解绑。使用 Web OAuth 2.0 授权码流程及 PKCE S256，校验 ID Token 后按 `sub`（华为 UnionID）关联账号。注册仍须验证本站邮箱，已启用 TOTP 的账号继续验证动态码。
 - SQLite 和 MySQL 新增迁移 `0018`，将第三方账号标识改为字符串并保留已有 GitHub、Gitee 绑定。升级现有数据库前先备份，再执行迁移。
 - 配置模板补齐华为客户端凭据和当前版本的配置项。启用华为登录需要在私有配置中填写成对的 Client ID 和 Secret，并在华为控制台登记 `/auth/huawei/callback` 的完整 HTTPS 地址。
