@@ -330,7 +330,17 @@ function otp(secret) {
   await successor.check('[name=confirm]:visible');await act(successor,'轮换密钥');
   if(await readSecret()===initial)throw Error('rotate');
   const regularRP=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'测试门户新版 · 已启用',exact:true})});
-  await page.reload();await act(regularRP,'暂停应用');
+  await page.reload();
+  await regularRP.getByText('邮箱共享审批',{exact:true}).click();
+  const emailForm=regularRP.locator('form').filter({has:page.getByRole('button',{name:'保存邮箱权限',exact:true})});
+  await emailForm.locator('[name=email_enabled]').check();
+  await emailForm.locator('[name=email_recipient]').fill('测试门户运营方');
+  await emailForm.locator('[name=email_contact]').fill('contact@example.org');
+  await emailForm.locator('[name=email_purpose]').fill('发送业务通知');
+  await emailForm.locator('[name=confirm]').check();
+  await act(emailForm,'保存邮箱权限');
+  await regularRP.getByText('openid、profile、已验证邮箱',{exact:true}).waitFor();
+  await act(regularRP,'暂停应用');
   await successor.goto(origin+'/developer');
   await successor.getByRole('heading',{name:'测试门户新版 · 管理员暂停',exact:true}).waitFor();
   if(await successor.locator('[value=rotate],[value=resume],[value=delete]').count())throw Error('paused controls');

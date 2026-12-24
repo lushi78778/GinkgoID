@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,6 +108,18 @@ func TestRPEmailConsent(t *testing.T) {
 				form.Set("email_purpose", "发送账单")
 			}
 			page := get("/admin/apps", 200)
+			// HTML 禁止嵌套 form；浏览器会忽略内层起始标签并改变后续按钮归属。
+			open := false
+			for _, tag := range regexp.MustCompile(`<(/?)form\b`).FindAllStringSubmatch(page, -1) {
+				closing := tag[1] == "/"
+				if closing != open {
+					t.Fatal("应用管理页存在嵌套或不配对的表单")
+				}
+				open = !closing
+			}
+			if open {
+				t.Fatal("应用管理页存在未闭合表单")
+			}
 			// 应用卡片有多个表单，选择邮箱审批表单的 CSRF 和修订。
 			i := strings.Index(page, "<summary>邮箱共享审批</summary>")
 			if i < 0 {

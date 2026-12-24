@@ -137,6 +137,9 @@
 {{if eq .Stage "active"}}<button name="op" value="pause" class="btn btn-secondary">暂停应用</button>
 {{else}}{{if and .Admin (eq .Stage "owner_paused")}}<button name="op" value="pause" class="btn btn-secondary">改为管理员暂停</button>{{end}}<button name="op" value="resume" class="btn btn-secondary">恢复应用</button>{{end}}
 <label><input type="checkbox" name="confirm"> 确认轮换或删除会导致原密钥失效</label>
+{{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
+<button name="op" value="delete" class="btn btn-secondary">删除应用</button>
+{{end}}</form>
 {{if and .Admin (eq .Stage "active")}}
 <details><summary>邮箱共享审批</summary><form method="post" action="/admin/apps" class="space-y-4">
 {{template "csrf" (call .CSRF "/admin/apps")}}{{template "revision" .}}
@@ -147,9 +150,6 @@
 <label><input type="checkbox" name="confirm" required> 确认修改后此前含邮箱范围的授权失效</label>
 <button name="op" value="email_scope" class="btn btn-secondary">保存邮箱权限</button></form></details>
 {{end}}
-{{if and (eq .Admin .SiteOwned) (eq .Stage "active")}}<button name="op" value="rotate" class="btn btn-secondary">轮换密钥</button>{{end}}
-<button name="op" value="delete" class="btn btn-secondary">删除应用</button>
-{{end}}</form>
 {{if eq .Stage "active"}}<details><summary>修改回调</summary><form method="post" action="{{.Path}}" class="space-y-4" data-domain="{{.Domain}}">
 {{template "csrf" (call .CSRF .Path)}}{{template "revision" .}}{{template "paths" .}}
 <button name="op" value="paths" class="btn btn-secondary">保存回调</button></form></details>{{end}}
