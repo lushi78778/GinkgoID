@@ -107,7 +107,9 @@ GinkgoID 是身份提供方（OP），负责验证用户身份和管理授权。
 
 ### 正式版下载
 
-v2 系列首个 GitHub 正式版为 **v2.3.3**。各平台压缩包均含服务程序、配置示例、LICENSE 和 NOTICE。
+**下载前请核对版本。** 下方链接指向 [v2.3.3 正式版](https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3)。本文按 `main` 分支说明功能。华为账号登录和按应用审批的 `email` 授权从 v2.4.0 开始提供，使用旧版请查阅[对应版本的 README](https://github.com/lushi78778/GinkgoID/blob/v2.3.3/README.md)。
+
+各平台压缩包均含服务程序、配置示例、LICENSE 和 NOTICE。
 
 | 系统 | AMD64（x86-64） | ARM64 |
 | --- | --- | --- |
