@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3">v2.3.3 正式版</a> ·
+  <a href="https://github.com/lushi78778/GinkgoID/releases/tag/v2.4.1">v2.4.1 正式版</a> ·
   <a href="https://sso.xray.top/">线上 OP</a> ·
   <a href="https://demo.sso.xray.top/">Demo RP</a> ·
   <a href="docs/GinkgoID-开发者接入指南.md">开发者接入指南</a> ·
@@ -107,17 +107,17 @@ GinkgoID 是身份提供方（OP），负责验证用户身份和管理授权。
 
 ### 正式版下载
 
-**下载前请核对版本。** 下方链接指向 [v2.3.3 正式版](https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3)。本文按 `main` 分支说明功能。华为账号登录和按应用审批的 `email` 授权从 v2.4.0 开始提供，使用旧版请查阅[对应版本的 README](https://github.com/lushi78778/GinkgoID/blob/v2.3.3/README.md)。
+从 v2.3.3 升级到 **v2.4.1** 时，请先[备份并迁移数据库](#upgrade)。本版支持华为账号登录，应用申请的邮箱共享默认关闭。
 
 各平台压缩包均含服务程序、配置示例、LICENSE 和 NOTICE。
 
 | 系统 | AMD64（x86-64） | ARM64 |
 | --- | --- | --- |
-| macOS | [Intel Mac](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-darwin-amd64.tar.gz) | [Apple Silicon](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-darwin-arm64.tar.gz) |
-| Windows | [Windows x64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-windows-amd64.zip) | [Windows ARM64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-windows-arm64.zip) |
-| Linux | [Linux x86-64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-linux-amd64.tar.gz) | [Linux AArch64](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-linux-arm64.tar.gz) |
+| macOS | [Intel Mac](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-darwin-amd64.tar.gz) | [Apple Silicon](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-darwin-arm64.tar.gz) |
+| Windows | [Windows x64](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-windows-amd64.zip) | [Windows ARM64](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-windows-arm64.zip) |
+| Linux | [Linux x86-64](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-linux-amd64.tar.gz) | [Linux AArch64](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-linux-arm64.tar.gz) |
 
-[完整源码包](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/ginkgoid-v2.3.3-source.tar.gz) · [SHA-256 校验清单](https://github.com/lushi78778/GinkgoID/releases/download/v2.3.3/SHA256SUMS) · [正式版特性说明](https://github.com/lushi78778/GinkgoID/releases/tag/v2.3.3)
+[完整源码包](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/ginkgoid-v2.4.1-source.tar.gz) · [SHA-256 校验清单](https://github.com/lushi78778/GinkgoID/releases/download/v2.4.1/SHA256SUMS) · [正式版特性说明](https://github.com/lushi78778/GinkgoID/releases/tag/v2.4.1)
 
 解压后，参考[从 Go 源码运行](#go-start)中的配置与初始化步骤，跳过编译命令。随后[初始化首位管理员](#first-admin)。Windows 包已完成交叉编译，正式版发布时尚无原生 Windows 运行验收记录。
 
@@ -1131,7 +1131,7 @@ docker compose -p ginkgoid-v2 up -d --force-recreate --no-deps ginkgoid
 
 | 区间 | 结构变化与关键动作 |
 | --- | --- |
-| `v2.3.3` → `v2.4.0` | 17 → 19。已运行华为候选版的实例只需 18 → 19。迁移保留旧第三方绑定，为所有现有 RP 保持邮箱共享关闭。先备份，再停写迁移并运行 doctor。旧程序回退需要匹配的升级前数据库备份。 |
+| `v2.3.3` → `v2.4.1` | 17 → 19。已运行华为候选版的实例只需 18 → 19。迁移保留旧第三方绑定，为所有现有 RP 保持邮箱共享关闭。先备份，再停写迁移并运行 doctor。旧程序回退需要匹配的升级前数据库备份。 |
 | `v2.3.0` → `v2.3.1` | 结构保持 17，配置及密钥不变。可停服后换回 v2.3.0，启动前按同库流程核对 doctor。 |
 | `v2.2.10` → `v2.3.0` | 16 → 17。新增历史身份复核记录；升级前冻结账号保持原状。停写并保存引擎级备份，执行迁移和 doctor；升级前尚未消费的密码重置验证码需重新发送。旧程序无法接管结构 17。 |
 
@@ -1312,7 +1312,7 @@ GINKGOID_TEST_BROWSER=1 go test -race -count=1 \
 测试会启动合成 HTTPS OP 与测试 RP，以真实浏览器验证登录、有效会话、拒绝、静默同意、离线刷新与整族撤销、退出隔离、签名轮换和共享策略。上线后的公开烟测从指定 HTTPS 地址和实际运行版本读回公开页面：
 
 ~~~sh
-node test/browser/public-browser.cjs https://id.example.org v2.3.3
+node test/browser/public-browser.cjs https://id.example.org v2.4.1
 ~~~
 
 示例版本应替换为被测实例实际版本。对真实邮箱、真实上游 OAuth 应用与实体认证器的完整验收，需要使用专用测试身份在目标环境完成授权、验证码与回调。
