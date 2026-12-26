@@ -10,7 +10,7 @@
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white" alt="Go 1.26.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue" alt="Apache License 2.0"></a>
   <a href="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml"><img src="https://github.com/lushi78778/GinkgoID/actions/workflows/op-tests.yml/badge.svg" alt="OP CI"></a>
-  <a href="https://github.com/lushi78778/GinkgoID/releases/latest"><img src="https://img.shields.io/github/v/release/lushi78778/GinkgoID?label=Release" alt="GitHub 正式版"></a>
+  <a href="https://github.com/lushi78778/GinkgoID/releases/latest"><img src="https://img.shields.io/badge/Release-v2.4.1-blue" alt="GitHub 正式版"></a>
 </p>
 
 <p align="center">
